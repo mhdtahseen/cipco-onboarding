@@ -4,13 +4,13 @@ import { BANK, COMPANY, companyPan } from "../company";
 import { rupeesWords } from "../salary";
 import { money, qtyText, stateName, type Client, type Invoice, type InvoiceItem, type WorkOrder } from "../invoice";
 
-export type InvoicePdfInput = { inv: Invoice; items: InvoiceItem[]; client: Client; wo: WorkOrder; projectName: string };
+export type InvoicePdfInput = { inv: Invoice; items: InvoiceItem[]; client: Client; wo: WorkOrder; projectName: string; withSeal?: boolean };   // withSeal false: the signature space is left empty, to sign and stamp by hand
 
 const W = 595.28, H = 841.89, M = 36;
 const ink = rgb(0.1, 0.1, 0.12), mute = rgb(0.4, 0.42, 0.48), line = rgb(0.82, 0.84, 0.88), blue = rgb(0.12, 0.31, 0.64), soft = rgb(0.95, 0.96, 0.98), white = rgb(1, 1, 1);
 const dmy = (iso?: string | null) => (iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 // table columns: Sr | Description | Unit | Rate | Qty to date | Qty earlier | Qty this bill | Amount   (sums to W - 2M = 523.28)
-const COLS = [22, 168, 36, 62, 52, 52, 52, 79.28];
+const COLS = [22, 190, 34, 60, 48, 46, 48, 75.28];
 const colX = (i: number) => M + COLS.slice(0, i).reduce((a, b) => a + b, 0);
 
 /** A GST tax invoice for one running-account bill: header, parties, bill-wise table, tax, deductions, bank details, seal and signature. */
@@ -36,30 +36,30 @@ export async function buildInvoice(d: InvoicePdfInput): Promise<Uint8Array> {
   y = top - 4 * 14 - 18;
   text("BILL TO", M, 7.5, f.bold, mute); y -= 12; text(client.name, M, 10.5, f.bold); y -= 12;
   for (const ln of wrapPlain(f.reg, client.address ?? "", 9, W - 2 * M)) { text(ln, M, 9); y -= 11; }
-  text(`GSTIN: ${client.gstin || "Unregistered"}   ·   State: ${stateName(client.state_code)} (${client.state_code})${client.pan ? `   ·   PAN: ${client.pan}` : ""}`, M, 8.5, f.reg, mute); y -= 16;
+  text(`GSTIN: ${client.gstin || "Unregistered"}   ·   State: ${stateName(client.state_code)} (${client.state_code})${client.pan ? `   ·   PAN: ${client.pan}` : ""}`, M, 8.5, f.reg, mute); y -= 26;
 
   // ── bill table ──
   const header = () => {
     page.drawRectangle({ x: M, y: y - 5, width: W - 2 * M, height: 18, color: blue });
     const heads = ["Sr", "Description of work (SAC " + inv.sac + ")", "Unit", "Rate", "To date", "Earlier", "This bill", "Amount (₹)"];
     heads.forEach((h, i) => { const right = i >= 3; const w = f.bold.widthOfTextAtSize(h, 8); page.drawText(h, { x: right ? colX(i) + COLS[i] - 5 - w : colX(i) + 5, y: y + 0.5, size: 8, font: f.bold, color: white }); });
-    y -= 20;
+    y -= 17;   // first row's baseline: 12 below the band, the same as below every row line
   };
   header();
   items.forEach((it, n) => {
-    const lines = wrapPlain(f.reg, it.description, 8.5, COLS[1] - 10); const h = Math.max(lines.length, 1) * 11 + 4;
-    if (y - h < 80) { newPage(); header(); }
-    const num = (v: string, i: number) => { const w = f.reg.widthOfTextAtSize(v, 8.5); page.drawText(v, { x: colX(i) + COLS[i] - 5 - w, y, size: 8.5, font: f.reg, color: ink }); };
+    const lines = wrapPlain(f.reg, it.description, 8.5, COLS[1] - 10); const h = (Math.max(lines.length, 1) - 1) * 11 + 17;   // the text, 5 below it to the row line, 12 from the line to the next row's baseline
+    if (y - h < 62) { newPage(); header(); }
+    const num = (v: string, i: number) => { let sz = 8.5; while (sz > 6 && f.reg.widthOfTextAtSize(v, sz) > COLS[i] - 8) sz -= 0.25; const w = f.reg.widthOfTextAtSize(v, sz); page.drawText(v, { x: colX(i) + COLS[i] - 5 - w, y, size: sz, font: f.reg, color: ink }); };
     page.drawText(String(n + 1), { x: colX(0) + 5, y, size: 8.5, font: f.reg, color: ink });
     lines.forEach((ln, k) => page.drawText(ln, { x: colX(1) + 5, y: y - k * 11, size: 8.5, font: f.reg, color: ink }));
     page.drawText(it.unit, { x: colX(2) + 5, y, size: 8.5, font: f.reg, color: ink });
     num(money(it.rate), 3); num(qtyText(it.cum_qty), 4); num(qtyText(it.prev_qty), 5); num(qtyText(it.qty), 6); num(money(it.amount), 7);
-    y -= h; rule(y + 7);
+    y -= h; rule(y + 12);
   });
 
   // ── totals (right) and bank details / notes (left) ──
   const need = 250; if (y < need) { newPage(); }
-  y -= 6; const tx = W - M - 230, tw = 230; let ty = y;
+  y -= 10; const tx = W - M - 230, tw = 230; let ty = y;
   const row = (label: string, v: string, bold = false, color = ink) => { const font = bold ? f.bold : f.reg; page.drawText(label, { x: tx, y: ty, size: 9, font, color }); const w = font.widthOfTextAtSize(v, 9); page.drawText(v, { x: tx + tw - w, y: ty, size: 9, font, color }); ty -= 14; };
   row("Taxable value", money(inv.taxable));
   if (Number(inv.igst) > 0) row(`IGST @ ${inv.gst_rate}%`, money(inv.igst)); else { row(`CGST @ ${inv.gst_rate / 2}%`, money(inv.cgst)); row(`SGST @ ${inv.gst_rate / 2}%`, money(inv.sgst)); }
@@ -84,7 +84,7 @@ export async function buildInvoice(d: InvoicePdfInput): Promise<Uint8Array> {
   // declaration and signature (kept clear of the page bottom)
   if (y < 215) newPage();
   page.drawText("We declare that this invoice shows the actual price of the services described and that all particulars are true and correct.", { x: M, y: 52, size: 7.5, font: f.ital, color: mute });
-  await drawStamp(doc, page, { x: W - M - 150, top: H - 168, signW: 70, signMaxH: 34, sealW: 48 });
+  if (d.withSeal !== false) await drawStamp(doc, page, { x: W - M - 150, top: H - 168, signW: 70, signMaxH: 34, sealW: 48 });
   const forTxt = `For ${COMPANY.name}`; page.drawText(forTxt, { x: W - M - f.bold.widthOfTextAtSize(forTxt, 8), y: 176, size: 8, font: f.bold, color: ink });
   page.drawText(COMPANY.signatoryLabel, { x: W - M - 150, y: 110, size: 8, font: f.reg, color: mute });
   const pages = doc.getPages(); pages.forEach((p, i) => { p.drawText(`Page ${i + 1} of ${pages.length}${inv.invoice_no ? `  ·  ${inv.invoice_no}` : "  ·  DRAFT"}`, { x: M, y: 30, size: 7.5, font: f.reg, color: mute }); });

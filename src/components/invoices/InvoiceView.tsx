@@ -27,7 +27,11 @@ export default function InvoiceView({ id }: { id: string }) {
   const [rows, setRows] = useState<Row[]>([]); const [orderQty, setOrderQty] = useState<Record<string, number>>({}); const [receipts, setReceipts] = useState<Receipt[]>([]); const [lastIssued, setLastIssued] = useState<string | null>(null);
   const [f, setF] = useState({ invoice_date: "", period_from: "", period_to: "", due_date: "", other_deduction: "0", other_deduction_note: "", notes: "", place_of_supply_code: "27" });
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [msg, setMsg] = useState("");
-  const [rc, setRc] = useState({ received_on: today, amount: "", tds_amount: "", reference: "", note: "" }); const [cancelling, setCancelling] = useState(false); const [reason, setReason] = useState("");
+  const [rc, setRc] = useState({ received_on: today, amount: "", tds_amount: "", reference: "", note: "" }); const [cancelling, setCancelling] = useState(false);
+  const [seal, setSeal] = useState(true);   // seal and signature on the PDF; the choice is remembered on this device
+  useEffect(() => { try { if (localStorage.getItem("invoice-seal") === "0") setSeal(false); } catch {} }, []);
+  const pickSeal = (on: boolean) => { setSeal(on); try { localStorage.setItem("invoice-seal", on ? "1" : "0"); } catch {} };
+  const [reason, setReason] = useState("");
 
   const load = useCallback(async () => {
     const sb = supabase(); const { data: i, error } = await sb.from("invoices").select("*").eq("id", id).maybeSingle();
@@ -92,7 +96,8 @@ export default function InvoiceView({ id }: { id: string }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2"><h1 className="text-xl font-bold">{inv.invoice_no ?? `Draft · Bill ${inv.bill_no}`}</h1><span className={`text-xs rounded-full px-2 py-0.5 capitalize ${BADGE[inv.status]}`}>{inv.status}</span>
         <span className="text-sm text-slate-500 sm:mr-auto">{client.short_name || client.name} · <Link className="underline" href={`/work-orders/${wo.id}`}>{wo.wo_no}</Link>{project ? ` · ${project}` : ""} · Bill {inv.bill_no}</span>
-        <a className="btn" href={`/api/invoices/${id}`} target="_blank">{draft ? "Preview PDF (saved draft)" : "PDF"}</a>
+        <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={seal} onChange={(e) => pickSeal(e.target.checked)} />Seal and signature on the PDF</label>
+        <a className="btn" href={`/api/invoices/${id}${seal ? "" : "?seal=0"}`} target="_blank">{draft ? "Preview PDF (saved draft)" : "PDF"}</a>
         {draft && <><button className="btn" disabled={busy} onClick={save}>Save draft</button><button className="btn btn-primary" disabled={busy} onClick={issue}>Issue invoice</button></>}</div>
       {err && <p className="warn">{err}</p>}{msg && <p className="text-sm text-green-700">{msg}</p>}
       {inv.status === "cancelled" && <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-700">Cancelled {fmtD(inv.cancelled_at)}: {inv.cancel_reason}. The number {inv.invoice_no} stays in the register.</p>}
