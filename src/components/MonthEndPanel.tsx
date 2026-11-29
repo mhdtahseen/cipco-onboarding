@@ -8,7 +8,7 @@ import ExpectedCard, { salaryView, type SalarySets } from "@/components/payroll/
 // Per payee: bills already billed and unpaid (any month), plus this month not billed yet: what is recorded so far and the rest of the month
 // (meals and per-trip transport at the last 7 days' average, a monthly vehicle, rented items to the month end, next month's rent due on the 1st;
 // worked out by the Payments due loader), plus this month's salaries, PF, ESI and PT from the salary forecast (a project whose month is
-// approved uses its approved payroll instead). Gas and equipment hours count only what is recorded so far: they don't follow a daily pattern.
+// approved uses its approved payroll instead). Gas deliveries and equipment hours come in bursts, so they go on at their average a day since the 1st.
 export type MERow = { key: string; pid: string; project: string; name: string; billed: number; month: number; notes: string[] };
 export type MECat = { category: Category; rows: MERow[]; billed: number; month: number; total: number };
 export type MonthEnd = { ym: string; cats: MECat[]; billed: number; month: number; total: number; salaryLoading: boolean; salaryErr: string };
@@ -64,7 +64,7 @@ export default function MonthEndPanel({ me, salary, project, today }: { me: Mont
         </Fragment>); })}
           <tr className="font-semibold"><td className="p-2">Total<div className="sm:hidden text-[11px] font-normal text-slate-500">{split(me.billed, me.month)}</div></td><td className="text-right tabular-nums hidden sm:table-cell">{inr(me.billed)}</td><td className="text-right tabular-nums hidden sm:table-cell">{inr(me.month)}</td><td className="text-right tabular-nums pr-3">{inr(me.total)}</td></tr></tbody></table>
         {!me.cats.length && <p className="p-4 text-center text-sm text-slate-500">Nothing expected for {monthName(me.ym)}.</p>}</div>
-      <div className="flex flex-wrap items-center gap-x-3 text-[11px] text-slate-500"><span>Unpaid bills: everything billed and not paid yet, of any month (including overdue). This month: what is recorded so far and not billed, plus the rest of the month: meals and per-trip transport at the last 7 days' average a day, monthly vehicles, rented items to the month end, next month's room rent due on the 1st, and this month's salaries with PF, ESI and PT (unmarked days taken as present). Gas and equipment hours count only what is recorded so far. Bills received but not approved are not in it (see "Not in these totals").</span>
+      <div className="flex flex-wrap items-center gap-x-3 text-[11px] text-slate-500"><span>Unpaid bills: everything billed and not paid yet, of any month (including overdue). This month: what is recorded so far and not billed, plus the rest of the month: meals and per-trip transport at the last 7 days' average a day, monthly vehicles, rented items to the month end, gas and equipment hours at their average a day since the 1st, next month's room rent due on the 1st, and this month's salaries with PF, ESI and PT (unmarked days taken as present). Bills received but not approved are not in it (see "Not in these totals").</span>
         <button className="ml-auto text-blue-700 underline" onClick={() => setAll(!all)}>{all ? "Collapse all" : "Expand all"}</button></div>
     </section>
   );
