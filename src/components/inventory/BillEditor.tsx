@@ -9,7 +9,8 @@ import UnitSelect from "@/components/UnitSelect";
 import BillPhoto from "./BillPhoto";
 import ReviewNotes from "./ReviewNotes";
 import ReviewBar from "./ReviewBar";
-import { BLANK_GATEPASS, billSums, dueOfBill, gatepassGaps, ID_TYPES, inr, JSL_LABEL, lineAmount, maskId, maskLast4, PAID_HOW, stageOf, UNITS, type BillEvent, type Gatepass, type InvBill, type InvItem, type ProjectPerson, type ProjectWo, type PurchaseVendor, type ReviewNote } from "@/lib/inventory";
+import MrrPanel from "./MrrPanel";
+import { BLANK_GATEPASS, billSums, dueOfBill, gatepassGaps, ID_TYPES, inr, JSL_LABEL, lineAmount, maskId, maskLast4, PAID_HOW, stageOf, UNITS, type BillEvent, type Gatepass, type InvBill, type InvItem, type Mrr, type MrrLine, type ProjectPerson, type ProjectWo, type PurchaseVendor, type ReviewNote } from "@/lib/inventory";
 
 const BLANK_ITEM = { name: "", qty: "", unit: "", rate: "", gst_pct: "18", hsn: "" };
 const friendly = (e: { code?: string; message: string }) => (e.code === "23505" ? "This bill is already entered: same vendor, bill number and date." : e.message);
@@ -35,7 +36,9 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [msg, setMsg] = useState("");
   const [g, setG] = useState<Gatepass>(BLANK_GATEPASS); const [gSaved, setGSaved] = useState<Gatepass | null>(null); const [showGate, setShowGate] = useState(false);
   const [addOpen, setAddOpen] = useState(false);   // for a reviewer, the add-item form opens on request
-  const [editHead, setEditHead] = useState(false);   // once saved the bill's header folds away, so on a phone the item form is the first thing on screen
+  const [editHead, setEditHead] = useState(false);
+  // "Got the bill": an entry without a bill becomes the bill that came later (2026-11-inventory-got-bill.sql), keeping its items and stock
+  const [gotBill, setGotBill] = useState(false);   // once saved the bill's header folds away, so on a phone the item form is the first thing on screen
 
   const [notes, setNotes] = useState<ReviewNote[]>([]); const [events, setEvents] = useState<BillEvent[]>([]); const [target, setTarget] = useState("");
   const loadExtras = useCallback(async () => {
@@ -44,6 +47,9 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
     if (!n.error) setNotes((n.data ?? []) as ReviewNote[]); if (!e.error) setEvents((e.data ?? []) as BillEvent[]);   // an error just means there is nothing to show
   }, [bill?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void loadExtras(); }, [loadExtras, bill?.status]);
+  // the bill's MRRs on the JSL portal (2026-11-inventory-mrr-history.sql; before it is run there are none)
+  const [mrrs, setMrrs] = useState<Mrr[]>([]);
+  useEffect(() => { if (!bill) return; (async () => { const r = await supabase().from("inventory_mrrs").select("*").eq("bill_id", bill.id).order("seq"); if (!r.error) setMrrs((r.data ?? []) as Mrr[]); })(); }, [bill?.id, bill?.jsl_status, bill?.jsl_mrr, bill?.jsl_ref, bill?.status]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [people, setPeople] = useState<ProjectPerson[]>([]); const [wos, setWos] = useState<ProjectWo[]>([]); const [wo, setWo] = useState("");
 
@@ -111,6 +117,29 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
     flash(`${editItem ? "Updated" : "Added"}: ${row.name}`); setEditItem(null); setF((x) => ({ ...BLANK_ITEM, unit: x.unit, gst_pct: x.gst_pct })); await onChanged(); nameRef.current?.focus();
   }
   async function delItem(i: InvItem) { if (!confirm(`Remove ${i.name}?`)) return; const { error } = await supabase().from("inventory_bill_items").delete().eq("id", i.id); if (error) return setErr(error.message); if (editItem === i.id) { setEditItem(null); setF(blank); } await onChanged(); }
+  const canGotBill = !!bill && kind === "no_bill" && !bill.voided_at && creditOn && !viewer && (st === "recorded" || st === "submitted" ? staff : mineOpen);
+  function startGotBill() {
+    if (!bill) return; const v = vendorOf(bill.vendor_name); setPayTouched(false); setPhoto(null); setErr(""); setMsg(""); setEditHead(false);
+    setH({ vendor_name: bill.vendor_name, vendor_gstin: v?.gstin ?? "", bill_no: "", bill_date: bill.bill_date, bill_total: "", other_charges: "", note: bill.note ?? "", pay_status: v?.credit ? "to_pay" : "paid", paid_how: "", paid_by: "", paid_ref: "", paid_on: "" });
+    setGotBill(true);
+  }
+  async function saveGotBill() {
+    if (!bill) return; const total = Number(h.bill_total || 0); setMsg(""); setErr("");
+    if (!h.vendor_name.trim()) return setErr("Enter the vendor's name."); if (!h.bill_no.trim()) return setErr("Enter the bill number."); if (!h.bill_date) return setErr("Choose the bill's date."); if (!(total > 0)) return setErr("Enter the bill's total, as printed.");
+    if (h.pay_status === "paid" && !h.paid_how) return setErr("Say how it was paid: by the office or in site cash. Or choose To pay.");
+    if (h.pay_status === "paid" && h.paid_how === "site_cash" && !h.paid_by.trim()) return setErr("Say who paid it in site cash.");
+    if (!photo && !bill.bill_path) return setErr("Attach the photo of the bill.");
+    setBusy(true); const path = await uploadPhoto(); if (path === undefined) { setBusy(false); return; }
+    const wasRecorded = st === "recorded";
+    const { data, error } = await supabase().rpc("inventory_got_bill", { p_bill: bill.id, p_vendor: h.vendor_name.trim(), p_gstin: h.vendor_gstin.trim(), p_bill_no: h.bill_no.trim(), p_date: h.bill_date, p_total: total, p_other: Number(h.other_charges || 0), p_path: photo ? path : null,
+      p_pay: h.pay_status, p_how: h.pay_status === "paid" ? h.paid_how : "", p_by: h.paid_by.trim(), p_ref: h.paid_ref.trim(), p_on: h.pay_status === "paid" ? h.paid_on || h.bill_date : null });
+    setBusy(false);
+    if (error) return setErr(/inventory_got_bill|schema cache/i.test(error.message) ? "Adding the bill needs the 2026-11-inventory-got-bill.sql migration." : friendly(error));
+    const left = data as string | null; setGotBill(false); setPhoto(null);
+    flash(wasRecorded ? (left ? `It is a bill now, open again: ${left} Then Record it. The entry's amount paid is off the expenses until then.` : `Recorded as bill ${h.bill_no.trim()} ✓ ₹${inr(total)} is in the project's expenses in place of the entry's amount${h.pay_status === "to_pay" ? ", owed to the vendor" : ""}.`)
+      : `It is a bill now ✓${left ? ` ${left}` : ""}`);
+    await onChanged(); await loadExtras();
+  }
   // ---- a recorded bill: paid now, or to pay (Operations / Admin; purchase_bill_set_paid) ----
   const [pf, setPf] = useState<{ how: "" | "office" | "site_cash"; by: string; ref: string; on: string } | null>(null);
   async function setPaid(status: "paid" | "to_pay") {
@@ -136,9 +165,19 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
   const pickSig = items.map((i) => `${i.id}:${i.jsl_send !== false}`).join(",");
   useEffect(() => { setPicked({}); }, [pickSig]);   // what is saved has changed: show that
   // A bill already on the JSL portal, reopened to correct prices: the items that went to the portal keep their name, quantity and unit (2026-11-inventory-jsl-pick.sql)
-  const portalFix = !!bill && bill.jsl_status === "submitted" && st !== "recorded" && !bill.voided_at;
-  const onMrr = (i: InvItem) => portalFix && i.jsl_send !== false;
-  const lockedLine = portalFix && !!editItem && items.some((x) => x.id === editItem && x.jsl_send !== false);
+  // An Admin may change everything on such a bill (2026-11-inventory-mrr-history.sql); a new MRR can then carry the changes
+  const onPortal = !!bill && (bill.jsl_status === "submitted" || mrrs.some((m) => m.status === "sent"));
+  const portalFix = !!bill && onPortal && st !== "recorded" && !bill.voided_at;
+  const onMrr = (i: InvItem) => portalFix && !admin && i.jsl_send !== false;
+  const lockedLine = portalFix && !admin && !!editItem && items.some((x) => x.id === editItem && x.jsl_send !== false);
+  const pendingMrr = mrrs.find((m) => m.id === bill?.jsl_mrr && m.status === "pending");
+  const mrrLines: MrrLine[] = pendingMrr ? pendingMrr.lines : [];
+  async function requestMrr(lines: MrrLine[] | null, againOf: string | null) {
+    if (!bill) return; setBusy(true); setMsg(""); setErr("");
+    const { error } = await supabase().rpc("inventory_mrr_request", { p_bill: bill.id, p_lines: lines, p_again: againOf }); setBusy(false);
+    if (error) return setErr(/inventory_mrr_request|schema cache/i.test(error.message) ? "A new MRR needs the 2026-11-inventory-mrr-history.sql migration." : error.message);
+    flash("MRR ready ✓ Check the gate details below, then authorize and send it."); await onChanged();
+  }
   const sendsItem = (i: InvItem) => picked[i.id] ?? i.jsl_send !== false;
   const toSend = items.filter(sendsItem);
   async function pickItem(i: InvItem, on: boolean) {
@@ -182,7 +221,7 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
   const j = bill ? JSL_LABEL[bill.jsl_status] : null; const recorded = bill?.status === "recorded" && !bill.voided_at;
   const wanted = !!bill?.jsl_wanted;   // sending to the JSL portal is optional: an Admin switches it on for a bill, and until then nobody sees or fills in any portal details
   const gateOpen = !!bill && !bill.voided_at && canEnter && ["none", "failed"].includes(bill.jsl_status);
-  const gaps = gatepassGaps(gSaved, people); const takeBack = staff && !!bill && !bill.voided_at && !generated && ["none", "authorized", "failed", "submitted"].includes(bill.jsl_status);
+  const gaps = gatepassGaps(gSaved, people); const takeBack = staff && !!bill && !bill.voided_at && !generated;
   const notesMode: "review" | "rework" | "read" = reviewing ? "review" : st === "returned" && canEnter ? "rework" : "read";
   const hasSide = mineOpen || (recorded && (wanted || admin || takeBack)) || events.length > 0 || (notesMode === "read" && notes.length > 0);
   // ready to submit or record: the items add up to the bill's total and its photo is there; for an entry without a bill, it has items and a reason
@@ -208,9 +247,10 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
 
   const sec1 = (<>
       {/* 1. the bill */}
-      <section className="card !p-3 space-y-3"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><h2 className="text-sm font-semibold">{noBill ? "1. The entry" : "1. The bill"}</h2><span className="ml-auto flex gap-2">{bill?.bill_path && !editHead && <a className="btn btn-sm" href={`/api/inventory/view?bill=${bill.id}`} target="_blank" rel="noreferrer">{generated ? "View challan" : noBill ? "View photo" : "View bill"}</a>}{editable && bill && (noBill || bill.bill_path) && !editHead && <button className="btn btn-sm" onClick={() => setEditHead(true)}>Edit</button>}</span></div>
-        {editable && (!bill || editHead || (!noBill && !bill.bill_path)) ? <>
-          {noBill ? <div className="grid gap-3 sm:grid-cols-2">
+      <section className="card !p-3 space-y-3"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><h2 className="text-sm font-semibold">{gotBill ? "1. The bill that came" : noBill ? "1. The entry" : "1. The bill"}</h2><span className="ml-auto flex gap-2">{bill?.bill_path && !editHead && <a className="btn btn-sm" href={`/api/inventory/view?bill=${bill.id}`} target="_blank" rel="noreferrer">{generated ? "View challan" : noBill ? "View photo" : "View bill"}</a>}{editable && bill && (noBill || bill.bill_path) && !editHead && !gotBill && <button className="btn btn-sm" onClick={() => setEditHead(true)}>Edit</button>}{canGotBill && !gotBill && <button className="btn btn-sm btn-primary" onClick={startGotBill}>Got the bill</button>}</span></div>
+        {gotBill && bill && <p className="text-sm text-slate-600 rounded-xl bg-blue-50/70 px-3 py-2">Enter the bill that came for this entry. The entry becomes the bill: its items{st === "recorded" ? " and the stock taken in from them" : ""} stay as they are.{st === "recorded" ? <> {Number(bill.bill_total) > 0 ? `The entry's ₹${inr(Number(bill.bill_total))} comes off the expenses and the` : "The"} bill's total goes on in its place, once, when it is recorded: at once if the items add up to it; if not, correct the item rates, then Record.</> : " It then needs to add up to its items like any bill."}</p>}
+        {gotBill || (editable && (!bill || editHead || (!noBill && !bill.bill_path))) ? <>
+          {noBill && !gotBill ? <div className="grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2"><label className="lbl">Reason: where did these items come from?</label><textarea className="inp !min-h-20" value={h.note} onChange={(e) => setH({ ...h, note: e.target.value })} placeholder="For example: cash purchase, the shop gave no bill. Or: transferred from the MAN site." /></div>
             <div><label className="lbl">From <span className="font-normal text-slate-400">(supplier or place, optional)</span></label><input className="inp" list="inv-vendors" value={h.vendor_name} onChange={(e) => setH({ ...h, vendor_name: e.target.value })} /><datalist id="inv-vendors">{vendors.map((v) => <option key={v} value={v} />)}</datalist></div>
             <div><label className="lbl">Date received</label><input className="inp" type="date" value={h.bill_date} onChange={(e) => setH({ ...h, bill_date: e.target.value })} /></div>
@@ -235,7 +275,7 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
               </div> : <p className="text-xs text-slate-500">Owed to the vendor, due by {new Date(dueOfBill(h.bill_date || istToday()) + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} (the month end). The office pays it from Purchases → Vendors.{owed !== null && curVendor?.credit_limit != null && owed + Number(h.bill_total || 0) > curVendor.credit_limit ? <b className="block text-amber-700 mt-1">This takes {curVendor.name} to ₹{inr(owed + Number(h.bill_total || 0))}, over its credit limit of ₹{inr(curVendor.credit_limit)}.</b> : null}</p>}
             </fieldset>}
           </div>}
-          <div className="flex flex-wrap gap-2 form-actions"><button className="btn btn-primary" disabled={busy} onClick={saveHeader}>{busy ? "Saving…" : bill ? (noBill ? "Save entry details" : "Save bill details") : "Save and add items"}</button>{editHead && <button className="btn" onClick={() => { setEditHead(false); setPhoto(null); setH({ vendor_name: bill!.vendor_name, vendor_gstin: bill!.vendor_gstin, bill_no: bill!.bill_no, bill_date: bill!.bill_date, bill_total: String(bill!.bill_total), other_charges: Number(bill!.other_charges) ? String(bill!.other_charges) : "", note: bill!.note ?? "", ...payOf(bill) }); }}>Cancel</button>}{bill?.bill_path && <a className="btn" href={`/api/inventory/view?bill=${bill.id}`} target="_blank" rel="noreferrer">{generated ? "View challan" : noBill ? "View photo" : "View bill"}</a>}</div>
+          <div className="flex flex-wrap gap-2 form-actions"><button className="btn btn-primary" disabled={busy} onClick={gotBill ? saveGotBill : saveHeader}>{busy ? "Saving…" : gotBill ? (st === "recorded" ? "Save the bill and record it" : "Save as a bill") : bill ? (noBill ? "Save entry details" : "Save bill details") : "Save and add items"}</button>{(editHead || gotBill) && <button className="btn" onClick={() => { setEditHead(false); setGotBill(false); setPhoto(null); setH({ vendor_name: bill!.vendor_name, vendor_gstin: bill!.vendor_gstin, bill_no: bill!.bill_no, bill_date: bill!.bill_date, bill_total: String(bill!.bill_total), other_charges: Number(bill!.other_charges) ? String(bill!.other_charges) : "", note: bill!.note ?? "", ...payOf(bill) }); }}>Cancel</button>}{bill?.bill_path && <a className="btn" href={`/api/inventory/view?bill=${bill.id}`} target="_blank" rel="noreferrer">{generated ? "View challan" : noBill ? "View photo" : "View bill"}</a>}</div>
         </> : bill && noBill ? <div className="text-sm space-y-2">
           <div className="grid gap-2 grid-cols-3"><div><div className="text-xs text-slate-400">From</div>{bill.vendor_name || "—"}</div><div><div className="text-xs text-slate-400">Date</div>{new Date(bill.bill_date + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</div>{generated ? <div><div className="text-xs text-slate-400">Challan</div>{bill.bill_no || "—"}</div> : <div><div className="text-xs text-slate-400">Amount paid</div>{Number(bill.bill_total) > 0 ? <b className="tabular-nums">₹{inr(Number(bill.bill_total))}</b> : "None"}</div>}</div>
           <div><div className="text-xs text-slate-400">{generated ? "Delivery" : "Reason"}</div><div className="break-words">{bill.note || "—"}</div></div>
@@ -337,24 +377,24 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
       </section>}
 
       {/* 4. the Admin's decision */}
-      {recorded && j && wanted && <section className="card !p-3 space-y-2"><div className="flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold">4. Send to the JSL portal</h2><span className={`text-[11px] rounded-full px-2 py-0.5 ${j.cls}`}>{j.text}</span></div>
-        {items.length > 0 && <div className="rounded-lg border border-slate-200 p-2 space-y-1" data-jsl-items>
+      {recorded && j && wanted && <section className="card !p-3 space-y-2"><div className="flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold">4. Send to the JSL portal</h2><span className={`text-[11px] rounded-full px-2 py-0.5 ${j.cls}`}>{j.text}</span>{pendingMrr && <span className="text-xs text-slate-600">MRR #{pendingMrr.seq} ({pendingMrr.kind === "again" ? "sent again" : "new"})</span>}</div>
+        {items.length > 0 && !pendingMrr && !onPortal && <div className="rounded-lg border border-slate-200 p-2 space-y-1" data-jsl-items>
           <div className="flex flex-wrap items-center gap-2 text-xs"><span className="font-semibold text-slate-600">Items on the MRR</span><span className="text-slate-500">{toSend.length} of {items.length}</span>
-            {admin && ["none", "authorized", "failed"].includes(bill.jsl_status) && items.length > 1 && <><button type="button" className="tlink ml-auto" disabled={busy || toSend.length === items.length} onClick={() => items.filter((i) => !sendsItem(i)).forEach((i) => pickItem(i, true))}>Tick all</button></>}</div>
-          {items.map((i) => { const can = admin && ["none", "authorized", "failed"].includes(bill.jsl_status); return (
+            {admin && items.length > 1 && <><button type="button" className="tlink ml-auto" disabled={busy || toSend.length === items.length} onClick={() => items.filter((i) => !sendsItem(i)).forEach((i) => pickItem(i, true))}>Tick all</button></>}</div>
+          {items.map((i) => { const can = admin; return (
             <div key={i.id} className={`flex items-center gap-2 text-sm ${sendsItem(i) ? "" : "text-slate-400 line-through"}`}><input type="checkbox" aria-label={`Send ${i.name}`} checked={sendsItem(i)} disabled={!can || busy} onChange={(e) => pickItem(i, e.target.checked)} /><span className="min-w-0 flex-1 truncate">{i.name}</span>
               {can && sendsItem(i) ? <span className="flex items-center gap-1 shrink-0"><input className="inp !w-20 !py-0.5 text-right tabular-nums" inputMode="decimal" aria-label={`${i.name}: quantity for the portal`} value={qtyEdit[i.id] ?? String(portalQty(i))} onChange={(e) => setQtyEdit({ ...qtyEdit, [i.id]: e.target.value.replace(/[^\d.]/g, "") })} onBlur={() => saveJslQty(i)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} /><span className="text-xs text-slate-500">of {i.qty} {i.unit}</span></span>
                 : <span className="tabular-nums text-xs shrink-0">{sendsItem(i) && portalQty(i) !== Number(i.qty) ? `${portalQty(i)} of ${i.qty}` : i.qty} {i.unit}</span>}</div>); })}
-          {admin && ["none", "authorized", "failed"].includes(bill.jsl_status) && <p className="text-[11px] text-slate-400">Tick what goes on the MRR. A quantity can be less than the bill&apos;s: only that much goes to the portal. The bill, its cost and the stock keep the full amount.</p>}
-          {toSend.length === 0 && <p className="text-xs text-amber-700">Tick at least one item to send.</p>}
+          {admin && <p className="text-[11px] text-slate-400">Tick what goes on the MRR. A quantity can be less than the bill&apos;s: only that much goes to the portal. The bill, its cost and the stock keep the full amount.</p>}
+          {toSend.length === 0 && !pendingMrr && !onPortal && <p className="text-xs text-amber-700">Tick at least one item to send.</p>}
         </div>}
         {["none", "failed"].includes(bill.jsl_status) && <>
           {bill.jsl_status === "failed" && <p className="warn">The last attempt failed before anything was saved on the portal{bill.jsl_error ? `: ${bill.jsl_error}` : "."}</p>}
           {!viewer && gaps.length > 0 && <p className="text-sm text-amber-700">Still needed: {gaps.join(", ")}.</p>}
           {staff && (wos.length === 0 ? <p className="text-sm text-amber-700">This project has no active work order. Add one under Work orders first.</p> : wos.length === 1 ? <p className="text-sm text-slate-600">WO {wos[0].wo_no}</p> : admin ? <div><label className="lbl">Work order</label><select className="inp" value={wo} onChange={(e) => setWo(e.target.value)}><option value="">Choose…</option>{wos.map((w) => <option key={w.wo_no} value={w.wo_no}>{w.wo_no} · {w.title}</option>)}</select></div> : <p className="text-sm text-slate-600">This project has {wos.length} active work orders. The Admin chooses one when authorizing.</p>)}
-          {admin ? <button className="btn btn-primary" disabled={busy || gaps.length > 0 || !wo || toSend.length === 0} onClick={() => confirm(`Authorize ${toSend.length} item${toSend.length === 1 ? "" : "s"} from bill ${bill.bill_no} as one MRR on the JSL portal, against WO ${wo}?`) && act("inventory_authorize_jsl", { p_bill: bill.id, p_wo: wo }, "Authorized ✓")}>Authorize for JSL portal</button> : <p className="text-sm text-slate-500">Waiting for an Admin to authorize.</p>}</>}
+          {admin ? <button className="btn btn-primary" disabled={busy || gaps.length > 0 || !wo || (pendingMrr ? mrrLines.length === 0 : toSend.length === 0)} onClick={() => confirm(`Authorize ${pendingMrr ? `MRR #${pendingMrr.seq}: ${mrrLines.length} line${mrrLines.length === 1 ? "" : "s"}` : `${toSend.length} item${toSend.length === 1 ? "" : "s"}`} from bill ${bill.bill_no} as one MRR on the JSL portal, against WO ${wo}?`) && act("inventory_authorize_jsl", { p_bill: bill.id, p_wo: wo }, "Authorized ✓")}>Authorize for JSL portal</button> : <p className="text-sm text-slate-500">Waiting for an Admin to authorize.</p>}</>}
         {bill.jsl_status === "authorized" && <><p className="text-sm text-slate-600">Authorized{staff && wo ? ` against WO ${wo}` : ""}. It has not been sent yet. If nobody presses Send, it goes to the portal by itself at 08:30 India time (Monday to Saturday).</p>
-          {admin && <div className="flex flex-wrap gap-2"><button className="btn btn-primary" disabled={busy || toSend.length === 0} onClick={() => confirm(`Send ${toSend.length} of ${items.length} item${items.length === 1 ? "" : "s"} from bill ${bill.bill_no} to the JSL portal now?\n\n${toSend.map((i) => `• ${i.name}: ${portalQty(i)} ${i.unit}`).join("\n")}\n\nThis raises a real Material Requisition on the portal. Once it is saved it cannot be undone from here.`) && sendNow()}>Send to the JSL portal now</button><button className="btn" disabled={busy} onClick={() => act("inventory_withdraw_jsl", { p_bill: bill.id }, "Authorization withdrawn.")}>Withdraw authorization</button></div>}</>}
+          {admin && <div className="flex flex-wrap gap-2"><button className="btn btn-primary" disabled={busy || (pendingMrr ? mrrLines.length === 0 : toSend.length === 0)} onClick={() => confirm(`Send ${pendingMrr ? `MRR #${pendingMrr.seq} (${mrrLines.length} line${mrrLines.length === 1 ? "" : "s"})` : `${toSend.length} of ${items.length} item${items.length === 1 ? "" : "s"}`} from bill ${bill.bill_no} to the JSL portal now?\n\n${(pendingMrr ? mrrLines.map((l) => `• ${l.name}: ${l.qty} ${l.unit}`) : toSend.map((i) => `• ${i.name}: ${portalQty(i)} ${i.unit}`)).join("\n")}\n\nThis raises a real Material Requisition on the portal. Once it is saved it cannot be undone from here.`) && sendNow()}>Send to the JSL portal now</button><button className="btn" disabled={busy} onClick={() => act("inventory_withdraw_jsl", { p_bill: bill.id }, "Authorization withdrawn.")}>Withdraw authorization</button></div>}</>}
         {running && <div className="space-y-2"><p className="text-sm text-slate-700" role="status">{bill.jsl_status === "sending" ? "The robot is logging in and filling in the form. Nothing is saved on the portal yet." : "The robot has pressed Save and is checking the portal's Report for the new requisition."} This page updates by itself.</p>
           {admin && <button className="btn btn-sm" disabled={busy} onClick={checkStatus}>Check status</button>}</div>}
         {bill.jsl_status === "needs_check" && <div className="space-y-2"><p className="text-sm text-amber-800">The robot pressed Save but could not confirm it, so the MRR may or may not exist. Look on the JSL portal (Report) and then tell the app what you found. Nothing is sent again by itself.{bill.jsl_error ? ` (${bill.jsl_error})` : ""}</p>
@@ -362,10 +402,12 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
             <button className="btn btn-primary" disabled={busy || !/^\d{8}-\d+$/.test(refIn.trim())} onClick={() => act("inventory_jsl_resolve", { p_bill: bill.id, p_exists: true, p_ref: refIn.trim() }, "Recorded as on the portal.")}>It is on the portal</button>
             <button className="btn" disabled={busy} onClick={() => confirm("Only choose this if you have looked at the portal's Report and the requisition is NOT there. The bill can then be authorized and sent again.") && act("inventory_jsl_resolve", { p_bill: bill.id, p_exists: false, p_ref: null }, "Marked as not sent. You can authorize it again.")}>It is not there</button></div>}</div>}
         {bill.jsl_status === "submitted" && <p className="text-sm text-green-800">JSL reference: <b>{bill.jsl_ref || "—"}</b></p>}
-        {admin && ["none", "authorized", "failed"].includes(bill.jsl_status) && <button className="btn btn-sm" disabled={busy} onClick={() => confirm("Take this bill off the JSL portal? It stays an expense. Any authorization is withdrawn; the portal details stay saved.") && act("inventory_set_jsl_wanted", { p_bill: bill.id, p_on: false }, "Switched off: this bill is an expense only.")}>Don't send this bill to the portal</button>}
+        {admin && !onPortal && <button className="btn btn-sm" disabled={busy} onClick={() => confirm("Take this bill off the JSL portal? It stays an expense. Any authorization is withdrawn; the portal details stay saved.") && act("inventory_set_jsl_wanted", { p_bill: bill.id, p_on: false }, "Switched off: this bill is an expense only.")}>Don't send this bill to the portal</button>}
       </section>}
 
-      {bill && takeBack && recorded && <div className="flex flex-wrap gap-2 form-actions">{bill.jsl_status === "submitted" ? <button className="btn" disabled={busy} onClick={() => confirm(`Reopen this bill to correct its prices?\n\nIt is on the JSL portal as MRR ${bill.jsl_ref || ""}: the items sent keep their name, quantity and unit, and it is not sent again. Its expense comes off until it is recorded again.`) && act("inventory_reopen_bill", { p_bill: bill.id }, "Reopened to correct prices. The expense has come off until it is recorded again.")}>Correct prices</button>
+      {bill && recorded && wanted && onPortal && (staff || viewer) && <MrrPanel bill={bill} items={items} mrrs={mrrs} admin={admin} busy={busy} onRequest={requestMrr} onCancel={() => act("inventory_mrr_cancel", { p_bill: bill.id }, "Cancelled. The bill is back to its last MRR on the portal.")} />}
+      {bill && takeBack && recorded && <div className="flex flex-wrap gap-2 form-actions">{onPortal && admin ? <button className="btn" disabled={busy || ["sending", "submitting", "needs_check"].includes(bill.jsl_status)} onClick={() => confirm(`Reopen this bill to edit it?\n\nIt is on the JSL portal (MRR ${bill.jsl_ref || ""}). You can change everything: names, quantities, units, add or remove items, prices. The MRRs already sent stay on the portal as they are. After recording it again you can raise a new MRR for what changed. Its expense comes off until it is recorded again.`) && act("inventory_reopen_bill", { p_bill: bill.id }, "Reopened to edit. The expense has come off until it is recorded again.")}>Reopen to edit</button>
+        : onPortal ? <button className="btn" disabled={busy} onClick={() => confirm(`Reopen this bill to correct its prices?\n\nIt is on the JSL portal as MRR ${bill.jsl_ref || ""}: the items sent keep their name, quantity and unit, and it is not sent again. Its expense comes off until it is recorded again.`) && act("inventory_reopen_bill", { p_bill: bill.id }, "Reopened to correct prices. The expense has come off until it is recorded again.")}>Correct prices</button>
         : <><button className="btn" disabled={busy} onClick={() => confirm("Reopen this bill? Its expense comes off until it is recorded again.") && act("inventory_reopen_bill", { p_bill: bill.id }, "Reopened. The expense has come off the project.")}>Reopen bill</button><button className="btn btn-danger" disabled={busy} onClick={voidBill}>Void bill</button></>}</div>}
   </>);
   const historyPanel = events.length > 0 ? <details className="card !p-3 text-sm"><summary className="cursor-pointer font-semibold">History</summary><ul className="mt-2 space-y-1.5">{events.map((e) => <li key={e.id}><span className="font-medium">{({ submitted: "Submitted for review", returned: "Sent back", approved: "Approved", recorded: "Recorded", reopened: "Reopened", voided: "Voided" } as const)[e.kind]}</span> <span className="text-xs text-slate-500">{new Date(e.created_at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>{e.note && <div className="text-slate-600 whitespace-pre-wrap break-words">{e.note}</div>}</li>)}</ul></details> : null;
@@ -379,7 +421,8 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
       {bill?.voided_at && <p className="text-sm rounded-xl px-3 py-2 bg-slate-50 text-slate-700">This bill is void: {bill.void_reason}. It is not in expenses or in the received list.</p>}
       {bill && rented && <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm"><b className="text-violet-800">Rented items.</b> This entry was made when the delivery was recorded on <a className="underline" href="/site-supplies">Site supplies → Equipment → Rented</a>. The items go back to the vendor, so they are not stock. To change or remove it, void the rental there. Rent goes through the vendor's bills and payments, so nothing is added to expenses here.</div>}
       {bill && generated && !rented && <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm"><b className="text-blue-800">From a gas delivery.</b> This entry was made when the truck visit was recorded on <a className="underline" href="/site-supplies">Site supplies</a>. To change or remove it, void the delivery there. The gas money goes through the vendor's bills and payments, so nothing is added to expenses here.</div>}
-      {portalFix && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm" data-portal-fix><b className="text-amber-900">Correcting prices.</b> This bill is on the JSL portal as MRR <b>{bill!.jsl_ref || "—"}</b>. Items marked "On MRR" keep their name, quantity and unit; change their rate, GST or HSN, and the bill total if needed, then record it again. It is not sent to the portal again.</div>}
+      {portalFix && admin && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm" data-portal-fix><b className="text-amber-900">Editing a bill on the JSL portal.</b> Its MRRs (latest <b>{bill!.jsl_ref || "—"}</b>) stay on the portal as they are. Change anything here, then record it again; you can then raise a new MRR for what changed. Stock already taken in from an item cannot go below what was taken in.</div>}
+      {portalFix && !admin && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm" data-portal-fix><b className="text-amber-900">Correcting prices.</b> This bill is on the JSL portal as MRR <b>{bill!.jsl_ref || "—"}</b>. Items marked "On MRR" keep their name, quantity and unit; change their rate, GST or HSN, and the bill total if needed, then record it again. It is not sent to the portal again.</div>}
       {bill && st === "returned" && !bill.voided_at && canEnter && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm space-y-1"><b className="text-red-800">Sent back for rework</b>{lastReturn && <p className="whitespace-pre-wrap break-words">{lastReturn.note}</p>}<p className="text-xs text-slate-600">Fix what is marked below, tick each correction off, then submit it again.</p></div>}
       {bill && st === "submitted" && !bill.voided_at && !staff && <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm"><b className="text-blue-800">Waiting for review.</b> Operations or an Admin will approve it or send it back. It cannot be changed until then.</div>}
 

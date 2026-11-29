@@ -8,7 +8,25 @@ export type BillEvent = { id: string; bill_id: string; kind: "submitted" | "retu
 export type JslStatus = "none" | "authorized" | "sending" | "submitting" | "submitted" | "failed" | "needs_check";
 export type InvBill = { id: string; project_id: string; vendor_name: string; vendor_gstin: string; bill_no: string; bill_date: string; bill_total: number; other_charges: number; bill_path: string | null; note: string; status: BillStatus; kind: "bill" | "no_bill" | "gas" | "rental"; source: string | null; submitted_by: string | null; submitted_at: string | null; jsl_status: JslStatus; jsl_wanted: boolean; jsl_authorized_at: string | null; jsl_ref: string | null; jsl_error: string | null; jsl_submitted_at: string | null; created_at: string; voided_at: string | null; void_reason: string | null;
   /** 2026-11-purchases-credit.sql: the vendor on the list, and whether the bill is paid (missing before it is run = paid) */
-  vendor_id?: string | null; pay_status?: "paid" | "to_pay"; paid_how?: "" | "office" | "site_cash"; paid_by?: string; paid_ref?: string; paid_on?: string | null };
+  vendor_id?: string | null; pay_status?: "paid" | "to_pay"; paid_how?: "" | "office" | "site_cash"; paid_by?: string; paid_ref?: string; paid_on?: string | null;
+  /** 2026-11-inventory-mrr-history.sql: a new MRR being prepared for a bill already on the portal */
+  jsl_mrr?: string | null };
+/** One MRR of a bill (2026-11-inventory-mrr-history.sql): #1 is the first send; later ones are new MRRs or earlier ones sent again. Gate details are masked. */
+export type MrrLine = { item_id: string | null; name: string; qty: number; unit: string };
+export type Mrr = { id: string; bill_id: string; seq: number; kind: "first" | "new" | "again"; again_of: string | null; lines: MrrLine[]; gate: Record<string, string> | null; requisition_no: string | null; status: "pending" | "sent" | "cancelled"; sent_at: string | null; created_at: string };
+/** Each item of the bill against what its sent MRRs carried: what is still to go (diff > 0), what went beyond the bill (diff < 0), and lines no longer on the bill. */
+export function mrrDiff(items: { id: string; name: string; qty: number; unit: string }[], mrrs: Mrr[]) {
+  const sent = mrrs.filter((m) => m.status === "sent").flatMap((m) => m.lines);
+  const key = (name: string, unit: string) => `${name.trim().toLowerCase()}|${unit.trim().toLowerCase()}`;
+  const used = new Set<number>();
+  const rows = items.map((i) => {
+    let got = 0; sent.forEach((l, n) => { if (used.has(n)) return; if (l.item_id === i.id || (!l.item_id || !items.some((x) => x.id === l.item_id)) && key(l.name, l.unit) === key(i.name, i.unit)) { got += Number(l.qty); used.add(n); } });
+    return { item: i, sent: got, diff: Math.round((Number(i.qty) - got) * 1000) / 1000 };
+  });
+  const gone = new Map<string, { name: string; unit: string; qty: number }>();
+  sent.forEach((l, n) => { if (used.has(n)) return; const k = key(l.name, l.unit); const g = gone.get(k) ?? { name: l.name, unit: l.unit, qty: 0 }; g.qty += Number(l.qty); gone.set(k, g); });
+  return { rows, gone: [...gone.values()] };
+}
 export type InvItem = { id: string; bill_id: string; line_no: number; name: string; hsn: string; qty: number; unit: string; rate: number; gst_pct: number; amount: number; jsl_send?: boolean; jsl_qty?: number | null; stock_skip?: boolean };   // jsl_qty: a smaller quantity for the portal; stock_skip: not stock (2026-11-purchases-credit.sql)   // jsl_send: goes to the JSL portal (2026-11-inventory-jsl-pick.sql; missing before it is run = yes)
 export type Gatepass = { wo_no: string; received_by: "hand" | "vehicle"; person_source: "employee" | "other"; person_employee_id: string | null; person_name: string; person_id_type: string; person_id_no: string; vehicle_no: string; driver_name: string; driver_dl_no: string; codriver_name: string; codriver_id_type: string; codriver_id_no: string };
 export type ProjectPerson = { employee_id: string; full_name: string; designation: string | null; aadhaar_last4: string | null; is_default: boolean };
