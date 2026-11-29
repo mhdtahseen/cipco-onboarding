@@ -5,7 +5,7 @@ import type { usePayroll } from "@/lib/payrollData";
 import { prepareUpload, MAX_UPLOAD } from "@/lib/compress";
 
 type P = ReturnType<typeof usePayroll>;
-const proofUrl = (p: string) => `/api/payroll/advance-proof?path=${encodeURIComponent(p)}`;
+const proofUrl = (p: string) => `/api/payroll/proof?path=${encodeURIComponent(p)}`;
 const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 
 // Advances given to people, recovered in instalments through payroll until cleared.
@@ -15,7 +15,7 @@ export default function AdvancesTab({ P, pid, today }: { P: P; pid: string; toda
   // Sends the proof to storage and returns where it is, or null (with the error shown).
   async function upload(picked: File): Promise<string | null> {
     const p = await prepareUpload(picked); if (p.size > MAX_UPLOAD) { setErr("The file is larger than 5 MB."); return null; }
-    const fd = new FormData(); fd.set("file", p); fd.set("projectId", pid); const r = await fetch("/api/payroll/advance-proof", { method: "POST", body: fd });
+    const fd = new FormData(); fd.set("file", p); fd.set("projectId", pid); fd.set("kind", "advances"); const r = await fetch("/api/payroll/proof", { method: "POST", body: fd });
     if (!r.ok) { setErr(await r.text()); return null; } return (await r.json()).path;
   }
   async function attach(id: string, picked: File | undefined) {
