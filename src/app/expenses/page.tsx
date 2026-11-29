@@ -11,6 +11,8 @@ import SpentView from "@/components/SpentView";
 import BillsView from "@/components/BillsView";
 import DepositsView from "@/components/DepositsView";
 import { PageLoader } from "@/components/Loader";
+import { useExpectedSalary } from "@/components/payroll/ExpectedCard";
+import { monthEndOf } from "@/components/MonthEndPanel";
 
 type Tab = "due" | "spent" | "bills" | "deposits";
 const TABS: readonly (readonly [Tab, string])[] = [["due", "Due"], ["spent", "Spent"], ["bills", "Bills"], ["deposits", "Deposits"]];
@@ -26,6 +28,8 @@ export default function ExpensesPage() {
   const { tabs: shownTabs } = useAllowedTabs("expenses", TABS, tab, setTab); const see = shownTabs.some(([k]) => k === "due"), mayList = shownTabs.some(([k]) => k === "spent"), mayBills = shownTabs.some(([k]) => k === "bills"), mayDeposits = shownTabs.some(([k]) => k === "deposits") && (role === "admin" || role === "staff"); const mayAdd = usePerms().can("expenses", "create", "spent");
   const data = useExpenseData();
   const [due, setDue] = useState<PaymentsDue | null>(null); const [dueErr, setDueErr] = useState("");
+  const salary = useExpectedSalary(today, see);   // this month's salaries, forecast (for "Expected for the month")
+  const me = useMemo(() => monthEndOf(due, salary, project, today), [due, salary, project, today]);
 
   // ?tab=spent&project=<id>&add=1 : links from the project page
   useEffect(() => { const q = new URLSearchParams(window.location.search); if (q.get("tab") === "spent") setTab("spent"); if (q.get("tab") === "bills") setTab("bills"); if (q.get("tab") === "deposits") setTab("deposits"); const p = q.get("project"); if (p) setProject(p); if (q.get("add") === "1") { setTab("spent"); setAdd(true); } setReady(true); }, []);
@@ -39,7 +43,7 @@ export default function ExpensesPage() {
     const mine = data.exps.filter((e) => !project || e.project_id === project), amt = (m: string) => mine.filter((e) => e.expense_date.startsWith(m)).reduce((s, e) => s + Number(e.amount), 0);
     return {
       overdue: sum({ ...base, scope: "now", month: cur, lens: "due" }, "overdue"), dueMonth: sum({ ...base, scope: "month", month: cur, lens: "due" }, "pending"),
-      next: sum({ ...base, scope: "month", month: addMonth(cur, 1), lens: "due" }, "pending"), spent: amt(cur), spentPrev: amt(addMonth(cur, -1)),
+      spent: amt(cur), spentPrev: amt(addMonth(cur, -1)),
     };
   }, [due, project, data.exps, today, cur]);
 
@@ -65,7 +69,7 @@ export default function ExpensesPage() {
           {card("Overdue", strip.overdue, "to pay now", { bad: true, go: "due" })}
           {card("Due this month", strip.dueMonth, monthWord(cur) + ", unpaid", { go: "due" })}
           {card("Spent this month", strip.spent, monthWord(cur), { go: "spent" })}
-          {card("Forecast next month", strip.next, monthWord(addMonth(cur, 1)) + ", billed so far", { go: "due" })}
+          {card(`Expected for ${monthWord(cur)}`, me?.total ?? 0, me?.salaryLoading ? "working out salaries…" : "bills + this month to its end", { go: "due" })}
         </> : <>
           {card("Spent this month", strip.spent, monthWord(cur), { go: "spent" })}
           {card("Spent last month", strip.spentPrev, monthWord(addMonth(cur, -1)), { go: "spent" })}
@@ -81,7 +85,7 @@ export default function ExpensesPage() {
 
       {tab === "bills" && mayBills && <BillsView project={project} />}
       {tab === "deposits" && mayDeposits && <DepositsView projects={data.projects} project={project} onChanged={data.reload} />}
-      {tab === "due" && see && <DueView d={due} err={dueErr} project={project} />}
+      {tab === "due" && see && <DueView d={due} err={dueErr} project={project} me={me} salary={salary} />}
       {tab === "spent" && (data.err ? <p className="warn">{data.err}</p> : data.loading ? <PageLoader /> :
         <SpentView projects={data.projects} cats={data.cats} setCats={data.setCats} exps={data.exps} reload={data.reload} project={project} setProject={setProject} openAdd={add} onAddClosed={() => setAdd(false)} />)}
     </div>

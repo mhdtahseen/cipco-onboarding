@@ -8,10 +8,14 @@ import { groupRuns, runCharge, type GOrder, type GPricing, type GProduct, type G
 import { chargeFor, type EqLog, type EqRate } from "./equipment";
 import { rentFor } from "./rentals";
 import { loadRentalBook } from "./rentalBook";
-import type { DueItem } from "./paymentsDueLabels";
+import type { Category, DueItem } from "./paymentsDueLabels";
 
 export type KeyedPayee = Payee & { key: string };
-export type PaymentsDue = { projects: (Omit<ProjectDues, "payees"> & { id: string; payees: KeyedPayee[] })[]; notIncluded: NotIncluded };
+/** What a payee will cost for the rest of this month, on top of what is billed or recorded so far: meals and per-trip transport at the last
+ *  7 days' average per day, a monthly vehicle not recorded yet this month, rented items' rent to the month end, and next month's room rent
+ *  due on the 1st. Salaries are forecast in the browser (Expected salary). Read by the "Expected for the month" panel; not owed, not in the PDF. */
+export type MonthEndLine = { pid: string; key: string; category: Category; name: string; amount: number; note: string };
+export type PaymentsDue = { projects: (Omit<ProjectDues, "payees"> & { id: string; payees: KeyedPayee[] })[]; notIncluded: NotIncluded; monthEnd?: MonthEndLine[] };
 
 const num = (v: unknown) => Number(v ?? 0);
 const dm = (iso: string) => new Date(iso + "T00:00:00+05:30").toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
@@ -32,7 +36,7 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
     all<{ id: string; name: string; project_id: string | null }>(() => sb.from("food_vendors").select("id, name, project_id").order("sort_order")),
     all<any>(() => sb.from("vendor_bills").select("id, vendor_id, project_id, bill_no, bill_from, bill_to, bill_amount, approved_amount, status").is("voided_at", null).order("bill_from")),
     all<{ vendor_id: string; amount: number }>(() => sb.from("vendor_payments").select("vendor_id, amount").is("voided_at", null)),
-    all<{ id: string; name: string; operator: string; billing: string; project_id: string | null }>(() => sb.from("transport_vehicles").select("id, name, operator, billing, project_id")),
+    all<{ id: string; name: string; operator: string; billing: string; project_id: string | null; active?: boolean | null; staff_transport?: boolean | null }>(() => sb.from("transport_vehicles").select("*")),
     all<TransportRate>(() => sb.from("transport_rates").select("id, vehicle_id, price, effective_from")),
     all<{ vehicle_id: string; work_date: string; status: string }>(() => sb.from("transport_runs").select("vehicle_id, work_date, status").order("work_date")),
     all<{ vehicle_id: string; amount: number; work_date: string }>(() => sb.from("transport_errands").select("vehicle_id, amount, work_date").is("voided_at", null)),
@@ -51,6 +55,21 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
   /** The days from `from` to `to` that no period covers, as ranges (what has not been billed yet). */
   const uncovered = (from: string, to: string, periods: { from: string; to: string }[]): [string, string][] => { const out: [string, string][] = []; let start: string | null = null; for (let d = from, n = 0; d <= to && n < 40; d = addDays(d, 1), n++) { const cov = periods.some((p) => d >= p.from && d <= p.to); if (!cov && start === null) start = d; if (cov && start !== null) { out.push([start, addDays(d, -1)]); start = null; } if (!cov && d === to && start !== null) out.push([start, d]); } return out; };
   const pname = new Map(projects.map((p) => [p.id, p.name]));
+  // the rest of this month, per payee (see MonthEndLine)
+  const monthEndDay = `${thisMonth}-${String(new Date(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5, 7)), 0).getDate()).padStart(2, "0")}`;
+  const monthEnd: MonthEndLine[] = [];
+  const dshort = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const inr0 = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+  /** From a cost per day this month: the average of the last 7 days up to the last day with a cost (fewer if it started later), times the days left after it to the month end. */
+  const restOfMonth = (perDay: Map<string, number>, unit: string): { amount: number; note: string } | null => {
+    const days = [...perDay.entries()].filter(([, v]) => v > 0).map(([d]) => d).sort(); if (!days.length) return null;
+    const last = days[days.length - 1], first = days[0]; if (last >= monthEndDay) return null;
+    let from = addDays(last, -6); if (from < first) from = first;
+    let sum = 0, n = 0; for (let d = from; d <= last; d = addDays(d, 1)) { sum += perDay.get(d) ?? 0; n++; }
+    let left = 0; for (let d = addDays(last, 1); d <= monthEndDay; d = addDays(d, 1)) left++;
+    const rate = sum / Math.max(1, n); if (rate <= 0 || !left) return null;
+    return { amount: Math.round(rate * left), note: `${left} day${left === 1 ? "" : "s"} (${dshort(addDays(last, 1))}–${dshort(monthEndDay)}) at ${inr0(rate)} a day, the ${n === 1 ? "last day's" : `last ${n} days'`} average ${unit}` };
+  };
   const by = new Map<string, KeyedPayee[]>(); const notIncluded: NotIncluded = [];
   const add = (pid: string | null, p: KeyedPayee) => { const running = (p.items ?? []).filter((i) => i.state === "running").reduce((s, i) => s + i.total, 0); if (running > 0.004) p.running = running; if (!pid || (p.total - p.paid <= 0.004 && p.paid - p.total <= 0.004 && !p.running)) return; (by.get(pid) ?? by.set(pid, []).get(pid)!).push(p); };
   /** Payments are not tied to a bill, so they are applied to the oldest first. */
@@ -66,7 +85,9 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
     const items: DueItem[] = ap.map((b) => ({ month: b.bill_from.slice(0, 7), label: `Bill ${b.bill_no || "–"} · ${span(b.bill_from, b.bill_to)}`, total: num(b.approved_amount ?? b.bill_amount), paid: 0, dueOn: payDay(b.bill_from.slice(0, 7)), state: "billed" as const }));
     const paidAll = sumBy(vpays, "vendor_id", v.id); allocate(items, paidAll);
     const periods = mine.map((b) => ({ from: b.bill_from, to: b.bill_to })); let running = 0;
-    (matt as any[]).filter((r) => r.project_id === v.project_id && !periods.some((p) => r.work_date >= p.from && r.work_date <= p.to)).forEach((r) => MEALS.forEach((m) => { if (r[m.col] === v.id) running += rateFor(mrates, v.id, m.key, r.work_date) ?? 0; }));
+    const mealDay = new Map<string, number>();
+    (matt as any[]).filter((r) => r.project_id === v.project_id && !periods.some((p) => r.work_date >= p.from && r.work_date <= p.to)).forEach((r) => MEALS.forEach((m) => { if (r[m.col] === v.id) { const c = rateFor(mrates, v.id, m.key, r.work_date) ?? 0; running += c; mealDay.set(r.work_date, (mealDay.get(r.work_date) ?? 0) + c); } }));
+    { const r = restOfMonth(mealDay, "of meals"); if (r && v.project_id) monthEnd.push({ pid: v.project_id, key: `food:${v.id}`, category: "food", name: v.name, ...r }); }
     if (running > 0) items.push({ month: thisMonth, label: `Meals so far this month, not billed yet`, total: running, paid: 0, dueOn: payDay(thisMonth), state: "running" });
     const billed = items.filter((i) => i.state !== "running"), firstOpen = billed.find((i) => i.total - i.paid > 0.004);
     add(v.project_id, { key: `food:${v.id}`, category: "food", name: v.name, forWhat: ap.length ? `${ap.length} approved bill${ap.length === 1 ? "" : "s"}` : running > 0 ? "This month's meals, not billed yet" : "Paid ahead of any approved bill", total: billed.reduce((s, i) => s + i.total, 0), paid: paidAll, oldestDue: firstOpen?.dueOn ?? null, bank: bankOf("food_vendor", v.id), lines: billed.map((i) => ({ label: i.label, total: i.total, paid: i.paid })), items });
@@ -78,6 +99,11 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
     const mine = runsT.filter((r) => r.vehicle_id === v.id); let unpriced = 0; const perMonth = new Map<string, number>(); const addMonth = (m: string, a: number) => perMonth.set(m, (perMonth.get(m) ?? 0) + a);
     if (v.billing === "per_trip") mine.filter((r) => r.status === "showed").forEach((r) => { const pr = tripRate(rates, v.id, r.work_date); if (pr === null) unpriced++; else addMonth(r.work_date.slice(0, 7), pr); });
     else { const first: Record<string, string> = {}; mine.forEach((r) => { const m = r.work_date.slice(0, 7); if (!first[m] || r.work_date < first[m]) first[m] = r.work_date; }); Object.values(first).forEach((d) => { const pr = tripRate(rates, v.id, d); if (pr === null) unpriced++; else addMonth(d.slice(0, 7), pr); }); }
+    if (v.project_id && v.active !== false) {
+      if (v.billing === "per_trip") { const day = new Map<string, number>(); mine.filter((r) => r.status === "showed" && r.work_date.startsWith(thisMonth)).forEach((r) => day.set(r.work_date, (day.get(r.work_date) ?? 0) + (tripRate(rates, v.id, r.work_date) ?? 0)));
+        const r = restOfMonth(day, "of trips"); if (r) monthEnd.push({ pid: v.project_id, key: `transport:${v.id}`, category: "transport", name: v.operator || v.name, ...r }); }
+      else if (!mine.some((r) => r.work_date.startsWith(thisMonth)) && mine.some((r) => r.work_date.startsWith(addMonths(thisMonth, -1)))) { const pr = tripRate(rates, v.id, today); if (pr) monthEnd.push({ pid: v.project_id, key: `transport:${v.id}`, category: "transport", name: v.operator || v.name, amount: pr, note: `${v.name}: monthly hire, nothing recorded this month yet` }); }
+    }
     const er = errands.filter((e) => e.vehicle_id === v.id); er.forEach((e) => addMonth(String((e as any).work_date).slice(0, 7), num(e.amount)));
     if (unpriced) notIncluded.push({ label: `${pname.get(v.project_id ?? "") ?? "—"} · ${v.name}: ${unpriced} ${v.billing === "monthly" ? "month" : "trip"}${unpriced === 1 ? " has" : "s have"} no price set, so ${unpriced === 1 ? "it is" : "they are"} not in the amount` });
     const items: DueItem[] = [...perMonth.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([m, amt]) => ({ month: m, label: m >= thisMonth ? `${monthName(m)} so far, not billed yet` : `${monthName(m)}${v.billing === "monthly" ? " hire" : " trips"}`, total: amt, paid: 0, dueOn: payDay(m), state: m >= thisMonth ? "running" as const : "billed" as const }));
@@ -105,6 +131,8 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
       .filter((i) => i.total > 0 || i.paid > 0).sort((x, y) => x.dueOn.localeCompare(y.dueOn) || x.month.localeCompare(y.month));
     const paidAll = g.rooms.reduce((s, r) => s + sumBy(rpays, "room_id", r.id), 0), total = items.reduce((s, i) => s + i.total, 0), firstOpen = items.find((i) => i.total - i.paid > 0.004);
     const lines = g.rooms.map((r) => ({ label: `${r.name}`, total: monthsBilled(r, thisMonth).reduce((s, m) => s + chargeOf(r, rents, adjs, m), 0), paid: Math.min(sumBy(rpays, "room_id", r.id), monthsBilled(r, thisMonth).reduce((s, m) => s + chargeOf(r, rents, adjs, m), 0)) }));
+    { const nx = g.rooms.filter((r) => billedIn(r, nextM) && !dueOf(adjs, r.id, nextM).agreed).map((r) => ({ r, left: Math.max(0, chargeOf(r, rents, adjs, nextM) - rpays.filter((x) => x.room_id === r.id && x.for_month && monthOf(String(x.for_month)) === nextM).reduce((s, x) => s + num(x.amount), 0)) })).filter((x) => x.left > 0);
+      if (nx.length) monthEnd.push({ pid: g.pid, key: k.startsWith("room:") ? k : `landlord:${k}`, category: "accommodation", name: g.name, amount: nx.reduce((s, x) => s + x.left, 0), note: `${monthName(nextM)} rent, due on the 1st (paid in advance): ${nx.map((x) => x.r.name).join(", ")}` }); }
     const b = (g.landlordId ? bankOf("landlord", g.landlordId) : null) ?? g.rooms.map((r) => bankOf("room", r.id)).find(Boolean) ?? null; const nMonths = g.rooms.reduce((n, r) => n + monthsBilled(r, thisMonth).length, 0);
     add(g.pid, { key: k.startsWith("room:") ? k : `landlord:${k}`, category: "accommodation", name: g.name, forWhat: g.rooms.length === 1 ? `${g.rooms[0].name} · rent, ${nMonths} month${nMonths === 1 ? "" : "s"} billed` : `${g.rooms.length} rooms · rent`, total, paid: paidAll, oldestDue: firstOpen?.dueOn ?? null, bank: b, lines: g.rooms.length > 1 ? lines : undefined, items });
   });
@@ -135,9 +163,9 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
   const eqRates: EqRate[] = erates.map((r: any) => ({ item_id: r.item_id, unit: r.unit, rate: num(r.rate), min_hours: num(r.min_hours), round_minutes: num(r.round_minutes), overtime_after_hours: r.overtime_after_hours === null ? null : num(r.overtime_after_hours), overtime_rate: r.overtime_rate === null ? null : num(r.overtime_rate), gst_pct: num(r.gst_pct), valid_from: r.valid_from }));
   // rented items: what this month's rent comes to for the days no bill covers yet (2026-11-rentals-vendor.sql), like meals
   const rbook = await loadRentalBook(sb, { since: monthStart });
-  const rentRunning = (vid: string, pid: string, periods: { from: string; to: string }[]): number => {
+  const rentRunning = (vid: string, pid: string, periods: { from: string; to: string }[], upto = today): number => {
     const mine = rbook.rentals.filter((r) => r.vendor_id === vid && r.project_id === pid); if (!mine.length) return 0;
-    return uncovered(monthStart, today, periods.filter((p) => p.to >= monthStart && p.from <= today)).reduce((t, [from, to]) => t + mine.reduce((s, r) => s + rentFor(r, r.items, r.rates, r.terms, from, to).total, 0), 0);
+    return uncovered(monthStart, upto, periods.filter((p) => p.to >= monthStart && p.from <= today)).reduce((t, [from, to]) => t + mine.reduce((s, r) => s + rentFor(r, r.items, r.rates, r.terms, from, to).total, 0), 0);
   };
   const runningFor = (vid: string, pid: string, kind: string, periods: { from: string; to: string }[]): number => {
     const ranges = uncovered(monthStart, today, periods.filter((p) => p.to >= monthStart && p.from <= today)); let total = 0;
@@ -182,6 +210,7 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
     const paidAll = spaid.get(k) ?? 0; allocate(items, paidAll);
     const periods = mine.map((b) => ({ from: b.period_from, to: b.period_to })); const hours = runningFor(vid, pid, kind, periods); const rent = kind === "equipment" ? rentRunning(vid, pid, periods) : 0; const running = hours + rent;
     if (hours > 0.004) items.push({ month: thisMonth, label: kind === "gas" ? "Delivered this month, not billed yet" : "Hours logged this month, not billed yet", total: Math.round(hours * 100) / 100, paid: 0, dueOn: null, state: "running" });
+    if (kind === "equipment" && today < monthEndDay) { const more = rentRunning(vid, pid, periods, monthEndDay) - rent; if (more > 0.5) monthEnd.push({ pid, key: `${kind}:${vid}:${pid}`, category: "equipment", name: v?.name ?? "Vendor", amount: Math.round(more), note: `rented items still on site, ${dshort(addDays(today, 1))}–${dshort(monthEndDay)}` }); }
     if (rent > 0.004) items.push({ month: thisMonth, label: "Rent this month, not billed yet", total: Math.round(rent * 100) / 100, paid: 0, dueOn: null, state: "running" });
     const billed = items.filter((i) => i.state !== "running"), firstOpen = billed.find((i) => i.total - i.paid > 0.004);
     add(pid, { key: `${kind}:${vid}:${pid}`, category: kind === "gas" ? "gas" : "equipment", name: v?.name ?? "Vendor", forWhat: ap.length ? `${ap.length} approved bill${ap.length === 1 ? "" : "s"}` : running > 0.004 ? "Not billed yet" : "Paid ahead of any approved bill", total: billed.reduce((s, i) => s + i.total, 0), paid: paidAll, oldestDue: firstOpen?.dueOn ?? null, bank: bankOf(kind === "gas" ? "gas_vendor" : "equipment_vendor", vid), lines: billed.map((i) => ({ label: i.label, total: i.total, paid: i.paid })), items }); });
@@ -208,5 +237,5 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
   stat.forEach((e, key) => { const [pid, k] = key.split(":") as [string, keyof typeof KIND]; add(pid, { key: `statutory:${key}`, category: "statutory", name: KIND[k], forWhat: `${e.months.sort().map((m) => monthName(m).replace(/ \d{4}$/, "")).join(", ")}: pay on the government portal`, total: e.total, paid: e.paid, oldestDue: e.oldest, mode: "portal", items: e.items }); });
 
   const out = projects.filter((p) => by.has(p.id)).map((p) => ({ id: p.id, name: p.name, payees: by.get(p.id)! }));
-  return { projects: out, notIncluded };
+  return { projects: out, notIncluded, monthEnd };
 }
