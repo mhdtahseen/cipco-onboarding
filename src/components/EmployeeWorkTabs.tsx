@@ -13,21 +13,17 @@ const monthEnd = (ym: string) => { const [y, m] = ym.split("-").map(Number); ret
 /** Pay and attendance for one onboarded person: this is a read-only summary; the sheets and payroll runs stay on their own pages. */
 export function PayTab({ emp }: { emp: Employee }) {
   const { see: admin } = useRole(); const [ym, setYm] = useState(istToday().slice(0, 7));
-  const [att, setAtt] = useState<AttRow[] | null>(null); const [hist, setHist] = useState<{ id: string; effective_from: string; monthly_ctc: number | null; note: string }[] | null>(null);
+  const [att, setAtt] = useState<AttRow[] | null>(null);   // salary and its revisions live in the Salary tab
   useEffect(() => { (async () => {
     const sb = supabase(); setAtt(null);
     const { data } = await sb.from("attendance").select("work_date,status,project_id,employee_id").eq("employee_id", emp.id).gte("work_date", `${ym}-01`).lte("work_date", monthEnd(ym));
     setAtt((data || []) as AttRow[]);
   })(); }, [emp.id, ym]);
-  useEffect(() => { (async () => {
-    const { data, error } = await supabase().from("salary_history").select("id,effective_from,monthly_ctc,note").eq("employee_id", emp.id).order("effective_from", { ascending: false });
-    setHist(error ? [] : (data || []) as any);   // empty until the payroll migration has been run
-  })(); }, [emp.id]);
   const count = (s: Status) => (att || []).filter((r) => r.status === s).length;
   return (
     <div className="space-y-4">
       <div className="card grid gap-3 sm:grid-cols-3">
-        <div><div className="lbl">Monthly CTC</div><div className="text-lg font-semibold">{inr(emp.monthly_ctc)}</div></div>
+        <div><div className="lbl">Monthly CTC</div><div className="text-lg font-semibold">{inr(emp.monthly_ctc)}</div><Link className="text-xs text-blue-700 underline" href={`/employees/${emp.id}?tab=salary`}>Salary and revisions</Link></div>
         <div><div className="lbl">Paid by</div><div className="font-medium capitalize">{emp.pay_mode || "bank"}{emp.pay_mode === "upi" && emp.upi_id ? ` · ${emp.upi_id}` : ""}</div></div>
         <div><div className="lbl">Left on</div><div className="font-medium">{emp.left_on ? fmt(emp.left_on) : "Still working"}</div></div>
       </div>
@@ -39,8 +35,6 @@ export function PayTab({ emp }: { emp: Employee }) {
         </div>}
         <div className="flex flex-wrap gap-2"><Link className="btn btn-sm" href="/attendance">Open attendance</Link>{admin && <Link className="btn btn-sm" href="/payroll">Open payroll</Link>}</div>
       </div>
-      {hist && hist.length > 0 && <div className="card"><h3 className="font-semibold mb-2">Salary revisions</h3>
-        <ul className="divide-y divide-slate-100 text-sm">{hist.map((h) => <li key={h.id} className="py-2 flex flex-wrap gap-x-4"><span className="w-28 text-slate-600">{fmt(h.effective_from)}</span><span className="font-medium">{inr(h.monthly_ctc)}</span><span className="text-slate-500">{h.note}</span></li>)}</ul></div>}
     </div>
   );
 }

@@ -24,6 +24,15 @@ export function rentRows(a: Acc, ym: string, rooms: Room[] = a.rooms): RentRow[]
     return { room, charge, paid, left: Math.max(0, charge - paid), adj, status, late, dueOn: d.dueOn, agreed: d.agreed };
   });
 }
+/** The rent paid in one month's round of payments: that month's rent for every room, except a part month the landlord agreed to be paid at its end
+ *  (it moves to the next round), plus last month's part months paid with this month's rent. `carried` marks those rows (their month is the one before). */
+export type CycleRow = RentRow & { ym: string; carried: boolean };
+export function cycleRows(a: Acc, ym: string, rooms: Room[] = a.rooms): CycleRow[] {
+  const prev = monthBefore(ym);
+  return [...rentRows(a, prev, rooms).filter((o) => o.adj?.due_on && o.charge > 0).map((o) => ({ ...o, ym: prev, carried: true })),
+    ...rentRows(a, ym, rooms).filter((o) => !(o.adj?.due_on && o.charge > 0)).map((o) => ({ ...o, ym, carried: false }))];
+}
+const monthBefore = (ym: string) => { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
 /** "30 Nov" */
 export const dayLabel = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 /** Everything charged to date for these rooms minus everything paid: what is owed overall. */

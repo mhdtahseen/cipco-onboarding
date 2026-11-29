@@ -1,12 +1,16 @@
 "use client";
 import { addMonths, billedIn, chargeOf, isActive, monthLabel } from "@/lib/accommodation";
-import { balanceOf, inr, overdueOf, rentRows, type Acc } from "./shared";
+import { balanceOf, cycleRows, dayLabel, inr, overdueOf, rentRows, type Acc, type CycleRow } from "./shared";
 
 // "Is anything wrong?": this month's rent, what is late, next month's advance, whether the rooms hold everyone, and a summary per landlord.
 export default function Overview({ a, people, go }: { a: Acc; people: number | null; go: (tab: "landlords" | "rent" | "payments", landlord?: string) => void }) {
-  const active = a.rooms.filter((r) => isActive(r, a.today)); const thisRows = rentRows(a, a.thisMonth);
+  // each month's card is that month's round of payments: a part month paid at its end (with next month's rent) is in next month's card, not this one
+  const active = a.rooms.filter((r) => isActive(r, a.today)); const thisRows = cycleRows(a, a.thisMonth);
   const due = thisRows.reduce((s, o) => s + o.charge, 0), paid = thisRows.reduce((s, o) => s + Math.min(o.paid, o.charge || o.paid), 0), left = thisRows.reduce((s, o) => s + o.left, 0);
-  const late = overdueOf(a, a.rooms), next = addMonths(a.thisMonth, 1), nextRent = a.rooms.reduce((s, r) => s + chargeOf(r, a.rents, a.adjs, next), 0);
+  const late = overdueOf(a, a.rooms), next = addMonths(a.thisMonth, 1), nextRows = cycleRows(a, next), nextRent = nextRows.reduce((s, o) => s + o.charge, 0);
+  const movedOn = rentRows(a, a.thisMonth).filter((o) => o.adj?.due_on && o.charge > 0);                 // this month's part months, paid with next month's rent
+  const byDate = (rows: CycleRow[]) => { const m = new Map<string, number>(); rows.forEach((o) => o.charge > 0 && m.set(o.dueOn, (m.get(o.dueOn) ?? 0) + o.charge)); return [...m.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([d, v]) => `₹${inr(v)} on ${dayLabel(d)}`).join(" · "); };
+  const carriedNote = (rows: CycleRow[]) => rows.filter((o) => o.carried && o.charge > 0).map((o) => `${o.room.name} ₹${inr(o.charge)} for part of ${monthLabel(o.ym)}`).join(", ");
   const monthly = active.reduce((s, r) => s + (billedIn(r, a.thisMonth) ? chargeOf(r, a.rents, [], a.thisMonth) : 0), 0);
   const beds = active.reduce((s, r) => s + r.capacity, 0), unset = active.filter((r) => !r.capacity).length, withBeds = active.filter((r) => r.capacity);
   const avgBeds = withBeds.length ? beds / withBeds.length : 0; const short = people !== null && beds > 0 ? Math.max(0, people - beds) : 0; const moreRooms = short && avgBeds ? Math.ceil(short / avgBeds) : 0;
@@ -18,9 +22,9 @@ export default function Overview({ a, people, go }: { a: Acc; people: number | n
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {card(`${monthLabel(a.thisMonth)} rent`, `₹${inr(due)}`, `₹${inr(paid)} paid · ₹${inr(left)} still to pay`)}
-        {card("Late", `₹${inr(late)}`, late > 0 ? "past the 5th and not paid" : "nothing overdue", late > 0 ? "text-rose-700" : "text-emerald-700")}
-        {card(`${monthLabel(next)} (advance)`, `₹${inr(nextRent)}`, "due on the 1st")}
+        {card(`${monthLabel(a.thisMonth)} rent`, `₹${inr(due)}`, [`₹${inr(paid)} paid · ₹${inr(left)} still to pay`, carriedNote(thisRows) && `incl. ${carriedNote(thisRows)}`, movedOn.length > 0 && `${movedOn.map((o) => `${o.room.name}'s ₹${inr(o.charge)}`).join(", ")} for this month is paid with ${monthLabel(next)} rent`].filter(Boolean).join(" · "))}
+        {card("Late", `₹${inr(late)}`, late > 0 ? "past its due date and not paid" : "nothing overdue", late > 0 ? "text-rose-700" : "text-emerald-700")}
+        {card(`${monthLabel(next)} (advance)`, `₹${inr(nextRent)}`, [byDate(nextRows) || "due on the 1st", carriedNote(nextRows) && `incl. ${carriedNote(nextRows)}`].filter(Boolean).join(" · "))}
         {card("Rooms", String(active.length), `${active.filter((r) => r.room_type === "ac").length} AC · ${active.filter((r) => r.room_type === "non_ac").length} non-AC · ₹${inr(monthly)} a month at full rent`)}
       </div>
 
@@ -32,11 +36,11 @@ export default function Overview({ a, people, go }: { a: Acc; people: number | n
 
       <section className="card space-y-2"><h2 className="font-medium">By landlord</h2>
         <div className="overflow-x-auto"><table className="w-full text-sm min-w-[36rem]"><thead className="text-[11px] uppercase tracking-wide text-slate-400"><tr><th className="text-left py-1">Landlord</th><th className="text-right">Rooms</th><th className="text-right">This month</th><th className="text-right">Paid</th><th className="text-right">Still to pay</th><th className="text-right">Owed to date</th><th /></tr></thead>
-          <tbody className="divide-y divide-slate-100">{groups.map((g) => { const rooms = rowsFor(g.id); const rr = rentRows(a, a.thisMonth, rooms); const lft = rr.reduce((s, o) => s + o.left, 0); const bal = balanceOf(a, rooms); const l = g.id ? a.landlords.find((x) => x.id === g.id) : undefined; return (
+          <tbody className="divide-y divide-slate-100">{groups.map((g) => { const rooms = rowsFor(g.id); const rr = cycleRows(a, a.thisMonth, rooms); const lft = rr.reduce((s, o) => s + o.left, 0); const bal = balanceOf(a, rooms); const l = g.id ? a.landlords.find((x) => x.id === g.id) : undefined; return (
             <tr key={g.id ?? "none"}><td className="py-2 font-medium">{g.name}{l && !a.hasBank[l.id] && <span className="ml-2 text-[11px] font-normal text-amber-700">no bank details</span>}{l?.phone && <div className="text-xs font-normal text-slate-400">{l.phone}</div>}</td>
               <td className="text-right tabular-nums">{rooms.filter((r) => isActive(r, a.today)).length}</td><td className="text-right tabular-nums">₹{inr(rr.reduce((s, o) => s + o.charge, 0))}</td><td className="text-right tabular-nums">₹{inr(rr.reduce((s, o) => s + o.paid, 0))}</td>
               <td className="text-right tabular-nums">{lft > 0 ? <b className="text-amber-800">₹{inr(lft)}</b> : <span className="text-emerald-700">Nothing</span>}</td><td className={`text-right tabular-nums ${bal > 0 ? "text-rose-700 font-medium" : bal < 0 ? "text-sky-700" : "text-slate-400"}`}>{bal > 0 ? `₹${inr(bal)}` : bal < 0 ? `₹${inr(-bal)} ahead` : "Clear"}</td>
-              <td className="text-right pl-2 whitespace-nowrap">{lft > 0 && g.id && <button className="btn btn-sm btn-primary" onClick={() => go("rent", g.id!)}>Pay</button>} <button className="text-xs text-blue-700 underline ml-1" onClick={() => go("payments", g.id ?? undefined)}>History</button></td></tr>); })}</tbody></table></div>
+              <td className="text-right pl-2 whitespace-nowrap">{(lft > 0 || bal > 0) && g.id && <button className="btn btn-sm btn-primary" onClick={() => go("rent", g.id!)}>Pay</button>} <button className="text-xs text-blue-700 underline ml-1" onClick={() => go("payments", g.id ?? undefined)}>History</button></td></tr>); })}</tbody></table></div>
         {!groups.length && <p className="text-sm text-slate-400">No rooms for this project yet. Add the landlord and rooms under Landlords &amp; rooms.</p>}
         <p className="text-xs text-slate-400">"Owed to date" is everything charged so far minus everything paid. A month charged in part, or not at all, counts only for what was charged (see Adjust on the Rent tab).</p></section>
 

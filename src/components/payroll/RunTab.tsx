@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { useRole } from "@/lib/roles";
 import { computeLine, monthEnd, monthName, monthStart, type LineResult, type Adjustment } from "@/lib/payroll";
@@ -20,7 +20,7 @@ export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: 
   const note = (m: string) => { setMsg(m); setTimeout(() => setMsg(""), 5000); };
 
   // the fresh calculation for everyone on the project
-  const results = useMemo(() => d.emps.map((e) => ({ e, r: computeLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], approved ? [] : P.owedFor(e.id)) })), [d, ym, approved]);
+  const results = useMemo(() => d.emps.map((e) => ({ e, r: computeLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], approved ? [] : P.owedFor(e.id), d.revArr[e.id] ?? []) })), [d, ym, approved]);
   const inRun = results.filter((x) => x.r.treatment === "in_run"); const next = results.filter((x) => x.r.treatment === "next_run"); const noDate = results.filter((x) => x.r.treatment === "no_joining_date");
   const blockers = results.flatMap((x) => x.r.blockers); const warnings = inRun.flatMap((x) => x.r.warnings);
   const fresh = inRun.filter((x) => x.r.line);
@@ -68,6 +68,18 @@ export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: 
       const { error } = await sb.from("payroll_adjustments").update({ voided_at: new Date().toISOString() }).in("id", ids); if (error) { setLeaveErr(error.message); return; } }
     note(on ? `${name} will not be paid. Recalculate to apply it.` : `${name} will be paid. Recalculate to apply it.`); P.load();
   }
+  // salary revisions dated in months already approved: the arrears are shown here and paid only for the people ticked
+  const arrRows = inRun.filter((x) => (d.revArr[x.e.id] ?? []).length > 0); const arrSel = new Set(d.adjs.filter((a) => a.kind === "rev_arrears" && !a.voided_at).map((a) => a.employee_id));
+  const [arrErr, setArrErr] = useState("");
+  const monthOnly = new Date(`${ym}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long" });
+  async function setRevArr(id: string, name: string, on: boolean) {
+    setErr(""); setArrErr(""); const sb = supabase();
+    if (on) { const { error } = await sb.from("payroll_adjustments").insert({ project_id: pid, employee_id: id, pay_month: monthStart(ym), kind: "rev_arrears", label: "Salary revision arrears", reason: "", amount: 0 });
+      if (error) { setArrErr(/rev_arrears|check constraint|violates/i.test(error.message) ? "Couldn't save the tick: the database has not had the salary migration yet. Run 2026-11-salary-revisions.sql in Supabase, then try again." : error.message); return; } }
+    else { const ids = d.adjs.filter((a) => a.kind === "rev_arrears" && !a.voided_at && a.employee_id === id).map((a) => a.id); if (!ids.length) return;
+      const { error } = await sb.from("payroll_adjustments").update({ voided_at: new Date().toISOString() }).in("id", ids); if (error) { setArrErr(error.message); return; } }
+    note(on ? `${name}'s arrears will be paid. Recalculate to apply it.` : `${name}'s arrears left out. Recalculate to apply it.`); P.load();
+  }
   const [offErr, setOffErr] = useState("");   // shown inside the panel, where the tick was made (the page-level message is easy to miss from here)
   async function setOffLop(ids: string[], on: boolean) {
     setErr(""); setOffErr(""); const sb = supabase();
@@ -109,6 +121,18 @@ export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: 
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">{leaving.map((x) => { const on = noPaySel.has(x.e.id); const why = d.adjs.find((a) => a.kind === "no_pay" && !a.voided_at && a.employee_id === x.e.id)?.reason; return (
           <label key={x.e.id} className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-sm ${on ? "border-rose-300 bg-rose-50/60" : "border-slate-200"} ${approved ? "opacity-70" : "cursor-pointer"}`}>
             <input type="checkbox" checked={on} disabled={approved} onChange={(ev) => setNoPay(x.e.id, x.e.full_name, ev.target.checked)} /><span className="flex-1 min-w-0"><span className="block truncate">{x.e.full_name}</span><span className="block text-xs text-slate-500">left {new Date(x.e.left_on! + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}{on ? ` · not paid${why ? `: ${why}` : ""}` : ""}</span></span><span className={`text-xs whitespace-nowrap ${on ? "text-rose-700 font-medium" : "text-slate-500"}`}>Don't pay</span></label>); })}</div></details>}
+      {(arrRows.length > 0 && !approved || (approved && arrSel.size > 0)) && <details className="card !p-3 border-amber-200" data-rev-arrears><summary className="cursor-pointer text-sm font-medium">⚑ Arrears from salary revisions · {arrRows.length} {arrRows.length === 1 ? "person" : "people"}{arrSel.size > 0 ? ` · ${arrSel.size} added to ${monthOnly}'s pay` : " · optional, none added"}</summary>
+        <p className="text-xs text-slate-500 mt-1">A salary revision was dated in a month that is already approved. Below is the difference for each month: what it comes to with the revised salary, minus what was paid. Nothing is added unless you tick the person. Ticked: the difference (and the PF / ESI on it) goes into this month's pay. A negative difference is taken back as a deduction.</p>
+        {arrErr && <p className="warn mt-2" role="alert">{arrErr}</p>}
+        <div className="mt-2 space-y-1.5">{(approved ? inRun.filter((x) => arrSel.has(x.e.id)) : arrRows).map((x) => { const on = arrSel.has(x.e.id); const as = d.revArr[x.e.id] ?? []; const tot = as.reduce((s, a) => s + a.gross, 0); return (
+          <label key={x.e.id} className={`flex flex-wrap items-start gap-x-2 gap-y-1 rounded-lg border px-2.5 py-2 text-sm ${on ? "border-amber-300 bg-amber-50/60" : "border-slate-200"} ${approved ? "opacity-70" : "cursor-pointer"}`}>
+            <input type="checkbox" className="mt-0.5" checked={on} disabled={approved} onChange={(ev) => setRevArr(x.e.id, x.e.full_name, ev.target.checked)} />
+            <span className="flex-1 min-w-0"><span className="font-medium">{x.e.full_name}</span>
+              {as.map((a) => <span key={a.ym} className="block text-xs text-slate-600">{monthName(a.ym)}: paid ₹{inr(a.oldGross)}, revised ₹{inr(a.newGross)} → <b className={a.gross < 0 ? "text-rose-700" : "text-emerald-700"}>{a.gross < 0 ? "−" : "+"}₹{inr(Math.abs(a.gross))}</b>
+                {Math.abs(a.pf) >= 1 && <> · PF {a.pf < 0 ? "−" : "+"}₹{inr(Math.abs(a.pf))}</>}{Math.abs(a.esi) >= 1 && <> · ESI {a.esi < 0 ? "−" : "+"}₹{inr(Math.abs(a.esi))}</>}
+                {a.attChanged && <span className="text-amber-800"> · ⚠ attendance for this month changed since it was approved, so the difference includes that too</span>}</span>)}</span>
+            <span className="text-right whitespace-nowrap"><span className={`block text-sm tabular-nums ${tot < 0 ? "text-rose-700" : "text-emerald-700"}`}>{tot < 0 ? "−" : "+"}₹{inr(Math.abs(tot))}</span><span className={`block text-xs ${on ? "text-amber-800 font-medium" : "text-slate-500"}`}>{on ? `Added to ${monthOnly}'s pay` : `Add to ${monthOnly}'s pay`}</span></span></label>); })}</div>
+        <p className="text-xs text-slate-400 mt-2">PF / ESI already filed for those months is not changed here: the arrears PF / ESI is in this month's figures.</p></details>}
       {salariedRows.length > 0 && (!approved || offSel.size > 0) && <details className="card !p-3" open={offSel.size > 0}><summary className="cursor-pointer text-sm font-medium">Off days as LOP{offSel.size > 0 ? ` · ${offSel.size} of ${salariedRows.length} salaried selected` : ""}</summary>
         <p className="text-xs text-slate-500 mt-1">Tick the salaried people whose off days (a marked Off and the weekly off) are unpaid this month and count as LOP. Everyone else is paid for off days as usual. Daily-wage workers are not affected.</p>
         {offErr && <p className="warn mt-2" role="alert">{offErr}</p>}
@@ -118,7 +142,7 @@ export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: 
         {!approved && <div className="mt-2 flex flex-wrap gap-2"><button className="btn btn-sm" onClick={() => setOffLop(salariedRows.map((x) => x.e.id), true)}>Select all salaried</button><button className="btn btn-sm" disabled={!offSel.size} onClick={() => setOffLop([...offSel], false)}>Clear all</button></div>}</details>}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">{card("People", String(shown.length))}{card("Gross", `₹${inr(sum("gross"))}`)}{card("Deductions", `₹${inr(sum("deductions"))}`)}{card("Net to pay", `₹${inr(sum("net"))}`)}{card("Cost to company", `₹${inr(sum("gross") + sum("er_total"))}`, `incl. employer PF / ESI ₹${inr(sum("er_total"))}`)}</div>
       <div className="card !p-0 overflow-x-auto"><table className="w-full text-sm min-w-[52rem]" data-lines><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="text-left p-2.5">Employee</th><th className="text-left">Type</th><th className="text-right">P / ½ / A / Off</th><th className="text-right">LOP</th><th className="text-right">Gross</th><th className="text-right">Deductions</th><th className="text-right">Net</th><th className="text-left pl-3">Pay by</th><th></th></tr></thead>
-        <tbody className="divide-y divide-slate-100">{shown.map((x) => { const c = (x.line.snapshot?.counts ?? {}) as Record<string, number>; const isOpen = open === x.id; return (<>
+        <tbody className="divide-y divide-slate-100">{shown.map((x) => { const c = (x.line.snapshot?.counts ?? {}) as Record<string, number>; const isOpen = open === x.id; return (<Fragment key={x.id}>
           <tr key={x.id} className="hover:bg-slate-50/70 cursor-pointer" onClick={() => setOpen(isOpen ? null : x.id)}>
             <td className="p-2.5"><div className="font-medium">{x.name}</div><div className="text-xs text-slate-400">{x.emp_no ?? ""}{x.flags.length > 0 && <span className="text-amber-700"> ⚑ {x.flags.join(" · ")}</span>}</div></td>
             <td>{x.line.kind === "daily" ? "Daily" : "Salaried"}</td><td className="text-right tabular-nums">{c.present ?? 0} / {c.half ?? 0} / {c.absent ?? 0} / {c.off ?? 0}</td><td className="text-right tabular-nums">{x.line.kind === "salaried" ? x.line.lop_days || "–" : "–"}</td>
@@ -126,7 +150,7 @@ export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: 
           {isOpen && <tr key={x.id + "-d"} className="bg-slate-50/60"><td colSpan={9} className="p-3"><div className="fade-in grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             <div onClick={(e) => e.stopPropagation()}><SalarySlip projectName={projectName} payMonth={monthStart(ym)} line={x.line} draft={!approved} /></div>
             <div className="space-y-2"><div className="text-xs font-medium text-slate-500">Adjustments for {monthName(ym)}</div>
-              {adjFor(x.id).map((a) => <div key={a.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{a.kind === "off_lop" ? "" : a.kind === "deduction" ? "− " : "+ "}{a.label}{a.kind === "off_lop" ? "" : a.kind === "lop_waiver" ? ` (${a.days} days)` : ` ₹${inr(a.amount)}`}{a.reason ? <span className="text-xs text-slate-400"> · {a.reason}</span> : null}</span>{!approved && <button className="text-xs text-red-700 underline" onClick={(e) => { e.stopPropagation(); voidAdj(a.id); }}>Void</button>}</div>)}
+              {adjFor(x.id).map((a) => <div key={a.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{a.kind === "off_lop" || a.kind === "rev_arrears" ? "" : a.kind === "deduction" ? "− " : "+ "}{a.label}{a.kind === "off_lop" || a.kind === "rev_arrears" ? "" : a.kind === "lop_waiver" ? ` (${a.days} days)` : ` ₹${inr(a.amount)}`}{a.reason ? <span className="text-xs text-slate-400"> · {a.reason}</span> : null}</span>{!approved && <button className="text-xs text-red-700 underline" onClick={(e) => { e.stopPropagation(); voidAdj(a.id); }}>Void</button>}</div>)}
               {!adjFor(x.id).length && <div className="text-xs text-slate-400">None.</div>}
               {!approved && <div className="flex flex-wrap gap-1.5 items-end" onClick={(e) => e.stopPropagation()}>
                 <select className="inp !w-32 !py-1" aria-label="Adjustment type" value={af.kind} onChange={(e) => setAf({ ...af, kind: e.target.value })}><option value="earning">Bonus / earning</option><option value="deduction">Deduction / fine</option><option value="lop_waiver">Waive LOP days</option></select>
@@ -134,7 +158,7 @@ export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: 
                 {af.kind === "lop_waiver" ? <input className="inp !w-20 !py-1" inputMode="decimal" placeholder="Days" aria-label="Days to waive" value={af.days} onChange={(e) => setAf({ ...af, days: e.target.value })} /> : <input className="inp !w-24 !py-1" inputMode="decimal" placeholder="Amount ₹" aria-label="Adjustment amount" value={af.amount} onChange={(e) => setAf({ ...af, amount: e.target.value })} />}
                 <input className="inp !w-36 !py-1" placeholder="Reason" aria-label="Adjustment reason" value={af.reason} onChange={(e) => setAf({ ...af, reason: e.target.value })} /><button className="btn !min-h-8" onClick={() => addAdj(x.id)}>Add</button></div>}
               {approved && <a className="btn inline-flex" href={`/api/payslips/${(x.line as Line).id}`} target="_blank" onClick={(e) => e.stopPropagation()}>Salary slip (PDF)</a>}</div></div></td></tr>}
-        </>); })}</tbody></table>
+        </Fragment>); })}</tbody></table>
         {!shown.length && <p className="p-6 text-center text-sm text-slate-500">{d.emps.length ? "Nobody is in this month's payroll yet. Calculate the draft once the month's attendance is complete." : "Nobody is on this project."}</p>}</div>
       <p className="text-xs text-slate-400">Salaried: gross × paid days ÷ calendar days (weekly off paid; absent and unmarked days are LOP). Daily wage: rate × days worked (weekly off unpaid). Everyone who joined on or before the 20th is paid from their joining date; later joiners are paid in the next run with arrears. PF, ESI and Professional Tax follow each salaried person's salary structure; daily-wage workers have no deductions (the company pays their ESI as an added cost).</p>
     </div>

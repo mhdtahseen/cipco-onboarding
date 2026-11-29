@@ -69,6 +69,15 @@ export default function QuoteEditor({ id }: { id: string }) {
     if (!r.ok) { setMsg((await r.json().catch(() => ({}))).error || "Preview failed"); return; }
     openViewer({ src: URL.createObjectURL(await r.blob()), kind: "pdf", name: "Quotation preview.pdf" });
   }
+  async function word() {   // an editable Word copy laid out like the PDF: the issued text, or for a draft exactly what is on screen
+    setBusy("word"); setMsg("");
+    const r = locked ? await fetch(`/api/quotations/${q!.id}/docx`) : await fetch("/api/quotations?format=docx", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quote: q }) });
+    setBusy("");
+    if (!r.ok) { setMsg((await r.json().catch(() => ({}))).error || "Word export failed"); return; }
+    const cd = r.headers.get("Content-Disposition") || "", m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = m ? decodeURIComponent(m[1]) : "Quotation.docx";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
   async function issue() {
     if (!q!.items.some((i) => i.desc.trim())) { setMsg("Add at least one line item with a description."); return; }
     if (!confirm("Issue this quotation? It gets the next reference number and can no longer be edited (you can duplicate it to make changes).")) return;
@@ -169,6 +178,7 @@ export default function QuoteEditor({ id }: { id: string }) {
       <div className="flex flex-wrap items-center gap-3 sticky bottom-[var(--bottom-nav-h,0px)] z-10 border-t border-slate-200 bg-[#f6f7fb] py-3">
         {!locked && <button className="btn btn-primary" disabled={!!busy} onClick={() => save()}>{busy === "save" ? "Saving…" : "Save draft"}</button>}
         <button className="btn" disabled={!!busy} onClick={locked ? () => openViewer({ src: `/api/quotations/${q.id}/pdf` }) : preview}>{locked ? "View PDF" : busy === "preview" ? "Preparing…" : "Preview PDF"}</button>
+        <button className="btn" disabled={!!busy} onClick={word} title="An editable Word file laid out like the PDF">{busy === "word" ? "Preparing…" : "Download Word"}</button>
         {!locked && <button className="btn" disabled={!!busy} onClick={issue}>{busy === "issue" ? "Issuing…" : "Issue (assign ref. no.)"}</button>}
         {q.id && <button className="btn" disabled={!!busy} onClick={duplicate}>Duplicate</button>}
         {!locked && q.id && <button className="btn btn-danger sm:ml-auto" onClick={remove}>Delete draft</button>}

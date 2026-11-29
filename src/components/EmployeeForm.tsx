@@ -13,11 +13,10 @@ import ProjectLinks from "@/components/employees/ProjectLinks";
 /** Stationed at: Site (posted to one project, on its attendance) or Head office (no posting, linked to projects). Departments that are head office by default. */
 const STATION_FIELD: FieldDef = { key: "stationed_at", label: "Stationed at", hint: "Head office: never on a site's attendance or onsite team; linked to projects for gate passes." };
 const isHeadOfficeDept = (d: string) => ["ops", "operations", "csuite"].includes(String(d || "").trim().toLowerCase().replace(/[\s_-]+/g, ""));
-import SalaryEditor from "./SalaryEditor";
 import PromptDialog, { type PromptSpec } from "./PromptDialog";
 import { Icon } from "./NavIcons";
-import { calcSalary } from "@/lib/salary";
-import type { Department, Project } from "@/lib/types";
+import { DEFAULT_CFG, calcSalary } from "@/lib/salary";
+import type { Department, Employee, Project } from "@/lib/types";
 
 export default function EmployeeForm({ initial, onSaved }: { initial: Record<string, any> | null; onSaved?: (e: any) => void }) {
   const [v, setV] = useState<Record<string, any>>(initial ?? EMPTY); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(""); const [dup, setDup] = useState<{ id: string; full_name: string; why: string; where: string } | null>(null); const router = useRouter();
@@ -39,7 +38,7 @@ export default function EmployeeForm({ initial, onSaved }: { initial: Record<str
   const warn = validate(v); const isNew = !initial;
   // "Unsaved" = any field differs from the saved record (or from the blank form when adding a candidate)
   const ref0 = (initial ?? EMPTY) as Record<string, any>;
-  const dirty = [...FIELD_GROUPS, PAYROLL_GROUP, PCC_GROUP, { fields: [STATION_FIELD] }].flatMap((g) => g.fields).some((f) => String(v[f.key] ?? "") !== String(ref0[f.key] ?? "")) || (!isNew && JSON.stringify(v.salary ?? {}) !== JSON.stringify(ref0.salary ?? {})) || String(v.project_id ?? "") !== String(ref0.project_id ?? "");
+  const dirty = [...FIELD_GROUPS, PAYROLL_GROUP, PCC_GROUP, { fields: [STATION_FIELD] }].flatMap((g) => g.fields).some((f) => String(v[f.key] ?? "") !== String(ref0[f.key] ?? "")) || String(v.project_id ?? "") !== String(ref0.project_id ?? "");
   useEffect(() => { if (!dirty) return; const warnLeave = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; }; window.addEventListener("beforeunload", warnLeave); return () => window.removeEventListener("beforeunload", warnLeave); }, [dirty]);
   const payGroup = { ...PAYROLL_GROUP, fields: PAYROLL_GROUP.fields.filter((f) => f.key !== "esic_no" || (!!initial && "esic_no" in (initial as object))) };   // the ESIC number appears once 2026-10-esic-number.sql has added the column
   // the police station of the permanent address sits in Address, right after PIN, once 2026-11-pcc-form.sql has added its column
@@ -94,8 +93,7 @@ export default function EmployeeForm({ initial, onSaved }: { initial: Record<str
     if (clean.pan) clean.pan = String(clean.pan).toUpperCase(); if (clean.ifsc) clean.ifsc = String(clean.ifsc).toUpperCase();
     if (v.project_id !== undefined) clean.project_id = v.project_id;   // only once the projects migration exists
     if (!isNew && "stationed_at" in (initial as object)) { clean.stationed_at = v.stationed_at || "site"; if (clean.stationed_at === "head_office") clean.project_id = null; }
-    clean.salary = v.salary ?? {};
-    clean.monthly_ctc = calcSalary(v.salary ?? {}, v.gender)?.monthly.ctc ?? null;
+    if (isNew) { clean.salary = {}; clean.monthly_ctc = null; }   // the salary is set and revised in the Salary tab (salary_revise), never from this form
     clean.updated_at = new Date().toISOString();
     const sb = supabase();
     // Duplicate guard: same phone / email / Aadhaar / PAN = same person. Same name alone only asks for confirmation.
@@ -114,21 +112,7 @@ export default function EmployeeForm({ initial, onSaved }: { initial: Record<str
       const { data: same } = await q;
       if (same?.length && !confirm(`Someone named “${same[0].full_name}” already exists. Save anyway as a separate person?`)) { setBusy(false); return; }
     }
-    // A salary change is recorded with the date it takes effect, so payroll for earlier months keeps the old salary (needs the payroll migration)
-    const sal = (x: any) => JSON.stringify(x ?? {}); let effective: string | null = null;
-    const hasPay = !!v.id && !!initial && "pay_mode" in (initial as object); const amt = Number((v.salary as any)?.amount) > 0;
-    if (hasPay && amt && sal(v.salary) !== sal(initial?.salary)) {
-      const had = Number((initial?.salary as any)?.amount) > 0; const ans = had ? await ask({ title: "Salary changed", label: "New salary applies from", type: "date", initial: new Date().toISOString().slice(0, 10), hint: "Earlier payroll months keep the old salary.", confirmLabel: "Save", validate: (x) => (/^\d{4}-\d{2}-\d{2}$/.test(x) ? null : "Pick a date") }) : (initial?.join_date ?? new Date().toISOString().slice(0, 10));
-      if (ans === null) { setBusy(false); setMsg("Not saved: choose the date the new salary applies from."); return; }
-      effective = ans;
-    }
     const res = v.id ? await sb.from("employees").update(clean).eq("id", v.id).select().single() : await sb.from("employees").insert(clean).select().single();
-    if (!res.error && effective && v.id) {
-      const { data: hist } = await sb.from("salary_history").select("id").eq("employee_id", v.id).limit(1); const rows: Record<string, any>[] = [];
-      if (!hist?.length && Number((initial?.salary as any)?.amount) > 0) rows.push({ employee_id: v.id, effective_from: initial?.join_date || "2000-01-01", salary: initial?.salary, monthly_ctc: initial?.monthly_ctc ?? null, note: "Salary before the first revision" });
-      rows.push({ employee_id: v.id, effective_from: effective, salary: clean.salary, monthly_ctc: clean.monthly_ctc, note: "Revised in the employee form" });
-      await sb.from("salary_history").upsert(rows, { onConflict: "employee_id,effective_from" });
-    }
     setBusy(false);
     if (res.error) { setMsg(/emp_no/i.test(res.error.message) && /duplicate key|unique/i.test(res.error.message) ? "That employee number is already used by someone else." : /duplicate key|unique/i.test(res.error.message) ? "A record with the same phone, email, Aadhaar or PAN already exists." : res.error.message); return; }
     swrDrop("employees"); setMsg("Saved ✓"); onSaved?.(res.data);
@@ -191,13 +175,26 @@ export default function EmployeeForm({ initial, onSaved }: { initial: Record<str
           </div>
         </details>); })}
       {headOffice && v.id && <ProjectLinks employeeId={v.id} projects={projects} />}
-      {!isNew && <SalaryEditor value={v.salary ?? {}} gender={v.gender} onChange={(c) => set("salary", c)} />}
+      {!isNew && <SalarySummary emp={initial as Employee} />}
       <div className="flex flex-wrap items-center gap-3 sticky bottom-[var(--bottom-nav-h,0px)] z-10 border-t border-slate-200 bg-[#f6f7fb] py-3">
         <button className="btn btn-primary" disabled={busy || (!isNew && !dirty)} onClick={save}>{busy ? "Saving…" : v.id ? "Save changes" : "Add candidate"}</button>
         {dirty && !busy && <><span className="text-sm text-amber-700">● Unsaved changes</span>{!isNew && <button type="button" className="btn btn-sm" onClick={() => { setV(initial as Record<string, any>); setShown([]); setMsg(""); }}>Discard</button>}</>}
         {msg && <span role="status" className="text-sm text-slate-600">{msg}</span>}
         {dup && <span className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">Already exists — same {dup.why}: <Link className="underline font-medium" href={`/employees/${dup.id}`}>{dup.full_name}</Link> ({dup.where}). Open that record{dup.where === "Rejected pile" ? " and use Reopen" : ""} instead of adding again.</span>}
       </div>
+    </div>
+  );
+}
+
+/** The salary on the Details tab, read-only: it is set and revised in the Salary tab. */
+function SalarySummary({ emp }: { emp: Employee }) {
+  const s = emp.salary; const c = s && Number(s.amount) > 0 ? calcSalary({ ...DEFAULT_CFG, ...s }, emp.gender) : null; const daily = s?.basis === "daily";
+  const rs = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+  return (
+    <div className="card flex flex-wrap items-center gap-3">
+      <div className="min-w-0 flex-1"><h3 className="font-semibold">Salary</h3>
+        {c ? <p className="text-sm text-slate-600">{daily ? `${rs(Number(s!.amount))} a day` : `${rs(c.monthly.ctc)} CTC · ${rs(c.monthly.gross)} gross · ${rs(c.monthly.net)} in hand a month`}{!daily ? ` · ${s!.pf_applicable === false ? "no PF" : "PF"}` : ""}</p> : <p className="text-sm text-slate-500">Not set yet.</p>}</div>
+      <Link className="btn" href={`/employees/${emp.id}?tab=salary`}>{c ? "Revise in the Salary tab" : "Set in the Salary tab"}</Link>
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { CATEGORY_LABEL } from "@/lib/paymentsDueLabels";
 import type { PaymentsDue } from "@/lib/paymentsDueData";
 import { monthGrid, titleOf, viewOf, type Lens, type PayeeView, type Scope, type View } from "@/lib/paymentsDueView";
 import { PageLoader } from "@/components/Loader";
+import ExpectedCard from "@/components/payroll/ExpectedCard";
 
 const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const noBank = (v: PayeeView) => v.pending > 0 && v.payee.mode !== "portal" && v.payee.mode !== "cash" && !v.payee.bank;
@@ -52,6 +53,8 @@ export default function DueView({ d, err, project }: { d: PaymentsDue | null; er
           <span className="text-xs text-slate-400">{chosen.length} of {sections.flatMap((s) => s.views).length} included</span></div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{card("To pay", tot.pending, tot.pending ? "text-rose-700" : "text-emerald-700", `${chosen.filter((v) => v.pending > 0).length} payees waiting`)}{card("Overdue", tot.overdue, tot.overdue ? "text-rose-700" : "text-emerald-700", tot.overdue ? "past their due date" : "nothing late")}{running ? card("Running, not billed yet", tot.running, "text-sky-700", "building up this month") : card("Paid in this view", tot.paid, "text-emerald-700", `of ₹${inr(tot.total)} billed`)}{card("Advance paid", tot.advance, "text-emerald-700", "credit against future bills")}</div>
+        {/* this month's salaries, forecast: they fall due on the 1st to 4th of next month, so they are not owed yet and not in the totals */}
+        <ExpectedCard today={today} focus={project || undefined} only={!!project} where="due" />
 
         <section className="card !p-3 space-y-2"><button className="text-sm font-medium text-left" onClick={() => setGrid(!grid)} aria-expanded={grid}>{grid ? "▾" : "▸"} Month by month <span className="text-xs font-normal text-slate-400">what is unpaid, by the month each cost belongs to</span></button>
           {grid && (g.rows.length ? <div className="overflow-x-auto"><table className="w-full text-sm min-w-[32rem]"><thead className="text-[11px] uppercase tracking-wide text-slate-400"><tr><th className="text-left py-1">Kind</th>{g.months.map((m) => <th key={m} className="text-right">{monthLabel(m)}</th>)}<th className="text-right">Unpaid</th>{running && <th className="text-right text-sky-700">Running</th>}</tr></thead>

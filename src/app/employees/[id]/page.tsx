@@ -14,6 +14,7 @@ import CandidatePanel from "@/components/CandidatePanel";
 import { swrDrop } from "@/lib/swr";
 import { ActivityTab, PayTab } from "@/components/EmployeeWorkTabs";
 import ExitTab from "@/components/employees/ExitTab";
+import SalaryTab from "@/components/employees/SalaryTab";
 import { useRole } from "@/lib/roles";
 import { istToday } from "@/lib/attendance";
 import { Icon } from "@/components/NavIcons";
@@ -22,7 +23,7 @@ import { fmtShort, initials, telHref, waHref } from "@/lib/employeeList";
 import { stageIndex, stageLabel } from "@/lib/pipeline";
 
 const TABS = [
-  { slug: "details", label: "Details" }, { slug: "letters", label: "Letters" }, { slug: "forms", label: "Forms & kit" }, { slug: "documents", label: "Documents" }, { slug: "mail", label: "Mail" },
+  { slug: "details", label: "Details" }, { slug: "salary", label: "Salary" }, { slug: "letters", label: "Letters" }, { slug: "forms", label: "Forms & kit" }, { slug: "documents", label: "Documents" }, { slug: "mail", label: "Mail" },
   { slug: "pay", label: "Pay & attendance", onboarded: true }, { slug: "activity", label: "Activity", onboarded: true }, { slug: "exit", label: "Exit & documents" },
 ] as const;
 type Slug = (typeof TABS)[number]["slug"];
@@ -100,6 +101,7 @@ function EmployeeScreen() {
           {slug === "forms" && <FormsTab emp={emp} />}
           {slug === "documents" && <DocsTab key={docsKey} emp={emp} />}
           {slug === "mail" && <MailTab emp={emp} />}
+          {slug === "salary" && <SalaryTab emp={emp} onChange={setEmp} />}
           {slug === "pay" && <PayTab emp={emp} />}
           {slug === "activity" && <ActivityTab emp={emp} />}
           {slug === "exit" && <ExitTab emp={emp} onChange={(e) => { setEmp(e); loadCounts(); }} />}
