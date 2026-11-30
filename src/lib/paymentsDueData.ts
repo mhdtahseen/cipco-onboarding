@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MEALS, addDays, istToday, rateFor, tripRate, type MealRate, type TransportRate } from "./attendance";
-import { addMonths, billedIn, chargeOf, dueOf, monthOf, monthsBilled, type Adjustment, type Landlord, type Rent, type Room } from "./accommodation";
+import { addMonths, billedIn, chargeOf, dueOf, isDayRoom, monthOf, monthsBilled, stayAmount, stayDays, type Adjustment, type Landlord, type Rent, type Room, type Stay } from "./accommodation";
 import { creditWindow, monthName, statDue, statutoryTotals } from "./payroll";
 import type { Bank, NotIncluded, Payee, ProjectDues } from "./pdf/paymentsDue";
 import { bankFor } from "./payee";
@@ -44,7 +44,7 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
     all<{ vehicle_id: string; amount: number }>(() => sb.from("transport_payments").select("vehicle_id, amount").is("voided_at", null)),
     all<Room>(() => sb.from("accommodation_rooms").select("*")),
     all<Rent>(() => sb.from("accommodation_rents").select("*")),
-    all<{ room_id: string; amount: number; for_month: string | null }>(() => sb.from("accommodation_payments").select("room_id, amount, for_month").is("voided_at", null)),
+    all<{ room_id: string; amount: number; for_month: string | null; stay_id?: string | null }>(() => sb.from("accommodation_payments").select("*").is("voided_at", null)),   // * : stay_id exists once 2026-11-accommodation-day-rooms.sql is run
     all<{ id: string; project_id: string; pay_month: string; status: string }>(() => sb.from("payroll_runs").select("id, project_id, pay_month, status")),
     all<any>(() => sb.from("payroll_lines").select("id, run_id, employee_id, project_id, net, held, pay_mode, kind, pf_emp, pf_er, pf_admin, esi_emp, esi_er, pt, snapshot")),
     all<{ line_id: string; amount: number }>(() => sb.from("payroll_payments").select("line_id, amount").is("voided_at", null)),
@@ -125,13 +125,16 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
   const landlords = await (async () => { try { return await all<Landlord>(() => sb.from("accommodation_landlords").select("id, name")); } catch { return [] as Landlord[]; } })();
   const adjs = await (async () => { try { return (await all<any>(() => sb.from("accommodation_adjustments").select("*"))).map((a) => ({ ...a, amount: num(a.amount) })) as Adjustment[]; } catch { return [] as Adjustment[]; } })();
   const landlordName = new Map(landlords.map((l) => [l.id, l.name]));
+  // day rooms' stays (2026-11-accommodation-day-rooms.sql): each closed stay is owed on its last day; one still open is expected up to the month end
+  const stays = (await soft<any>(() => sb.from("accommodation_stays").select("*"))).map((x) => ({ ...x, rooms: num(x.rooms), rate_month: num(x.rate_month), amount: x.amount == null ? null : num(x.amount) })) as Stay[];
   // Accommodation: the rent charged for every month billed up to this month (a full month, unless a month was adjusted to a part amount or to nothing); payments are applied to the oldest month first.
   // Rooms of the same landlord on a project are one person to pay, so they are one row, with the landlord's bank details.
   const lords = new Map<string, { pid: string; name: string; id: string; landlordId: string | null; rooms: Room[] }>();
   rooms.forEach((r) => { const lid = (r as Room).landlord_id ?? null; const k = lid ? `${r.project_id}:${lid}` : r.landlord.trim() ? `${r.project_id}:${r.landlord.trim().toLowerCase()}` : `room:${r.id}`;
     const e = lords.get(k) ?? { pid: r.project_id, name: (lid && landlordName.get(lid)) || r.landlord.trim() || r.name, id: r.id, landlordId: lid, rooms: [] }; e.rooms.push(r); lords.set(k, e); });
   lords.forEach((g, k) => {
-    const rid = new Set(g.rooms.map((r) => r.id)); const months = new Set<string>(); g.rooms.forEach((r) => monthsBilled(r, thisMonth).forEach((m) => months.add(m))); rpays.filter((x) => rid.has(x.room_id) && x.for_month).forEach((x) => months.add(monthOf(String(x.for_month))));
+    const allRooms = g.rooms; g = { ...g, rooms: g.rooms.filter((r) => !isDayRoom(r)) };   // the monthly rooms; day rooms go by their stays, below
+    const rid = new Set(g.rooms.map((r) => r.id)); const months = new Set<string>(); g.rooms.forEach((r) => monthsBilled(r, thisMonth).forEach((m) => months.add(m))); rpays.filter((x) => rid.has(x.room_id) && x.for_month && !x.stay_id).forEach((x) => months.add(monthOf(String(x.for_month))));
     // next month's rent of a room whose month is paid at its end (2026-11-accommodation-advance.sql) falls due this month, with it
     const nextM = addMonths(thisMonth, 1); if (g.rooms.some((r) => billedIn(r, nextM) && dueOf(adjs, r.id, nextM).dueOn < `${nextM}-01`)) months.add(nextM);
     // rent is charged a month in advance and falls due on the 1st: each month is one amount, with the payments recorded for that month.
@@ -139,12 +142,24 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
     const items: DueItem[] = [...months].sort().flatMap((m) => { const byDue = new Map<string, Room[]>(); g.rooms.forEach((r) => { const d = dueOf(adjs, r.id, m); if (m > thisMonth && !d.agreed && !rpays.some((x) => x.room_id === r.id && x.for_month && monthOf(String(x.for_month)) === m)) return; byDue.set(d.dueOn, [...(byDue.get(d.dueOn) ?? []), r]); });
       return [...byDue.entries()].map(([dueOn, rs]) => { const ids = new Set(rs.map((r) => r.id)); return { month: m, label: `Rent ${monthName(m)}${dueOn.endsWith("-01") ? "" : ` · ${rs.map((r) => r.name).join(", ")}, paid at the month end`}`, total: rs.reduce((s, r) => s + chargeOf(r, rents, adjs, m), 0), paid: rpays.filter((x) => ids.has(x.room_id) && x.for_month && monthOf(String(x.for_month)) === m).reduce((s, x) => s + num(x.amount), 0), dueOn, state: "billed" as const }; }); })
       .filter((i) => i.total > 0 || i.paid > 0).sort((x, y) => x.dueOn.localeCompare(y.dueOn) || x.month.localeCompare(y.month));
-    const paidAll = g.rooms.reduce((s, r) => s + sumBy(rpays, "room_id", r.id), 0), total = items.reduce((s, i) => s + i.total, 0), firstOpen = items.find((i) => i.total - i.paid > 0.004);
+    // day rooms: each stay that has ended is its own line, due on its last day (paid with this landlord's rent); one still in use is expected to the month end
+    const dayRooms = allRooms.filter(isDayRoom); let stayPaid = 0;
+    stays.filter((st) => dayRooms.some((r) => r.id === st.room_id)).forEach((st) => {
+      const r = dayRooms.find((x) => x.id === st.room_id)!;
+      if (!st.to_date) { const so = stayAmount(st, today), full = stayAmount(st, monthEndDay); monthEnd.push({ pid: g.pid, key: k.startsWith("room:") ? k : `landlord:${k}`, category: "accommodation", name: g.name, amount: Math.round(full - so), note: `${r.name}: in use since ${dshort(st.from_date)} (${st.rooms} room${st.rooms === 1 ? "" : "s"}), ${inr0(so)} so far; taken as staying to ${dshort(monthEndDay)}` });
+        if (so > 0.004) items.push({ month: thisMonth, label: `${r.name} · in use since ${dshort(st.from_date)} · ${st.rooms} × ${stayDays(st, today)} days so far`, total: Math.round(so * 100) / 100, paid: 0, dueOn: null, state: "running" });
+        return; }
+      const total = stayAmount(st, today), paid = rpays.filter((x) => x.stay_id === st.id).reduce((t, x) => t + num(x.amount), 0); stayPaid += paid;
+      items.push({ month: monthOf(st.to_date), label: `${r.name} · stay ${span(st.from_date, st.to_date)} · ${st.rooms} × ${stayDays(st, today)} days`, total, paid: Math.min(paid, total), dueOn: st.to_date, state: "billed" });
+    });
+    items.sort((x, y) => (x.dueOn ?? "9999").localeCompare(y.dueOn ?? "9999") || x.month.localeCompare(y.month));
+    const billedItems = items.filter((i) => i.state !== "running");
+    const paidAll = g.rooms.reduce((s, r) => s + sumBy(rpays, "room_id", r.id), 0) + stayPaid, total = billedItems.reduce((s, i) => s + i.total, 0), firstOpen = billedItems.find((i) => i.total - i.paid > 0.004);
     const lines = g.rooms.map((r) => ({ label: `${r.name}`, total: monthsBilled(r, thisMonth).reduce((s, m) => s + chargeOf(r, rents, adjs, m), 0), paid: Math.min(sumBy(rpays, "room_id", r.id), monthsBilled(r, thisMonth).reduce((s, m) => s + chargeOf(r, rents, adjs, m), 0)) }));
     { const nx = g.rooms.filter((r) => billedIn(r, nextM) && !dueOf(adjs, r.id, nextM).agreed).map((r) => ({ r, left: Math.max(0, chargeOf(r, rents, adjs, nextM) - rpays.filter((x) => x.room_id === r.id && x.for_month && monthOf(String(x.for_month)) === nextM).reduce((s, x) => s + num(x.amount), 0)) })).filter((x) => x.left > 0);
       if (nx.length) monthEnd.push({ pid: g.pid, key: k.startsWith("room:") ? k : `landlord:${k}`, category: "accommodation", name: g.name, amount: nx.reduce((s, x) => s + x.left, 0), note: `${monthName(nextM)} rent, due on the 1st (paid in advance): ${nx.map((x) => x.r.name).join(", ")}` }); }
     const b = (g.landlordId ? bankOf("landlord", g.landlordId) : null) ?? g.rooms.map((r) => bankOf("room", r.id)).find(Boolean) ?? null; const nMonths = g.rooms.reduce((n, r) => n + monthsBilled(r, thisMonth).length, 0);
-    add(g.pid, { key: k.startsWith("room:") ? k : `landlord:${k}`, category: "accommodation", name: g.name, forWhat: g.rooms.length === 1 ? `${g.rooms[0].name} · rent, ${nMonths} month${nMonths === 1 ? "" : "s"} billed` : `${g.rooms.length} rooms · rent`, total, paid: paidAll, oldestDue: firstOpen?.dueOn ?? null, bank: b, lines: g.rooms.length > 1 ? lines : undefined, items });
+    add(g.pid, { key: k.startsWith("room:") ? k : `landlord:${k}`, category: "accommodation", name: g.name, forWhat: (g.rooms.length === 0 ? "Rooms by the day" : g.rooms.length === 1 ? `${g.rooms[0].name} · rent, ${nMonths} month${nMonths === 1 ? "" : "s"} billed` : `${g.rooms.length} rooms · rent`) + (g.rooms.length && dayRooms.length ? " + rooms by the day" : ""), total, paid: paidAll, oldestDue: firstOpen?.dueOn ?? null, bank: b, lines: g.rooms.length > 1 ? lines : undefined, items });
   });
 
   // Gas and hired equipment: approved site bills only; payments are applied to the oldest bill first. Not created until the consumables migration is run: then there is simply nothing here.
