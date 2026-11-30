@@ -3,7 +3,7 @@ import { serverClient } from "@/lib/supabase/server";
 import { buildBreakdown, type MealRowLite, type Who } from "@/lib/mealStatement";
 import { buildVendorStatement } from "@/lib/pdf/vendorStatement";
 import { r2Get } from "@/lib/r2";
-import type { MealRate } from "@/lib/attendance";
+import type { MealRate, TeaCount } from "@/lib/attendance";
 
 // The meal statement of one vendor for a stretch of days (usually the days of a bill), as a PDF to send to the vendor. It is worked out here from the database,
 // so what is printed cannot be edited on the way. Staff and Admin only: meal prices are behind the staff rules.
@@ -34,8 +34,10 @@ export async function GET(req: NextRequest) {
   const people = new Map<string, Who>(); const names = p.get("names") === "1";
   if (names && ids.length) for (let i = 0; i < ids.length; i += 200) { const { data } = await sb.from("employees").select("id, full_name, emp_no").in("id", ids.slice(i, i + 200)); (data || []).forEach((e: any) => people.set(e.id, { name: e.full_name, emp_no: e.emp_no })); }
 
-  const b = buildBreakdown({ vendorId: vendor, from, to, rows, rates: ((rates || []) as MealRate[]).map((r) => ({ ...r, price: Number(r.price) })), people });
-  if (!b.count) return new NextResponse("No meals are recorded for this vendor on these days.", { status: 404 });
+  // tea by the cup (2026-11-tea.sql; no table before it is run = no tea)
+  const { data: tea } = await sb.from("tea_counts").select("project_id, work_date, round, vendor_id, cups").eq("project_id", project).eq("vendor_id", vendor).gte("work_date", from).lte("work_date", to);
+  const b = buildBreakdown({ vendorId: vendor, from, to, rows, rates: ((rates || []) as MealRate[]).map((r) => ({ ...r, price: Number(r.price) })), people, teas: ((tea || []) as TeaCount[]).map((t) => ({ ...t, cups: Number(t.cups) })) });
+  if (!b.count && !b.tea.cups) return new NextResponse("No meals or tea are recorded for this vendor on these days.", { status: 404 });
   // the vendor copy only says whether a day was signed off; the internal "verified though incomplete" note stays inside
   const verified = Object.fromEntries(((days || []) as { work_date: string }[]).map((d) => [d.work_date, "ok"] as const));
   const billFile = bill?.bill_path ? await r2Get(bill.bill_path) : null;

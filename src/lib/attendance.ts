@@ -7,7 +7,17 @@ export const STATUS_LABEL: Record<Status, string> = { present: "Present", absent
 export const STATUS_SHORT: Record<Status, string> = { present: "P", absent: "A", half: "½", off: "W" };
 
 export type Vendor = { id: string; project_id: string | null; name: string; active: boolean; sort_order: number };
-export type MealRate = { id: string; vendor_id: string; meal: Meal; price: number; effective_from: string };
+export type MealRate = { id: string; vendor_id: string; meal: Meal | "tea"; price: number; effective_from: string };
+/** Tea (2026-11-tea.sql): counted by the cup per round on the Attendance page, billed to the vendor at their tea price (meal_rates with meal 'tea'). */
+export type TeaRound = "morning" | "evening";
+export const TEA_ROUNDS: { key: TeaRound; label: string }[] = [{ key: "morning", label: "Morning" }, { key: "evening", label: "Evening" }];
+export type TeaCount = { id?: string; project_id: string; work_date: string; round: TeaRound; vendor_id: string; cups: number };
+/** What a vendor's tea costs on each day: cups × the tea price in force that day. Cups with no price are counted in `unpriced`. */
+export function teaByDay(teas: TeaCount[], rates: MealRate[], vendorId: string): Map<string, { cups: number; cost: number; unpriced: number }> {
+  const out = new Map<string, { cups: number; cost: number; unpriced: number }>();
+  teas.filter((t) => t.vendor_id === vendorId && t.cups > 0).forEach((t) => { const p = rateFor(rates, vendorId, "tea", t.work_date); const e = out.get(t.work_date) ?? { cups: 0, cost: 0, unpriced: 0 }; e.cups += t.cups; if (p === null) e.unpriced += t.cups; else e.cost += p * t.cups; out.set(t.work_date, e); });
+  return out;
+}
 export type Person = { employee_id: string; emp_no: string | null; full_name: string; designation: string | null; week_off: string | null; join_date: string | null };
 export type AttRow = { id?: string; employee_id: string; project_id: string; work_date: string; status: Status | null; breakfast_vendor_id: string | null; lunch_vendor_id: string | null; dinner_vendor_id: string | null; rank?: number; set_by_role?: string | null; updated_by?: string | null; updated_at?: string | null };
 
@@ -26,7 +36,7 @@ export const isWeeklyOff = (p: Person, iso: string) => !!p.week_off && dayName(i
 /** What the sheet shows for a person with no saved row: weekly off on their off day, otherwise nothing marked yet. */
 export const effectiveStatus = (p: Person, iso: string, row?: AttRow): Status | null => row?.status ?? (isWeeklyOff(p, iso) ? "off" : null);
 
-export const rateFor = (rates: MealRate[], vendorId: string | null, meal: Meal, iso: string): number | null => {
+export const rateFor = (rates: MealRate[], vendorId: string | null, meal: Meal | "tea", iso: string): number | null => {
   if (!vendorId) return null;
   const hit = rates.filter((r) => r.vendor_id === vendorId && r.meal === meal && r.effective_from <= iso).sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0];
   return hit ? Number(hit.price) : null;

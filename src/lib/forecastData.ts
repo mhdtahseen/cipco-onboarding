@@ -27,6 +27,7 @@ export async function loadForecast(sb: SupabaseClient, projectId?: string): Prom
     all<any>(() => sb.from("project_expenses").select("project_id, category_id, expense_date, amount, description, source")), all<any>(() => sb.from("expense_categories").select("id, name")),
     soft<any>(() => sb.from("gas_deposits").select("project_id, kind, amount").is("voided_at", null)), loadPaymentsDue(sb),
   ]);
+  const teaRows = await soft<any>(() => sb.from("tea_counts").select("project_id, work_date, vendor_id, cups").gte("work_date", from).lte("work_date", yesterday));   // tea by the cup (2026-11-tea.sql)
   const mr = mealRates.map((r) => ({ ...r, price: num(r.price) })) as MealRate[], rent = rents.map((r) => ({ ...r, rent: num(r.rent) })) as Rent[], adj = adjs.map((a) => ({ ...a, amount: num(a.amount) })) as Adjustment[], tr = tRates.map((r) => ({ ...r, price: num(r.price) })) as TransportRate[];
   const catName = new Map(cats.map((c) => [c.id, c.name as string]));
   const nowView = { scope: "now" as const, month: monthOf(today), lens: "due" as const, running: false, includePaid: false, today };
@@ -48,8 +49,9 @@ export async function loadForecast(sb: SupabaseClient, projectId?: string): Prom
     const dailySpread = spread(fullWeeks.map((w) => dw.reduce((s, x) => s + num(x.e.salary?.amount) * worked(x.e.id, w), 0)));
 
     // meals
+    const tea = teaRows.filter((t) => t.project_id === p.id); const teaCost = (rows: any[]) => rows.reduce((s, t) => s + (rateFor(mr, t.vendor_id, "tea", t.work_date) ?? 0) * num(t.cups), 0);
     const mealCost = (rows: any[]) => rows.reduce((s, a) => s + MEALS.reduce((t, m) => t + (a[m.col] ? rateFor(mr, a[m.col], m.key, a.work_date) ?? 0 : 0), 0), 0);
-    const perDay = windowDays ? mealCost(att) / windowDays : 0; const mealWeeks = fullWeeks.map((w) => mealCost(att.filter((a) => inWeek(a.work_date, w))) / 7);
+    const perDay = windowDays ? (mealCost(att) + teaCost(tea)) / windowDays : 0; const mealWeeks = fullWeeks.map((w) => (mealCost(att.filter((a) => inWeek(a.work_date, w))) + teaCost(tea.filter((t) => inWeek(t.work_date, w)))) / 7);
 
     // rooms
     const mine = rooms.filter((r) => r.project_id === p.id && r.billing !== "daily" && (!r.vacated_on || monthOf(r.vacated_on) >= month));   // rooms by the day are for visits, not the crew

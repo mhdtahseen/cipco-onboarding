@@ -89,6 +89,7 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
 
   // Food: approved bills are what is owed (each in the month it covers, due on the 1st to 4th of the next month). What this month's meals have cost so far and no bill covers yet is "running".
   const [mrates, matt] = await Promise.all([soft<any>(() => sb.from("meal_rates").select("*")).then((r) => r.map((x: any) => ({ ...x, price: num(x.price) })) as MealRate[]), soft<any>(() => sb.from("attendance").select("project_id, work_date, breakfast_vendor_id, lunch_vendor_id, dinner_vendor_id").gte("work_date", monthStart).lte("work_date", today))]);
+  const mtea = await soft<any>(() => sb.from("tea_counts").select("project_id, work_date, vendor_id, cups").gte("work_date", monthStart).lte("work_date", today));   // tea by the cup (2026-11-tea.sql)
   vendors.forEach((v) => {
     const mine = bills.filter((b) => b.vendor_id === v.id); const ap = mine.filter((b) => b.status === "approved");
     mine.filter((b) => b.status !== "approved").forEach((b) => notIncluded.push({ label: `${pname.get(b.project_id ?? v.project_id ?? "") ?? "—"} · ${v.name} · Bill ${b.bill_no || "(no number)"}, ${span(b.bill_from, b.bill_to)} (received, not approved yet)`, amount: num(b.bill_amount) }));
@@ -97,8 +98,9 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
     const periods = mine.map((b) => ({ from: b.bill_from, to: b.bill_to })); let running = 0;
     const mealDay = new Map<string, number>();
     (matt as any[]).filter((r) => r.project_id === v.project_id && !periods.some((p) => r.work_date >= p.from && r.work_date <= p.to)).forEach((r) => MEALS.forEach((m) => { if (r[m.col] === v.id) { const c = rateFor(mrates, v.id, m.key, r.work_date) ?? 0; running += c; mealDay.set(r.work_date, (mealDay.get(r.work_date) ?? 0) + c); } }));
-    { const r = restOfMonth(mealDay, "of meals"); if (r && v.project_id) monthEnd.push({ pid: v.project_id, key: `food:${v.id}`, category: "food", name: v.name, ...r }); }
-    if (running > 0) items.push({ month: thisMonth, label: `Meals so far this month, not billed yet`, total: running, paid: 0, dueOn: payDay(thisMonth), state: "running" });
+    (mtea as any[]).filter((t) => t.vendor_id === v.id && !periods.some((p) => t.work_date >= p.from && t.work_date <= p.to)).forEach((t) => { const c = (rateFor(mrates, v.id, "tea", t.work_date) ?? 0) * num(t.cups); running += c; mealDay.set(t.work_date, (mealDay.get(t.work_date) ?? 0) + c); });
+    { const r = restOfMonth(mealDay, "of meals and tea"); if (r && v.project_id) monthEnd.push({ pid: v.project_id, key: `food:${v.id}`, category: "food", name: v.name, ...r }); }
+    if (running > 0) items.push({ month: thisMonth, label: `Meals${(mtea as any[]).some((t) => t.vendor_id === v.id) ? " and tea" : ""} so far this month, not billed yet`, total: running, paid: 0, dueOn: payDay(thisMonth), state: "running" });
     const billed = items.filter((i) => i.state !== "running"), firstOpen = billed.find((i) => i.total - i.paid > 0.004);
     add(v.project_id, { key: `food:${v.id}`, category: "food", name: v.name, forWhat: ap.length ? `${ap.length} approved bill${ap.length === 1 ? "" : "s"}` : running > 0 ? "This month's meals, not billed yet" : "Paid ahead of any approved bill", total: billed.reduce((s, i) => s + i.total, 0), paid: paidAll, oldestDue: firstOpen?.dueOn ?? null, bank: bankOf("food_vendor", v.id), lines: billed.map((i) => ({ label: i.label, total: i.total, paid: i.paid })), items });
   });

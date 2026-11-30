@@ -37,25 +37,27 @@ export async function buildVendorStatement(s: StatementInput): Promise<Uint8Arra
   }
 
   // how the amount is worked out
+  const hasTea = b.tea.cups > 0;   // tea served in these days (2026-11-tea.sql): a Tea column in the day table
   heading("How the amount is worked out");
   const cx = { meal: M, days: M + 80, price: M + 300, n: M + 380, amt: W - M };
-  const th = (t: string, x: number, right = false) => text(t, x, { size: 8, font: f.bold, color: mute, right }); th("Meal", cx.meal); th("Days", cx.days); th("Price", cx.price, true); th("Meals", cx.n, true); th("Amount", cx.amt, true); y -= 14;
+  const th = (t: string, x: number, right = false) => text(t, x, { size: 8, font: f.bold, color: mute, right }); th("Meal", cx.meal); th("Days", cx.days); th("Price", cx.price, true); th(hasTea ? "Qty" : "Meals", cx.n, true); th("Amount", cx.amt, true); y -= 14;
   for (const l of b.lines) { need(16); text(l.label, cx.meal); text(spanLabel(l.first, l.last), cx.days, { color: mute }); text(l.price === null ? "no price" : `₹${fmtMoney(l.price)}`, cx.price, { right: true, color: l.price === null ? amber : ink }); text(String(l.count), cx.n, { right: true }); text(`₹${fmtMoney(l.amount)}`, cx.amt, { right: true }); y -= 15; }
-  need(24); y += 6; hr(); y -= 14; text("Total", cx.meal, { font: f.bold }); text(String(b.count), cx.n, { right: true, font: f.bold }); text(`₹${fmtMoney(b.amount)}`, cx.amt, { right: true, font: f.bold }); y -= 16;
+  need(24); y += 6; hr(); y -= 14; text("Total", cx.meal, { font: f.bold }); text(hasTea ? `${b.count} + ${b.tea.cups} tea` : String(b.count), cx.n, { right: true, font: f.bold }); text(`₹${fmtMoney(b.amount)}`, cx.amt, { right: true, font: f.bold }); y -= 16;
   if (b.unpriced > 0) { need(14); text(`${b.unpriced} meal${b.unpriced === 1 ? "" : "s"} had no price set and ${b.unpriced === 1 ? "is" : "are"} not included in the amount.`, M, { size: 8.5, color: amber }); y -= 14; }
-  text("Each meal is counted once for the vendor recorded for it, at the price in force on that day.", M, { size: 8.5, color: mute }); y -= 8;
+  if (b.tea.unpriced > 0) { need(14); text(`${b.tea.unpriced} cup${b.tea.unpriced === 1 ? "" : "s"} of tea had no price set and ${b.tea.unpriced === 1 ? "is" : "are"} not included in the amount.`, M, { size: 8.5, color: amber }); y -= 14; }
+  text(hasTea ? "Each meal is counted once for the vendor recorded for it, and tea by the cup, at the price in force on that day." : "Each meal is counted once for the vendor recorded for it, at the price in force on that day.", M, { size: 8.5, color: mute }); y -= 8;
 
   // day by day
   heading("Day by day");
-  const dx = { d: M, b: M + 190, l: M + 250, di: M + 310, amt: M + 400, v: W - M };
-  const dh = () => { text("Date", dx.d, { size: 8, font: f.bold, color: mute }); MEALS.forEach((m, i) => text(m.label, [dx.b, dx.l, dx.di][i] + 40, { size: 8, font: f.bold, color: mute, right: true })); text("Amount", dx.amt + 35, { size: 8, font: f.bold, color: mute, right: true }); text("Day closed", dx.v, { size: 8, font: f.bold, color: mute, right: true }); y -= 14; };
+  const dx = hasTea ? { d: M, b: M + 150, l: M + 200, di: M + 250, t: M + 300, amt: M + 400, v: W - M } : { d: M, b: M + 190, l: M + 250, di: M + 310, t: 0, amt: M + 400, v: W - M };
+  const dh = () => { text("Date", dx.d, { size: 8, font: f.bold, color: mute }); MEALS.forEach((m, i) => text(m.label, [dx.b, dx.l, dx.di][i] + 40, { size: 8, font: f.bold, color: mute, right: true })); if (hasTea) text("Tea", dx.t + 40, { size: 8, font: f.bold, color: mute, right: true }); text("Amount", dx.amt + 35, { size: 8, font: f.bold, color: mute, right: true }); text("Day closed", dx.v, { size: 8, font: f.bold, color: mute, right: true }); y -= 14; };
   dh();
   for (const d of b.days) {
     if (y - 15 < BOTTOM) { newPage(); dh(); }
-    text(dayLabel(d.date), dx.d); d.counts.forEach((n, i) => text(n ? String(n) : "—", [dx.b, dx.l, dx.di][i] + 40, { right: true })); text(`₹${fmtMoney(d.amount)}`, dx.amt + 35, { right: true });
+    text(dayLabel(d.date), dx.d); d.counts.forEach((n, i) => text(n ? String(n) : "—", [dx.b, dx.l, dx.di][i] + 40, { right: true })); if (hasTea) text(d.tea ? String(d.tea) : "—", dx.t + 40, { right: true }); text(`₹${fmtMoney(d.amount)}`, dx.amt + 35, { right: true });
     const v = s.verified[d.date]; text(v === "ok" ? "verified" : v === "incomplete" ? "verified (incomplete)" : "not yet verified", dx.v, { right: true, size: 8, color: v === "ok" ? green : v ? amber : mute }); y -= 15;
   }
-  need(24); y += 6; hr(); y -= 14; text("Total", dx.d, { font: f.bold }); [0, 1, 2].forEach((i) => text(String(b.days.reduce((t, d) => t + d.counts[i], 0)), [dx.b, dx.l, dx.di][i] + 40, { right: true, font: f.bold })); text(`₹${fmtMoney(b.amount)}`, dx.amt + 35, { right: true, font: f.bold }); y -= 10;
+  need(24); y += 6; hr(); y -= 14; text("Total", dx.d, { font: f.bold }); [0, 1, 2].forEach((i) => text(String(b.days.reduce((t, d) => t + d.counts[i], 0)), [dx.b, dx.l, dx.di][i] + 40, { right: true, font: f.bold })); if (hasTea) text(String(b.tea.cups), dx.t + 40, { right: true, font: f.bold }); text(`₹${fmtMoney(b.amount)}`, dx.amt + 35, { right: true, font: f.bold }); y -= 10;
 
   // who ate
   if (s.includeNames) {

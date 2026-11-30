@@ -9,6 +9,7 @@ import DayGrants from "./DayGrants";
 import { trackEntry } from "@/lib/geo";
 import { MEALS, STATUS_LABEL, addDays, canWriteDay, dayName, effectiveStatus, fmtTime, isFuture, isLocked, isSupervisorRole, isWeeklyOff, istToday, type AttRow, type DayRow, type Meal, type Person, type Run, type Status, type Vehicle, type Vendor } from "@/lib/attendance";
 import { PageLoader } from "@/components/Loader";
+import TeaCard from "@/components/TeaCard";
 
 const WORK: { s: Status; label: string }[] = [{ s: "present", label: "Present" }, { s: "absent", label: "Absent" }, { s: "half", label: "Half-day" }, { s: "off", label: "Off" }];
 const POLL_MS = Number(process.env.NEXT_PUBLIC_ATT_POLL_MS) || 25000;   // how often to check for other people's changes when the live connection is quiet
@@ -178,7 +179,7 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
     </div>
     {!future && isLocked(date) && <DayGrants projectId={projectId} date={date} />}
   </>);
-  const extras = !loading && people.length > 0 && <div className="space-y-3"><DayBar projectId={projectId} date={date} role={role} day={day} names={names} people={people} rows={rows} vehicles={vehicles} runs={runs} canWrite={!viewOnly && (!future || admin)} reload={() => load(true)} /><TransportCard role={role} projectId={projectId} date={date} vehicles={vehicles} runs={runs} canWrite={!locked} today={date === istToday()} names={names} reload={() => load(true)} /></div>;
+  const extras = !loading && people.length > 0 && <div className="space-y-3"><DayBar projectId={projectId} date={date} role={role} day={day} names={names} people={people} rows={rows} vehicles={vehicles} runs={runs} canWrite={!viewOnly && (!future || admin)} reload={() => load(true)} /><TransportCard role={role} projectId={projectId} date={date} vehicles={vehicles} runs={runs} canWrite={!locked} today={date === istToday()} names={names} reload={() => load(true)} /><TeaCard projectId={projectId} date={date} vendors={vendors} canWrite={!locked} present={sum.c.present + sum.c.half} /></div>;
   const vName = (id: string) => vendors.find((v) => v.id === id)?.name ?? "?";
   const shownVendors = (cur: string | null) => vendors.filter((v) => v.active || v.id === cur);
 
