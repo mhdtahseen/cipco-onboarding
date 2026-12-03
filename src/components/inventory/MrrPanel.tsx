@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { mrrDiff, type InvBill, type InvItem, type Mrr, type MrrLine } from "@/lib/inventory";
+import { againLines, mrrDiff, type InvBill, type InvItem, type Mrr, type MrrLine } from "@/lib/inventory";
 
 // A bill on the JSL portal: every MRR it has had (2026-11-inventory-mrr-history.sql), how the bill now compares with what they carried, and, for an
 // Admin, a new MRR with the lines they tick, or an earlier MRR sent again. A new MRR then goes the usual way (gate details → Authorize → Send).
@@ -14,10 +14,11 @@ export default function MrrPanel({ bill, items, mrrs, admin, busy, onRequest, on
   onRequest: (lines: MrrLine[] | null, againOf: string | null) => void; onCancel: () => void }) {
   const sent = mrrs.filter((m) => m.status === "sent"); const pending = mrrs.find((m) => m.id === bill.jsl_mrr && m.status === "pending");
   const d = useMemo(() => mrrDiff(items, mrrs), [items, mrrs]);
-  const toGo = d.rows.filter((r) => r.diff > 0), over = d.rows.filter((r) => r.diff < 0);
+  const toGo = d.rows.filter((r) => r.diff > 0), over = d.rows.filter((r) => r.diff < 0), changed = d.rows.filter((r) => r.changed);
   const canRaise = admin && bill.jsl_status === "submitted" && !bill.jsl_mrr && bill.status === "recorded" && !bill.voided_at;
   const [open, setOpen] = useState(false); const [pick, setPick] = useState<Record<string, { on: boolean; qty: string }>>({}); const [showAll, setShowAll] = useState<Record<string, boolean>>({});
-  const startPick = () => { setPick(Object.fromEntries(d.rows.map((r) => [r.item.id, { on: r.diff > 0, qty: fmtQty(r.diff > 0 ? r.diff : Number(r.item.qty)) }]))); setOpen(true); };
+  // ticked to start with: what has not gone yet, and what was renamed or given another unit since it went (at the bill's quantity)
+  const startPick = () => { setPick(Object.fromEntries(d.rows.map((r) => [r.item.id, { on: r.diff > 0 || r.changed, qty: fmtQty(r.diff > 0 ? r.diff : Number(r.item.qty)) }]))); setOpen(true); };
   const chosen = d.rows.filter((r) => pick[r.item.id]?.on).map((r) => ({ item_id: r.item.id, name: r.item.name, qty: Number(pick[r.item.id].qty), unit: r.item.unit }));
   const badQty = chosen.some((l) => !(l.qty > 0));
   const list = (ls: MrrLine[]) => ls.map((l) => `• ${l.name}: ${fmtQty(Number(l.qty))} ${l.unit}`).join("\n");
@@ -30,7 +31,7 @@ export default function MrrPanel({ bill, items, mrrs, admin, busy, onRequest, on
         <li key={m.id} className={`rounded-xl border p-2 text-sm ${m.status === "cancelled" ? "border-slate-200 text-slate-400" : "border-slate-200"}`}>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><b>#{m.seq}</b><span className="tabular-nums">{m.requisition_no ?? "—"}</span><span className="text-xs text-slate-500">{KIND[m.kind]}{m.kind === "again" && m.again_of ? ` of #${mrrs.find((x) => x.id === m.again_of)?.seq ?? "?"}` : ""} · {m.status === "cancelled" ? "cancelled, not sent" : when(m.sent_at)}</span>
             <button className="text-xs text-blue-700 underline" onClick={() => setShowAll({ ...showAll, [m.id]: !isOpen })}>{isOpen ? "hide" : `${m.lines.length} line${m.lines.length === 1 ? "" : "s"}`}</button>
-            {canRaise && m.status === "sent" && <button className="btn btn-sm ml-auto" disabled={busy} onClick={() => confirm(`Send MRR #${m.seq} (${m.requisition_no}) again as a new MRR?\n\n${list(m.lines)}\n\nThe gate details are the last ones used; you can change them before authorizing. It is sent the usual way.`) && onRequest(null, m.id)}>Send again</button>}</div>
+            {canRaise && m.status === "sent" && <button className="btn btn-sm ml-auto" disabled={busy} onClick={() => { const a = againLines(m, items); if (confirm(`Send MRR #${m.seq} (${m.requisition_no}) again as a new MRR?\n\n${list(a.lines)}${a.changes.length ? `\n\nAs on the bill now:\n${a.changes.map((c) => `• ${c}`).join("\n")}` : ""}\n\nThe gate details are the last ones used; you can change them before authorizing. It is sent the usual way.`)) onRequest(a.lines, m.id); }}>Send again</button>}</div>
           {isOpen && <ul className="mt-1 text-xs text-slate-600 space-y-0.5">{m.lines.map((l, n) => <li key={n}>{l.name}: <b className="tabular-nums">{fmtQty(Number(l.qty))}</b> {l.unit}</li>)}{m.gate && <li className="text-slate-400">{gateText(m.gate)}{m.gate.wo ? ` · WO ${m.gate.wo}` : ""}</li>}</ul>}
         </li>); })}</ol>
 
@@ -39,8 +40,9 @@ export default function MrrPanel({ bill, items, mrrs, admin, busy, onRequest, on
           {admin && ["none", "authorized", "failed"].includes(bill.jsl_status) && <button className="btn btn-sm ml-auto" disabled={busy} onClick={() => confirm(`Cancel MRR #${pending.seq}? Nothing has gone to the portal for it.`) && onCancel()}>Cancel it</button>}</div>
         <ul className="text-xs text-slate-700 space-y-0.5">{pending.lines.map((l, n) => <li key={n}>{l.name}: <b className="tabular-nums">{fmtQty(Number(l.qty))}</b> {l.unit}</li>)}</ul></div>}
 
-      {!pending && (toGo.length > 0 || over.length > 0 || d.gone.length > 0) && <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2 text-sm space-y-1" data-mrr-diff>
+      {!pending && (toGo.length > 0 || over.length > 0 || d.gone.length > 0 || changed.length > 0) && <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2 text-sm space-y-1" data-mrr-diff>
         <div className="font-medium text-amber-900">The bill has changed since its MRRs</div>
+        {changed.map((r) => <div key={"c" + r.item.id} className="text-xs">• {r.item.name}: {r.last!.unit !== r.item.unit ? <>unit <b>{r.last!.unit}</b> on MRR {r.last!.ref ?? `#${r.last!.seq}`}, <b>{r.item.unit}</b> on the bill now</> : <>named {r.last!.name} on MRR {r.last!.ref ?? `#${r.last!.seq}`}</>}. Raise a new MRR if the gate needs it right.</div>)}
         {toGo.map((r) => <div key={r.item.id} className="text-xs">• {r.item.name}: {fmtQty(Number(r.item.qty))} {r.item.unit} on the bill, {fmtQty(r.sent)} sent → <b>{fmtQty(r.diff)} not on any MRR</b></div>)}
         {over.map((r) => <div key={r.item.id} className="text-xs text-rose-800">• {r.item.name}: the MRRs carry {fmtQty(-r.diff)} {r.item.unit} more than the bill ({fmtQty(r.sent)} sent, {fmtQty(Number(r.item.qty))} on the bill). The robot cannot change an MRR: sort it out on the portal if needed.</div>)}
         {d.gone.map((g) => <div key={g.name + g.unit} className="text-xs text-rose-800">• {g.name}: {fmtQty(g.qty)} {g.unit} went on an MRR but is no longer on the bill. Sort it out on the portal if needed.</div>)}

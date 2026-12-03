@@ -14,18 +14,33 @@ export type InvBill = { id: string; project_id: string; vendor_name: string; ven
 /** One MRR of a bill (2026-11-inventory-mrr-history.sql): #1 is the first send; later ones are new MRRs or earlier ones sent again. Gate details are masked. */
 export type MrrLine = { item_id: string | null; name: string; qty: number; unit: string };
 export type Mrr = { id: string; bill_id: string; seq: number; kind: "first" | "new" | "again"; again_of: string | null; lines: MrrLine[]; gate: Record<string, string> | null; requisition_no: string | null; status: "pending" | "sent" | "cancelled"; sent_at: string | null; created_at: string };
-/** Each item of the bill against what its sent MRRs carried: what is still to go (diff > 0), what went beyond the bill (diff < 0), and lines no longer on the bill. */
+/** Each item of the bill against what its sent MRRs carried: what is still to go (diff > 0), what went beyond the bill (diff < 0), and lines no longer on the bill.
+ *  Quantities count the first MRR and new MRRs only: an MRR sent again carries the same material again, not more of it.
+ *  `changed`: the item's name or unit on the bill differs from the latest MRR line for it (e.g. the unit was corrected after it went). */
 export function mrrDiff(items: { id: string; name: string; qty: number; unit: string }[], mrrs: Mrr[]) {
-  const sent = mrrs.filter((m) => m.status === "sent").flatMap((m) => m.lines);
+  const sentMrrs = mrrs.filter((m) => m.status === "sent").sort((a, b) => a.seq - b.seq);
+  const sent = sentMrrs.filter((m) => m.kind !== "again").flatMap((m) => m.lines);
   const key = (name: string, unit: string) => `${name.trim().toLowerCase()}|${unit.trim().toLowerCase()}`;
   const used = new Set<number>();
   const rows = items.map((i) => {
     let got = 0; sent.forEach((l, n) => { if (used.has(n)) return; if (l.item_id === i.id || (!l.item_id || !items.some((x) => x.id === l.item_id)) && key(l.name, l.unit) === key(i.name, i.unit)) { got += Number(l.qty); used.add(n); } });
-    return { item: i, sent: got, diff: Math.round((Number(i.qty) - got) * 1000) / 1000 };
+    let last: { name: string; unit: string; seq: number; ref: string | null } | null = null;
+    sentMrrs.forEach((m) => m.lines.forEach((l) => { if (l.item_id === i.id) last = { name: l.name, unit: l.unit, seq: m.seq, ref: m.requisition_no }; }));
+    const lt = last as { name: string; unit: string; seq: number; ref: string | null } | null;
+    const changed = !!lt && (lt.unit.trim().toLowerCase() !== i.unit.trim().toLowerCase() || lt.name.trim().toUpperCase() !== i.name.trim().toUpperCase());
+    return { item: i, sent: got, diff: Math.round((Number(i.qty) - got) * 1000) / 1000, last: lt, changed };
   });
   const gone = new Map<string, { name: string; unit: string; qty: number }>();
   sent.forEach((l, n) => { if (used.has(n)) return; const k = key(l.name, l.unit); const g = gone.get(k) ?? { name: l.name, unit: l.unit, qty: 0 }; g.qty += Number(l.qty); gone.set(k, g); });
   return { rows, gone: [...gone.values()] };
+}
+/** An earlier MRR sent again: its quantities, with each line's name and unit as they are on the bill now (the item may have been corrected since). */
+export function againLines(m: Mrr, items: { id: string; name: string; unit: string }[]): { lines: MrrLine[]; changes: string[] } {
+  const changes: string[] = [];
+  const lines = m.lines.map((l) => { const it = l.item_id ? items.find((x) => x.id === l.item_id) : undefined; if (!it) return l;
+    if (it.unit !== l.unit) changes.push(`${it.name}: unit ${l.unit} → ${it.unit}`); if (it.name.trim().toUpperCase() !== l.name.trim().toUpperCase()) changes.push(`${l.name} → ${it.name}`);
+    return { ...l, name: it.name, unit: it.unit }; });
+  return { lines, changes };
 }
 export type InvItem = { id: string; bill_id: string; line_no: number; name: string; hsn: string; qty: number; unit: string; rate: number; gst_pct: number; amount: number; jsl_send?: boolean; jsl_qty?: number | null; stock_skip?: boolean };   // jsl_qty: a smaller quantity for the portal; stock_skip: not stock (2026-11-purchases-credit.sql)   // jsl_send: goes to the JSL portal (2026-11-inventory-jsl-pick.sql; missing before it is run = yes)
 export type Gatepass = { wo_no: string; received_by: "hand" | "vehicle"; person_source: "employee" | "other"; person_employee_id: string | null; person_name: string; person_id_type: string; person_id_no: string; vehicle_no: string; driver_name: string; driver_dl_no: string; codriver_name: string; codriver_id_type: string; codriver_id_no: string };
