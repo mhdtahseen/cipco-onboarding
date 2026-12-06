@@ -46,7 +46,9 @@ export async function buildInvoice(d: InvoicePdfInput): Promise<Uint8Array> {
     y -= 17;   // first row's baseline: 12 below the band, the same as below every row line
   };
   header();
-  items.forEach((it, n) => {
+  // the submitted bill lists only what is billed on it (a quantity on this bill); work to date stays tracked in the app
+  const shown = items.filter((it) => Number(it.qty || 0) !== 0);
+  shown.forEach((it, n) => {
     const lines = wrapPlain(f.reg, it.description, 8.5, COLS[1] - 10); const h = (Math.max(lines.length, 1) - 1) * 11 + 17;   // the text, 5 below it to the row line, 12 from the line to the next row's baseline
     if (y - h < 62) { newPage(); header(); }
     const num = (v: string, i: number) => { let sz = 8.5; while (sz > 6 && f.reg.widthOfTextAtSize(v, sz) > COLS[i] - 8) sz -= 0.25; const w = f.reg.widthOfTextAtSize(v, sz); page.drawText(v, { x: colX(i) + COLS[i] - 5 - w, y, size: sz, font: f.reg, color: ink }); };
