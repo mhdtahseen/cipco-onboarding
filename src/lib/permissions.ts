@@ -35,6 +35,7 @@ export type Module = { key: string; label: string; section: string; tabs?: Tab[]
 export const SECTIONS = ["People", "Operations", "Sales", "Templates", "Admin"] as const;
 export const MODULES: Module[] = [
   { key: "employees", label: "Employees", section: "People" },
+  { key: "joiners", label: "New joiners", section: "People", note: "Supervisors and Site Engineers add people joining their site (Create) and share the self-fill link. Approving stays Admin-only whatever the level." },
   { key: "payroll", label: "Payroll", section: "People", tabs: [{ key: "run", label: "Run" }, { key: "pay", label: "Pay" }, { key: "slips", label: "Salary slips" }, { key: "statutory", label: "PF / ESI" }, { key: "advances", label: "Advances" }], note: "Approving, reopening and paying out a payroll run stay Admin-only whatever the level." },
   { key: "attendance", label: "Attendance", section: "People" },
   { key: "projects", label: "Projects", section: "Operations", note: "Project expenses are under Expenses." },
@@ -66,11 +67,11 @@ export const ALL_KEYS = MODULES.flatMap((m) => [m.key, ...(m.tabs ?? []).map((t)
 // Quotations create/read/update, Payroll and Clients, and view-only for Projects, Expenses and Meals (Overview, Daily log, People, Bills).
 type Row = Record<string, Level>;
 const staff: Row = {
-  employees: "full", payroll: "edit", attendance: "full", projects: "view", site_supplies: "full", inventory: "full", tools: "full", expenses: "view",
+  employees: "full", joiners: "view", payroll: "edit", attendance: "full", projects: "view", site_supplies: "full", inventory: "full", tools: "full", expenses: "view",
   quotations: "edit", clients: "edit", clauses: "full", mail_templates: "full", quote_library: "full", settings: "full",
   "meals.overview": "view", "meals.daily": "view", "meals.people": "view", "meals.bills": "view",
 };
-const siteRole: Row = { attendance: "edit", inventory: "edit", site_supplies: "edit" };
+const siteRole: Row = { attendance: "edit", inventory: "edit", site_supplies: "edit", joiners: "create" };
 const viewer: Row = Object.fromEntries(MODULES.map((m) => [m.key, "view" as Level]));
 export const DEFAULTS: Record<RoleKey, Row> = { staff, site_engineer: siteRole, supervisor: siteRole, viewer };
 

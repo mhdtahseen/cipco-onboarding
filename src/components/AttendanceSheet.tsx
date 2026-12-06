@@ -43,6 +43,14 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
   }, [role, projectId, date]);
   const granted = !!grantEnds && role !== "admin";
   const future = isFuture(date), verifiedLock = isSupervisorRole(role) && !!day?.verified_at, lockedByRules = (!canWriteDay(role, date) && !(granted && !future)) || verifiedLock, locked = lockedByRules || viewOnly;
+  // catch-up (2026-12-new-joiners.sql): a joiner approved after their joining date has their past days open to the site for 3 days, only their own row
+  const [catchup, setCatchup] = useState<Record<string, string>>({});
+  useEffect(() => { let live = true; setCatchup({}); (async () => { const { data, error } = await supabase().rpc("catchup_open", { p_project: projectId, p_date: date }); if (live && !error) setCatchup(Object.fromEntries(((data ?? []) as { employee_id: string; open_until: string }[]).map((c) => [c.employee_id, c.open_until]))); })(); return () => { live = false; }; }, [projectId, date]);
+  const caughtUp = (id: string) => lockedByRules && !future && !!catchup[id];   // this person's row is open although the day is locked
+  const rowLocked = (id: string) => viewOnly || (lockedByRules && !caughtUp(id));
+  const nCatch = Object.keys(catchup).length; const catchUntil = Object.values(catchup).sort().slice(-1)[0];
+  const untilLabel = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" }) : "");
+  const catchTag = (id: string) => caughtUp(id) ? <span className="shrink-0 rounded-full bg-amber-100 text-amber-900 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide" data-catchup>Catch-up · until {untilLabel(catchup[id])}</span> : null;
   const sb = () => supabase();
 
   type Snap = { list: Person[]; m: Record<string, AttRow>; runs: Run[]; day: DayRow | null };
@@ -93,7 +101,7 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
   type Upd = { employee_id: string } & Partial<AttRow>;
   const rec = (u: Upd) => ({ ...u, project_id: projectId, work_date: date });
   async function save(p: Person, patch: Partial<AttRow>) {
-    if (locked) return; const cur = rows[p.employee_id];
+    if (rowLocked(p.employee_id)) return; const cur = rows[p.employee_id];
     const next: AttRow = { ...(cur ?? blank(p, projectId, date, null)), ...patch };   // a meal can be recorded for anyone (absent, off, not marked): meals are ours to pay for whatever their work status
     setRows((r) => ({ ...r, [p.employee_id]: next })); setErr(""); inflight.current++;
     const { data, error } = await sb().from("attendance").upsert(rec({ employee_id: p.employee_id, ...patch }), { onConflict: "employee_id,work_date" }).select().single(); inflight.current--;
@@ -209,7 +217,7 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
         <div className="mt-1 flex justify-center">
           {viewOnly ? null : future && !admin ? <p className="text-xs text-amber-800 bg-amber-50 rounded-full px-3 py-1">Future days can't be marked</p>
             : verifiedLock ? <p className="text-xs text-blue-800 bg-blue-50 rounded-full px-3 py-1">Verified by the Site Engineer · view only</p>
-            : lockedByRules ? <p className="text-xs text-amber-800 bg-amber-50 rounded-full px-3 py-1">Locked at 11:00 PM · view only</p>
+            : lockedByRules ? <p className="text-xs text-amber-800 bg-amber-50 rounded-full px-3 py-1">Locked at 11:00 PM · view only{nCatch && !future && !viewOnly ? ` · except ${nCatch} catch-up below, open until ${untilLabel(catchUntil)}` : ""}</p>
             : granted ? <p className="text-xs text-blue-800 bg-blue-50 rounded-full px-3 py-1">Opened for you by an Admin · until {fmtTime(grantEnds!)}</p>
             : admin && isLocked(date) ? <p className="text-xs text-blue-800 bg-blue-50 rounded-full px-3 py-1">Locked for others · editing as Admin</p>
             : <p className="text-[11px] text-slate-400">Open until 11:00 PM · saves as you tap</p>}
@@ -245,17 +253,17 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
       {/* meals are shown for everyone: an absent or weekly-off worker still eats, at the accommodation or the site */}
       <div className="space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 md:gap-3">
         {shown.map((p) => { const r = rows[p.employee_id]; const st = effectiveStatus(p, date, r); const virtualOff = !r && st === "off"; const showMeals = true; return (
-          <div key={p.employee_id} data-person className="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-3">
+          <div key={p.employee_id} data-person className={`rounded-2xl bg-white border p-3.5 space-y-3 ${caughtUp(p.employee_id) ? "border-amber-400 ring-1 ring-amber-200" : "border-slate-200/80"}`}>
             <div className="flex items-center gap-2.5 min-w-0"><span className={`h-2 w-2 shrink-0 rounded-full ${st ? "bg-transparent" : "bg-amber-400"}`} title={st ? undefined : "Not marked yet"} />
-              <div className="min-w-0"><div className="text-[15px] font-medium text-slate-900 truncate">{p.full_name}</div><div className="text-xs text-slate-400 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : ""}</div></div>
+              <div className="min-w-0"><div className="text-[15px] font-medium text-slate-900 truncate">{p.full_name}</div>{catchTag(p.employee_id)}<div className="text-xs text-slate-400 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : ""}</div></div>
               {(stamp(r) || clearBtn(p)) && <div className="ml-auto text-right text-[11px] leading-tight text-slate-400 shrink-0" data-stamp>{stamp(r)}{clearBtn(p) && <div>{clearBtn(p)}</div>}</div>}</div>
             <div role="group" aria-label={`Work – ${p.full_name}`} className="grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 p-1">
-              {WORK.map((w) => <button key={w.s} type="button" disabled={locked} aria-pressed={st === w.s} onClick={() => save(p, { status: w.s })} className={`h-11 rounded-lg text-[13px] font-medium touch-manipulation transition-colors disabled:opacity-60 ${st === w.s ? `bg-white shadow-sm ${SEG[w.s]}` : "text-slate-500"}`}>{w.label}</button>)}</div>
+              {WORK.map((w) => <button key={w.s} type="button" disabled={rowLocked(p.employee_id)} aria-pressed={st === w.s} onClick={() => save(p, { status: w.s })} className={`h-11 rounded-lg text-[13px] font-medium touch-manipulation transition-colors disabled:opacity-60 ${st === w.s ? `bg-white shadow-sm ${SEG[w.s]}` : "text-slate-500"}`}>{w.label}</button>)}</div>
             {showMeals && <div className="grid grid-cols-3 gap-2">
               {MEALS.map((m) => { const cur = r?.[m.col] ?? null; const list = shownVendors(cur); const many = list.length > 3; return (
                 <div key={m.key} className="min-w-0"><div className="text-[10px] uppercase tracking-wide text-slate-400 mb-1 pl-1">{m.label}</div>
-                  {many ? <select className="inp !px-2" disabled={locked} aria-label={`${m.label} – ${p.full_name}`} value={cur ?? ""} onChange={(e) => save(p, { [m.col]: e.target.value || null })}><option value="">–</option>{list.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
-                    : <button type="button" disabled={locked} aria-label={`${m.label}: ${cur ? vName(cur) : "none"}. Tap to change.`} onClick={() => save(p, { [m.col]: nextVendor(cur, list) })} className={`h-11 w-full rounded-xl border text-[13px] flex items-center justify-center gap-1.5 px-1 touch-manipulation disabled:opacity-60 ${cur ? "bg-white border-slate-200 text-slate-700" : "bg-slate-50 border-transparent text-slate-300"}`}>{cur && <span className={`h-2 w-2 shrink-0 rounded-full ${vDot(cur)}`} />}<span className="truncate">{cur ? vName(cur) : "–"}</span></button>}</div>); })}
+                  {many ? <select className="inp !px-2" disabled={rowLocked(p.employee_id)} aria-label={`${m.label} – ${p.full_name}`} value={cur ?? ""} onChange={(e) => save(p, { [m.col]: e.target.value || null })}><option value="">–</option>{list.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
+                    : <button type="button" disabled={rowLocked(p.employee_id)} aria-label={`${m.label}: ${cur ? vName(cur) : "none"}. Tap to change.`} onClick={() => save(p, { [m.col]: nextVendor(cur, list) })} className={`h-11 w-full rounded-xl border text-[13px] flex items-center justify-center gap-1.5 px-1 touch-manipulation disabled:opacity-60 ${cur ? "bg-white border-slate-200 text-slate-700" : "bg-slate-50 border-transparent text-slate-300"}`}>{cur && <span className={`h-2 w-2 shrink-0 rounded-full ${vDot(cur)}`} />}<span className="truncate">{cur ? vName(cur) : "–"}</span></button>}</div>); })}
             </div>}
           </div>); })}
       </div>
@@ -304,7 +312,7 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
       {staleBar}
       {viewOnly ? null : future && !admin ? <p className="warn !text-sm">Attendance can't be entered for a future date.</p>
         : verifiedLock ? <p className="text-sm bg-blue-50 border border-blue-200 text-blue-900 rounded-lg px-3 py-2">Verified by the Site Engineer — view only until they reopen the day.</p>
-        : lockedByRules ? <p className="text-sm bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2">🔒 Locked at 11:00 PM. You can view this day, but only an Admin can change it.</p>
+        : lockedByRules ? <p className="text-sm bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2">🔒 Locked at 11:00 PM. You can view this day, but only an Admin can change it.{nCatch && !future && !viewOnly ? <> Except <b>{nCatch} new joiner{nCatch > 1 ? "s" : ""}</b> marked “catch-up” below: their attendance and meals can be filled until {untilLabel(catchUntil)}.</> : null}</p>
         : granted ? <p className="text-sm bg-blue-50 border border-blue-200 text-blue-900 rounded-lg px-3 py-2">An Admin has opened this day for you until {fmtTime(grantEnds!)}.</p>
         : admin && isLocked(date) ? <p className="text-sm bg-blue-50 border border-blue-200 text-blue-900 rounded-lg px-3 py-2">Locked for others — you're editing as an Admin.</p> : null}
       {err && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
@@ -318,15 +326,15 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
           <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="text-left font-medium pl-4 pr-2 py-2">Name</th><th className="text-left font-medium px-2 py-2 w-[19rem]">Work</th>{MEALS.map((m) => <th key={m.key} className="text-left font-medium px-2 py-2 w-32">{m.label}</th>)}<th className="text-left font-medium px-2 py-2 w-36">Last change</th></tr></thead>
           <tbody className="divide-y divide-slate-100">
             {shown.map((p) => { const r = rows[p.employee_id]; const st = effectiveStatus(p, date, r); const virtualOff = !r && st === "off"; return (
-              <tr key={p.employee_id} className="hover:bg-slate-50/70">
+              <tr key={p.employee_id} className={caughtUp(p.employee_id) ? "bg-amber-50/60" : "hover:bg-slate-50/70"}>
                 <td className="pl-4 pr-2 py-1.5"><div className="flex items-center gap-2.5 min-w-0"><span className={`h-2 w-2 shrink-0 rounded-full ${st ? "bg-transparent" : "bg-amber-400"}`} title={st ? undefined : "Not marked yet"} />
-                  <div className="min-w-0"><div className="font-medium truncate">{p.full_name}</div><div className="text-xs text-slate-500 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : ""}</div></div></div></td>
+                  <div className="min-w-0"><div className="font-medium truncate flex items-center gap-2">{p.full_name}{catchTag(p.employee_id)}</div><div className="text-xs text-slate-500 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : ""}</div></div></div></td>
                 <td className="px-2 py-1.5"><div role="group" aria-label={`Work – ${p.full_name}`} className="inline-flex rounded-lg border border-slate-300 overflow-hidden divide-x divide-slate-300 bg-white">
-                  {WORK.map((w) => <button key={w.s} type="button" disabled={locked} onClick={() => save(p, { status: w.s })} aria-pressed={st === w.s} className={`h-8 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${st === w.s ? TINT[w.s] : "text-slate-600 hover:bg-slate-50"}`}>{w.label}</button>)}</div></td>
+                  {WORK.map((w) => <button key={w.s} type="button" disabled={rowLocked(p.employee_id)} onClick={() => save(p, { status: w.s })} aria-pressed={st === w.s} className={`h-8 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${st === w.s ? TINT[w.s] : "text-slate-600 hover:bg-slate-50"}`}>{w.label}</button>)}</div></td>
                 {MEALS.map((m) => { const cur = r?.[m.col] ?? null; const list = shownVendors(cur); const many = list.length > 3; return (
                   <td key={m.key} className="px-2 py-1.5">{many
-                    ? <select className="h-8 w-full rounded-lg border border-slate-300 bg-white px-1.5 text-xs disabled:opacity-60" disabled={locked} aria-label={`${m.label} – ${p.full_name}`} value={cur ?? ""} onChange={(e) => save(p, { [m.col]: e.target.value || null })}><option value="">–</option>{list.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
-                    : <button type="button" disabled={locked} title="Click to change" aria-label={`${m.label} – ${p.full_name}: ${cur ? vName(cur) : "none"}. Click to change.`} onClick={() => save(p, { [m.col]: nextVendor(cur, list) })} className={`h-8 w-full rounded-lg border px-2 text-xs font-medium truncate disabled:cursor-not-allowed disabled:opacity-60 ${cur ? vTint(cur) : "border-dashed border-slate-300 text-slate-400 hover:bg-slate-50"}`}>{cur ? vName(cur) : "–"}</button>}</td>); })}
+                    ? <select className="h-8 w-full rounded-lg border border-slate-300 bg-white px-1.5 text-xs disabled:opacity-60" disabled={rowLocked(p.employee_id)} aria-label={`${m.label} – ${p.full_name}`} value={cur ?? ""} onChange={(e) => save(p, { [m.col]: e.target.value || null })}><option value="">–</option>{list.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
+                    : <button type="button" disabled={rowLocked(p.employee_id)} title="Click to change" aria-label={`${m.label} – ${p.full_name}: ${cur ? vName(cur) : "none"}. Click to change.`} onClick={() => save(p, { [m.col]: nextVendor(cur, list) })} className={`h-8 w-full rounded-lg border px-2 text-xs font-medium truncate disabled:cursor-not-allowed disabled:opacity-60 ${cur ? vTint(cur) : "border-dashed border-slate-300 text-slate-400 hover:bg-slate-50"}`}>{cur ? vName(cur) : "–"}</button>}</td>); })}
                 <td className="px-2 py-1.5 text-[11px] leading-tight text-slate-400" data-stamp>{stamp(r)}{clearBtn(p) && <div>{clearBtn(p)}</div>}</td>
               </tr>); })}
           </tbody>

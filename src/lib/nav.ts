@@ -25,6 +25,7 @@ const CONSUMABLES_BAR: NavRole[] = SITE_ROLES_GET_CONSUMABLES ? ["site_engineer"
 
 export const NAV: NavItem[] = [
   { href: "/attendance", label: "Attendance", icon: "user-check", section: "People", module: "attendance", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/attendance"], bar: true },
+  { href: "/joiners", label: "New joiners", icon: "user-check", section: "People", module: "joiners", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/joiners"] },
   { href: "/employees", label: "Employees", icon: "users", section: "People", module: "employees", roles: ["admin", "staff", "viewer"], paths: ["/employees"], bar: true },
   { href: "/payroll", label: "Payroll", icon: "wallet", section: "People", module: "payroll", roles: ["admin", "viewer"], paths: ["/payroll"] },
   { href: "/projects", label: "Projects", icon: "crane", section: "Operations", module: "projects", roles: ["admin", "staff", "viewer"], paths: ["/projects"], bar: true },

@@ -101,6 +101,7 @@ const en = {
   "done0.b": "Your details have already been received. Nothing more is needed here.",
   "done.t": "Thank you, {name} ✓",
   "done.b": "Your details and documents have been sent to the CIPCO HR team. You can reopen this link to correct anything until they confirm it.",
+  "ret": "The office asked you to correct something:",
   "edit": "Edit my answers",
 };
 export type Dict = Record<keyof typeof en, string>;

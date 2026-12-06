@@ -123,6 +123,7 @@ export default function ApplyPage() {
   return shell(<>
     <div><h1 className="text-xl font-bold">{inv?.name ? t("helloName", { name: inv.name.split(" ")[0] }) : t("hello")} 👋</h1>
       <p className="text-sm text-slate-500">{t("intro")}</p></div>
+    {inv?.returned && <div className="text-sm text-rose-900 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2" data-returned><b>{t("ret")}</b> {inv.return_note}</div>}
     {lang !== "en" && <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{t("enNote")}</p>}
     {groups.map((g) => (
       <section key={g.title} className="card !p-4 sm:!p-5">
