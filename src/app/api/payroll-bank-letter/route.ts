@@ -3,12 +3,14 @@ import { serverClient } from "@/lib/supabase/server";
 import { buildBankLetter, type BankLetterRow } from "@/lib/pdf/bankLetter";
 import { monthName } from "@/lib/payroll";
 import { bankFor, type EmpBank } from "@/lib/payee";
+import { buildBankExcel } from "@/lib/bankExcel";
 
 const num = (v: unknown) => Number(v ?? 0);
 const MODES = ["NEFT", "RTGS", "IMPS", "transfer within the bank"];
 
 // The letter to the bank for an approved payroll run: who to credit, how much, to which account. Admin only, like payroll itself.
 // Only people paid by bank transfer who still have something left to pay are on it; `lines` limits it to the ones ticked on the page.
+// ?fmt=xlsx gives the same people and amounts as the bank's payment file (Excel), for upload; the letter and the file always match.
 // A person with no account number or IFSC stops the letter (listed in the error) unless `skipMissing=1`, so nobody is left off it by accident.
 export async function GET(req: NextRequest) {
   const sb = await serverClient(); const { data: u } = await sb.auth.getUser(); if (!u.user) return new NextResponse("Unauthorized", { status: 401 });
@@ -34,9 +36,13 @@ export async function GET(req: NextRequest) {
   if (missing.length && p.get("skipMissing") !== "1") return new NextResponse(`No account number or IFSC for: ${missing.join(", ")}.`, { status: 422 });
   // people paid into the same account are one line on the letter, under the account holder's name
   const groups = new Map<string, typeof eff>(); eff.filter((x) => x.b.account && x.b.ifsc).forEach((x) => { const k = `${x.b.account}|${x.b.ifsc}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(x); });
-  const rows: BankLetterRow[] = [...groups.values()].map((g) => { const b = g[0].b; const others = g.filter((x) => x.name !== b.holder).map((x) => x.name); const ownerIn = g.some((x) => x.name === b.holder);
-    return { name: others.length ? `${b.holder} (${ownerIn ? "incl." : "for"} ${others.join(", ")})` : b.holder, amount: Math.round(g.reduce((s, x) => s + x.left, 0) * 100) / 100, bank: b.bank, branch: b.branch, account: b.account, ifsc: b.ifsc }; }).sort((a, b) => a.name.localeCompare(b.name));
+  const rows: (BankLetterRow & { holder: string; codes: string[] })[] = [...groups.values()].map((g) => { const b = g[0].b; const others = g.filter((x) => x.name !== b.holder).map((x) => x.name); const ownerIn = g.some((x) => x.name === b.holder);
+    return { name: others.length ? `${b.holder} (${ownerIn ? "incl." : "for"} ${others.join(", ")})` : b.holder, holder: b.holder, codes: g.map((x) => String(x.l.snapshot?.emp_no ?? "")).filter(Boolean), amount: Math.round(g.reduce((s, x) => s + x.left, 0) * 100) / 100, bank: b.bank, branch: b.branch, account: b.account, ifsc: b.ifsc }; }).sort((a, b) => a.name.localeCompare(b.name));
   const ym = String(run.pay_month).slice(0, 7); const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" });
+  if (p.get("fmt") === "xlsx") {   // the account holder's name only: the bank matches it against the account
+    const buf = await buildBankExcel({ rows: rows.map((r) => ({ name: r.holder, account: r.account, ifsc: r.ifsc, bank: r.bank, branch: r.branch, amount: r.amount, codes: r.codes })), mode, payMonth: monthName(ym), projectName: proj?.name ?? "", refNo: clean("ref", 60) || `CIPCO/SAL/${ym}`, date: today, valueDate: value, debitBank: clean("bank"), debitBranch: clean("branch"), debitAccount: clean("account", 30) });
+    return new NextResponse(new Uint8Array(buf), { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="Salary bank file ${ym}${proj?.name ? ` ${String(proj.name).replace(/[^\w .-]/g, "")}` : ""}.xlsx"` } });
+  }
   const pdf = await buildBankLetter({ refNo: clean("ref", 60) || `CIPCO/SAL/${ym}`, date: today, bankName: clean("bank"), bankBranch: clean("branch"), debitAccount: clean("account", 30), mode, valueDate: value, payMonth: monthName(ym), projectName: proj?.name ?? "", rows });
   return new NextResponse(Buffer.from(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="Salary bank letter ${ym}.pdf"` } });
 }

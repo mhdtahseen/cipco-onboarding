@@ -23,19 +23,22 @@ export default function BankLetter({ runId, ym, rows }: { runId: string; ym: str
   const set = (k: keyof typeof f, v: string) => { const n = { ...f, [k]: v }; setF(n); if (k !== "ref" && k !== "value") try { localStorage.setItem(KEY, JSON.stringify({ bank: n.bank, branch: n.branch, account: n.account, mode: n.mode })); } catch { /* ignore */ } };
   const ok = rows.filter((r) => r.account && r.ifsc), bad = rows.filter((r) => !(r.account && r.ifsc)); const chosen = ok.filter((r) => !off.has(r.id)); const total = chosen.reduce((s, r) => s + r.left, 0);
   const small = f.mode === "RTGS" ? chosen.filter((r) => r.left < 200000).length : 0;
-  async function make() {
+  async function make(xlsx = false) {
     if (!f.bank.trim() || !f.account.trim()) { setErr("Enter the bank name and your account number with it: the letter is addressed to that branch."); return; } if (!chosen.length) { setErr("Choose at least one person."); return; }
     setErr(""); setBusy(true);
     const q = new URLSearchParams({ run: runId, lines: chosen.map((r) => r.id).join(","), bank: f.bank.trim(), branch: f.branch.trim(), account: f.account.trim(), mode: f.mode, ref: f.ref.trim() }); if (f.value) q.set("value", f.value);
-    try { const r = await fetch(`/api/payroll-bank-letter?${q}`); if (!r.ok) throw new Error((await r.text()) || `Error ${r.status}`); const url = URL.createObjectURL(await r.blob()); openViewer({ src: url, kind: "pdf", name: `Salary bank letter ${f.bank.trim()}.pdf` }); }   // shown in the in-app viewer: Download and Share are there
+    if (xlsx) q.set("fmt", "xlsx");
+    try { const r = await fetch(`/api/payroll-bank-letter?${q}`); if (!r.ok) throw new Error((await r.text()) || `Error ${r.status}`); const url = URL.createObjectURL(await r.blob());
+      if (xlsx) { const a = document.createElement("a"); a.href = url; a.download = `Salary bank file ${ym}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000); setBusy(false); return; }   // the bank's upload file: straight to a download
+      openViewer({ src: url, kind: "pdf", name: `Salary bank letter ${f.bank.trim()}.pdf` }); }   // shown in the in-app viewer: Download and Share are there
     catch (e: any) { setErr(e?.message || "Couldn't make the letter."); } setBusy(false);
   }
   const inp = (k: keyof typeof f, l: string, w = "!w-full", ph = "", type = "text") => <div><label className="lbl">{l}</label><input type={type} className={`inp ${w}`} value={f[k]} placeholder={ph} onChange={(e) => set(k, e.target.value)} autoComplete="off" /></div>;
   return (
     <details className="card !p-3">
-      <summary className="cursor-pointer text-sm font-medium">Letter to the bank (PDF){ok.length ? ` · ${ok.length} to pay by transfer` : ""}</summary>
+      <summary className="cursor-pointer text-sm font-medium">Letter to the bank (PDF + Excel){ok.length ? ` · ${ok.length} to pay by transfer` : ""}</summary>
       <div className="mt-2 space-y-3">
-        <p className="text-xs text-slate-500">A letter on the company letterhead asking your bank to credit the salaries, with each person's name (as per Aadhaar), amount, bank, branch, account number and IFSC. It has no seal or signature: print it, sign it, and submit it to the bank.</p>
+        <p className="text-xs text-slate-500">A letter on the company letterhead asking your bank to credit the salaries, with each person's name (as per Aadhaar), amount, bank, branch, account number and IFSC. It has no seal or signature: print it, sign it, and submit it to the bank. The Excel has the same people and amounts in the bank's bulk-payment layout (account numbers kept exact; IFT when the account is with your own bank), for upload with it.</p>
         {!rows.length && <p className="text-sm text-slate-500">Nobody is left to pay by bank transfer.</p>}
         {rows.length > 0 && <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{inp("bank", "Your bank (the letter is addressed to it)", "", "e.g. IDBI Bank")}{inp("branch", "Branch", "", "e.g. Mundra")}{inp("account", "Company account number to debit")}
@@ -47,7 +50,7 @@ export default function BankLetter({ runId, ym, rows }: { runId: string; ym: str
           {small > 0 && <p className="warn">RTGS is for ₹2 lakh and above, and {small} payment{small === 1 ? " is" : "s are"} below that. Use NEFT for those.</p>}
           {bad.length > 0 && <p className="warn">{bad.length} {bad.length === 1 ? "person has" : "people have"} no account number or IFSC, so {bad.length === 1 ? "they are" : "they are"} not on the letter. Add the details on their record and come back.</p>}
           {err && <p className="warn" role="alert">{err}</p>}
-          <div className="flex flex-wrap items-center gap-3"><button className="btn btn-primary" disabled={busy || !chosen.length} onClick={make}>{busy ? "Making the letter…" : "Make the letter (PDF)"}</button><span className="text-sm text-slate-600">{chosen.length} {chosen.length === 1 ? "person" : "people"} · ₹{inr(total)}</span></div></>}
+          <div className="flex flex-wrap items-center gap-3"><button className="btn btn-primary" disabled={busy || !chosen.length} onClick={() => make()}>{busy ? "Working…" : "Make the letter (PDF)"}</button><button className="btn" disabled={busy || !chosen.length} onClick={() => make(true)}>Bank file (Excel)</button><span className="text-sm text-slate-600">{chosen.length} {chosen.length === 1 ? "person" : "people"} · ₹{inr(total)}</span></div></>}
       </div>
     </details>
   );
