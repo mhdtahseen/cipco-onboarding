@@ -74,9 +74,10 @@ export default function Joiners() {
 
       {share && <section className="card space-y-2 border-emerald-200 bg-emerald-50/50" data-share>
         <div className="font-medium">Send {share.name} their link</div>
-        <p className="text-sm text-slate-600">They fill in their details and upload Aadhaar, PAN and bank passbook on their phone. The link works for 7 days.</p>
+        <p className="text-sm text-slate-600">They fill in their details and upload Aadhaar, PAN and bank passbook on their phone. The link works for 7 days. No smartphone? <b>Fill it in now</b> opens the form here, to fill in with them and photograph their documents with this phone.</p>
         <div className="flex flex-wrap gap-2">
           <a className="btn btn-primary" href={wa(share.phone, message(share.name, share.url))} target="_blank" rel="noreferrer">Share on WhatsApp</a>
+          <a className="btn" href={share.url} target="_blank" rel="noreferrer" data-fill-now>Fill it in now</a>
           <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(message(share.name, share.url)); setMsg("Copied ✓ Paste it in any chat."); } catch { /* blocked */ } }}>Copy message</button>
           {typeof navigator !== "undefined" && "share" in navigator && <button className="btn" onClick={() => navigator.share({ text: message(share.name, share.url) }).catch(() => {})}>Share…</button>}
           <button className="btn" onClick={() => setShare(null)}>Done</button></div>
