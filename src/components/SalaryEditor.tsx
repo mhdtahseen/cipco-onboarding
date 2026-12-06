@@ -36,7 +36,7 @@ export default function SalaryEditor({ value, gender, onChange }: { value: Parti
             <div><label className="lbl">{cfg.basic_mode === "fixed" ? "Basic (₹/month)" : "Basic (%)"}</label><input className="inp" type="number" value={cfg.basic_value} onChange={(e) => set({ basic_value: num(e.target.value) })} /></div>
             <div><label className="lbl">HRA (% of basic)</label><input className="inp" type="number" value={cfg.hra_pct} onChange={(e) => set({ hra_pct: num(e.target.value) })} /></div>
             </>}
-            {cfg.basis !== "daily" && <div><label className="lbl">Professional Tax override (₹/month)</label><input className="inp" type="number" placeholder="auto (Maharashtra)" value={cfg.pt_monthly ?? ""} onChange={(e) => set({ pt_monthly: e.target.value === "" ? null : num(e.target.value) })} /></div>}
+            {<div><label className="lbl">Professional Tax override (₹/month)</label><input className="inp" type="number" placeholder="auto (Maharashtra)" value={cfg.pt_monthly ?? ""} onChange={(e) => set({ pt_monthly: e.target.value === "" ? null : num(e.target.value) })} /></div>}
           </div>
           <div className="flex flex-wrap gap-5 text-sm">
             {cfg.basis !== "daily" && <label className="flex items-center gap-2"><input type="checkbox" checked={cfg.pf_applicable} onChange={(e) => set({ pf_applicable: e.target.checked })} /> PF applicable</label>}

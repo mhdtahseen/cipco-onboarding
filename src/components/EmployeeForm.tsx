@@ -5,7 +5,7 @@ import Link from "next/link";
 import { stageLabel } from "@/lib/pipeline";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
-import { EMPTY, FIELD_GROUPS, PAYROLL_GROUP, PCC_GROUP, validate, withPoliceStation, type FieldDef } from "@/lib/fields";
+import { EMPTY, FIELD_GROUPS, PAYROLL_GROUP, PCC_GROUP, REGISTER_FIELDS, REGISTER_OFFICE, REGISTER_SELF, validate, withPoliceStation, type FieldDef } from "@/lib/fields";
 import { usePoliceLists } from "@/lib/policeStations";
 import ListPick from "@/components/ListPick";
 import ProjectLinks from "@/components/employees/ProjectLinks";
@@ -38,15 +38,18 @@ export default function EmployeeForm({ initial, onSaved }: { initial: Record<str
   const warn = validate(v); const isNew = !initial;
   // "Unsaved" = any field differs from the saved record (or from the blank form when adding a candidate)
   const ref0 = (initial ?? EMPTY) as Record<string, any>;
-  const dirty = [...FIELD_GROUPS, PAYROLL_GROUP, PCC_GROUP, { fields: [STATION_FIELD] }].flatMap((g) => g.fields).some((f) => String(v[f.key] ?? "") !== String(ref0[f.key] ?? "")) || String(v.project_id ?? "") !== String(ref0.project_id ?? "");
+  const dirty = [...FIELD_GROUPS, PAYROLL_GROUP, PCC_GROUP, { fields: [STATION_FIELD, ...REGISTER_FIELDS] }].flatMap((g) => g.fields).some((f) => String(v[f.key] ?? "") !== String(ref0[f.key] ?? "")) || String(v.project_id ?? "") !== String(ref0.project_id ?? "");
   useEffect(() => { if (!dirty) return; const warnLeave = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; }; window.addEventListener("beforeunload", warnLeave); return () => window.removeEventListener("beforeunload", warnLeave); }, [dirty]);
   const payGroup = { ...PAYROLL_GROUP, fields: PAYROLL_GROUP.fields.filter((f) => f.key !== "esic_no" || (!!initial && "esic_no" in (initial as object))) };   // the ESIC number appears once 2026-10-esic-number.sql has added the column
   // the police station of the permanent address sits in Address, right after PIN, once 2026-11-pcc-form.sql has added its column
   const hasPs = !!initial && "native_police_station" in (initial as object);
   // Stationed at (2026-11-stationed-at.sql), just before Project: a head-office person has no site posting, only project links (below the form)
   const hasStation = !!initial && "stationed_at" in (initial as object); const headOffice = hasStation && v.stationed_at === "head_office";
+  // Employee Register (Form IV) details (2026-12-compliance-pack.sql): nationality, education and identification mark under Personal; category and service book no. under Employment
+  const hasReg = !!initial && "nationality" in (initial as object);
   const fieldGroups = FIELD_GROUPS.map((g) => (g.title === "Address" && hasPs ? { ...g, fields: withPoliceStation(g.fields) }
-    : g.title === "Employment" && hasStation ? { ...g, fields: g.fields.flatMap((f) => (f.key === "project" ? [STATION_FIELD, f] : [f])) } : g));
+    : g.title === "Employment" ? { ...g, fields: [...(hasStation ? g.fields.flatMap((f) => (f.key === "project" ? [STATION_FIELD, f] : [f])) : g.fields), ...(hasReg ? REGISTER_OFFICE : [])] }
+    : g.title === "Personal" && hasReg ? { ...g, fields: [...g.fields, ...REGISTER_SELF] } : g));
   const groups = isNew ? [{ title: "Candidate", fields: FIELD_GROUPS.flatMap((g) => g.fields).filter((f) => ["full_name", "phone", "email", "designation", "department"].includes(f.key)) }] : [...fieldGroups, ...(initial && "pay_mode" in (initial as object) ? [payGroup] : [])];   // the payroll group appears once its migration has added the columns
   // State → District → police station come from the police-station lists; changing the State or District clears what depends on it
   const ps = usePoliceLists(v.state, v.district);
@@ -85,9 +88,10 @@ export default function EmployeeForm({ initial, onSaved }: { initial: Record<str
   };
   async function save() {
     if (!v.full_name) { setMsg("Full name is required"); return; }
+    if (hasReg && !String(v.nationality ?? "").trim()) { setMsg("Enter the nationality (Personal)."); return; }
     setBusy(true); setMsg("");
     const clean: Record<string, any> = {};
-    [...FIELD_GROUPS, ...(!isNew && "pay_mode" in (initial as object) ? [payGroup] : []), ...(!isNew && "native_police_station" in (initial as object) ? [PCC_GROUP] : [])].flatMap((g) => g.fields).forEach((f) => { const x = v[f.key]; clean[f.key] = x === "" || x === undefined ? null : f.type === "number" && x !== null ? Number(x) : x; });
+    [...FIELD_GROUPS, ...(!isNew && "pay_mode" in (initial as object) ? [payGroup] : []), ...(!isNew && "native_police_station" in (initial as object) ? [PCC_GROUP] : []), ...(hasReg ? [{ fields: REGISTER_FIELDS }] : [])].flatMap((g) => g.fields).forEach((f) => { const x = v[f.key]; clean[f.key] = x === "" || x === undefined ? null : f.type === "number" && x !== null ? Number(x) : x; });
     if ("pay_mode" in clean && !clean.pay_mode) clean.pay_mode = "bank";
     if (clean.aadhaar) clean.aadhaar = String(clean.aadhaar).replace(/\s/g, "");
     if (clean.pan) clean.pan = String(clean.pan).toUpperCase(); if (clean.ifsc) clean.ifsc = String(clean.ifsc).toUpperCase();

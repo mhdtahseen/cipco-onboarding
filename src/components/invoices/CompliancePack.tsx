@@ -1,0 +1,111 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase/client";
+import { prepareUpload } from "@/lib/compress";
+import { CAN_NA, ITEMS, PF_PARTS, monthLabel, monthShort, periodLabel, type FileItem, type ItemKey, type ItemState } from "@/lib/compliance";
+import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
+
+// The compliance pack of one bill: the 12 items the client's HR asks for, for the salary months the bill covers (see src/lib/compliance.ts).
+// Generated items open as PDFs; proofs are uploaded here; an item can be marked not applicable with a reason. The bill is issued only with the pack
+// complete, or with an Admin's reason for issuing without it (the gate is in the database: 2026-12-compliance-pack.sql).
+
+export type PackSummary = { id: string; complete: boolean; missing: string[]; override_reason: string | null; override_at: string | null };
+type Pack = PackSummary & { from_month: string | null; to_month: string | null; na: Record<string, string> };
+type PFile = { id: string; item: FileItem; month: string | null; path: string; name: string };
+type Res = { none?: true; error?: string; pack: Pack; months: string[]; states: ItemState[]; files: PFile[]; pfRegistered: boolean; people: number; leavers: number; runs: { pay_month: string; status: string }[]; statutory: { kind: string; pay_month: string; challan_no: string }[] };
+
+const CHIP = { ready: "bg-green-50 text-green-800", missing: "bg-amber-50 text-amber-800", na: "bg-slate-100 text-slate-600" } as const;
+const CHIP_LABEL = { ready: "Ready", missing: "Missing", na: "Not applicable" } as const;
+const ym = (m: string | null) => (m ? m.slice(0, 7) : "");
+
+export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceId: string; seal: boolean; onChange: (p: PackSummary | null) => void }) {
+  const [r, setR] = useState<Res | null>(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(""); const [dlg, setDlg] = useState<PromptSpec | null>(null);
+  const ask = (s: Omit<PromptSpec, "resolve">) => new Promise<string | null>((res) => setDlg({ ...s, resolve: (x) => { setDlg(null); res(x); } }));
+  const load = useCallback(async () => {
+    const res = await fetch(`/api/compliance/${invoiceId}`, { cache: "no-store" }); const j = (await res.json().catch(() => ({ error: "Could not load the compliance pack." }))) as Res;
+    if (!res.ok || j.error) { setErr(j.error || "Could not load the compliance pack."); onChange(null); return; }
+    setErr(""); setR(j); onChange(j.none ? null : j.pack);
+  }, [invoiceId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load]);
+
+  if (err) return <section className="card"><h2 className="font-semibold">Compliance pack</h2><p className="warn">{err}</p></section>;
+  if (!r) return <section className="card"><h2 className="font-semibold">Compliance pack</h2><div className="skeleton h-16 w-full mt-2" /></section>;
+  if (r.none) return null;
+  const { pack, months, states, files } = r; const st = (k: ItemKey) => states.find((s) => s.key === k)!;
+  const ready = states.filter((s) => s.state !== "missing").length;
+  const doc = (part: string, xlsx = false) => `/api/compliance/${invoiceId}/doc?part=${part}${xlsx ? "&fmt=xlsx" : ""}${seal ? "" : "&seal=0"}`;
+  const view = (p: string) => `/api/compliance/upload?path=${encodeURIComponent(p)}`;
+
+  async function setMonths(from: string, to: string) {
+    const f = from ? `${from}-01` : null, t = to ? `${to}-01` : null;
+    if ((f && !t) || (!f && t)) { setErr("Pick both months, or clear both for a bill with no salary month."); return; }
+    if (f && t && f > t) { setErr("The first month is after the last one."); return; }
+    setBusy("months"); const { error } = await supabase().from("compliance_packs").update({ from_month: f, to_month: t }).eq("id", pack.id); setBusy("");
+    if (error) setErr(error.message); else load();
+  }
+  async function upload(item: FileItem, month: string | null, picked: File) {
+    setErr(""); setBusy(`${item}|${month}`);
+    const file = await prepareUpload(picked); const fd = new FormData(); fd.set("file", file); fd.set("packId", pack.id); fd.set("item", item); if (month) fd.set("month", month);
+    const res = await fetch("/api/compliance/upload", { method: "POST", body: fd }); setBusy("");
+    if (!res.ok) { setErr((await res.json().catch(() => null))?.error ?? "Upload failed."); return; } load();
+  }
+  async function remove(f: PFile) { if (!confirm(`Remove ${f.name || "this file"} from the pack?`)) return; const { error } = await supabase().from("compliance_files").delete().eq("id", f.id); if (error) setErr(error.message); else load(); }
+  async function markNa(k: ItemKey) {
+    const why = await ask({ title: "Not applicable", label: `Why does “${ITEMS.find((i) => i.key === k)!.label}” not apply?`, hint: "Printed on a signed note in the pack, in place of the item.", confirmLabel: "Mark not applicable", validate: (v) => (v.length < 5 ? "Give the reason" : null) });
+    if (!why) return; const { error } = await supabase().from("compliance_packs").update({ na: { ...(pack.na || {}), [k]: why } }).eq("id", pack.id); if (error) setErr(error.message); else load();
+  }
+  async function undoNa(k: ItemKey) { const na = { ...(pack.na || {}) }; delete na[k]; const { error } = await supabase().from("compliance_packs").update({ na }).eq("id", pack.id); if (error) setErr(error.message); else load(); }
+
+  const upBtn = (item: FileItem, month: string | null, label = "Upload") => (
+    <label className="btn btn-sm cursor-pointer">{busy === `${item}|${month}` ? "Uploading…" : label}
+      <input type="file" className="hidden" accept="image/*,.pdf" disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(item, month, f); }} /></label>);
+  const fileChips = (item: FileItem, month: string | null) => files.filter((f) => f.item === item && (month === null ? !f.month : f.month === month)).map((f) => (
+    <span key={f.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs"><a className="underline max-w-[11rem] truncate" href={view(f.path)} target="_blank" rel="noreferrer">{f.name || "file"}</a><button type="button" className="text-slate-400 hover:text-red-700" aria-label={`Remove ${f.name}`} onClick={() => remove(f)}>✕</button></span>));
+  const fromPayroll = (kind: string, m: string) => r.statutory.filter((s) => s.kind === kind && s.pay_month === m).map((s, i) => <span key={i} className="text-xs text-green-700">✓ from Payroll → Statutory{s.challan_no ? ` (${s.challan_no})` : ""}</span>);
+
+  const uploads = (k: ItemKey) => {
+    const s = st(k); if (s.state === "na" && !(k === "pt" && pack.na?.pt)) return null;
+    if (k === "undertaking") return <div className="flex flex-wrap items-center gap-2">{fileChips("undertaking", null)}{upBtn("undertaking", null, files.some((f) => f.item === "undertaking") ? "Add another" : "Upload signed copy")}</div>;
+    if (k === "payment_proof") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fileChips("payment_proof", m)}{upBtn("payment_proof", m)}</div>)}</div>;
+    if (k === "pf") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pf", m)}{PF_PARTS.map((p) => <span key={p.key} className="inline-flex flex-wrap items-center gap-1">{fileChips(p.key, m)}{upBtn(p.key, m, p.label)}</span>)}</div>)}</div>;
+    if (k === "pt") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pt", m)}{fileChips("pt", m)}{upBtn("pt", m)}</div>)}</div>;
+    return null;
+  };
+
+  return (
+    <section className="card space-y-3">
+      <PromptDialog spec={dlg} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="font-semibold">Compliance pack</h2>
+        <span className={`text-xs rounded-full px-2 py-0.5 ${pack.complete ? CHIP.ready : CHIP.missing}`}>{pack.complete ? "Complete" : `${ready} of ${states.length} ready`}</span>
+        <span className="text-sm text-slate-500 sm:mr-auto">Salary months: {periodLabel(months)} · {r.people} on the register{r.leavers ? ` · ${r.leavers} left` : ""}</span>
+        <a className="btn btn-sm btn-primary" href={doc("pack")} target="_blank" rel="noreferrer">Download pack (PDF)</a>
+        <a className="btn btn-sm" href={doc("registers", true)}>Form IV &amp; Form I (Excel)</a>
+      </div>
+      <div className="flex flex-wrap items-end gap-2 text-sm">
+        <div><label className="lbl">First salary month</label><input type="month" className="inp !w-40" disabled={busy === "months"} defaultValue={ym(pack.from_month)} key={`f${pack.from_month}`} onBlur={(e) => e.target.value !== ym(pack.from_month) && setMonths(e.target.value, ym(pack.to_month))} /></div>
+        <div><label className="lbl">Last salary month</label><input type="month" className="inp !w-40" disabled={busy === "months"} defaultValue={ym(pack.to_month)} key={`t${pack.to_month}`} onBlur={(e) => e.target.value !== ym(pack.to_month) && setMonths(ym(pack.from_month), e.target.value)} /></div>
+        <p className="text-xs text-slate-500 flex-1 min-w-56">Set from the bill: the month after the project&apos;s previous pack up to the month before this bill. Change it if this bill covers different months.</p>
+      </div>
+      {pack.override_reason && !pack.complete && <p className="text-sm rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">Issued without a complete pack: {pack.override_reason}. The pack stays open until the missing items are added.</p>}
+      <ol className="divide-y divide-slate-100">
+        {ITEMS.map((i) => { const s = st(i.key); const na = pack.na?.[i.key]; const gen = i.kind === "generated" && s.state !== "na"; return (
+          <li key={i.key} className="py-2.5 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="w-6 text-right text-sm text-slate-400 tabular-nums">{i.no}</span>
+              <span className="font-medium text-sm">{i.label}</span>
+              <span className={`text-[11px] rounded-full px-2 py-0.5 ${CHIP[s.state]}`}>{CHIP_LABEL[s.state]}</span>
+              {s.note && <span className="text-xs text-slate-500">{s.note}</span>}
+              <span className="ml-auto flex flex-wrap gap-1.5">
+                {(gen || (i.key === "pf" && !r.pfRegistered && months.length) || ((i.key === "bonus" || i.key === "bonus_register") && months.length) || (na && months.length)) && <a className="btn btn-sm" href={doc(i.key)} target="_blank" rel="noreferrer">PDF</a>}
+                {(i.key === "form4" || i.key === "form1") && gen && <a className="btn btn-sm" href={doc(i.key, true)}>Excel</a>}
+                {CAN_NA.includes(i.key) && (na ? <button type="button" className="btn btn-sm" onClick={() => undoNa(i.key)}>Undo not applicable</button> : s.state === "missing" && <button type="button" className="btn btn-sm" onClick={() => markNa(i.key)}>Not applicable…</button>)}
+              </span>
+            </div>
+            {!na && <div className="pl-8">{uploads(i.key)}</div>}
+          </li>); })}
+      </ol>
+      {months.some((m) => !r.runs.some((x) => x.pay_month === m && x.status === "approved")) && <p className="text-xs text-slate-500">The wages register, salary slips and recoveries come from the approved payroll of each month ({months.filter((m) => !r.runs.some((x) => x.pay_month === m && x.status === "approved")).map(monthLabel).join(", ")} not approved yet).</p>}
+    </section>
+  );
+}

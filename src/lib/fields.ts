@@ -35,6 +35,22 @@ export const FIELD_GROUPS: { title: string; fields: FieldDef[] }[] = [
     { key: "emergency_name", label: "Emergency contact person" }, { key: "emergency_phone", label: "Emergency phone" },
   ] },
 ];
+/** Employee Register (Form IV) details (2026-12-compliance-pack.sql). Nationality is always filled (Indian unless changed); the rest are optional.
+ *  The first three are also on the self-fill link; the category and service book no. are the office's to fill. */
+export const EDUCATION = ["No schooling", "Up to 5th", "Up to 8th", "10th pass", "12th pass", "ITI / Diploma", "Graduate", "Post graduate"];
+export const SKILL_CATEGORIES = ["Highly skilled", "Skilled", "Semi skilled", "Unskilled"];
+/** Form IV's category column: HS / S / SS / US */
+export const SKILL_CODE: Record<string, string> = { "Highly skilled": "HS", Skilled: "S", "Semi skilled": "SS", Unskilled: "US" };
+export const REGISTER_SELF: FieldDef[] = [
+  { key: "nationality", label: "Nationality" },
+  { key: "education_level", label: "Education level (optional)", type: "select", options: EDUCATION },
+  { key: "identification_mark", label: "Mark of identification (optional)", hint: "A mole, scar or birthmark that can be seen, e.g. \"Mole on left cheek\"." },
+];
+export const REGISTER_OFFICE: FieldDef[] = [
+  { key: "skill_category", label: "Category (optional)", type: "select", options: SKILL_CATEGORIES, hint: "Printed on the Employee Register as HS / S / SS / US." },
+  { key: "service_book_no", label: "Service book no. (optional)" },
+];
+export const REGISTER_FIELDS = [...REGISTER_SELF, ...REGISTER_OFFICE];
 /** Payroll details, shown only on the internal employee form (never on the candidate self-fill link). Needs the payroll migration. */
 export const PAYROLL_GROUP: { title: string; fields: FieldDef[] } = { title: "Payroll", fields: [
   { key: "left_on", label: "Last working day (when they leave)", type: "date", hint: "Pay and the attendance sheet stop after this date. Leave blank while they are working." },
@@ -59,5 +75,6 @@ export function validate(e: Record<string, any>): Record<string, string> {
   if (e.phone && !/^\d{10}$/.test(e.phone.replace(/\s/g, ""))) w.phone = "Phone should be 10 digits";
   if (e.esic_no && !/^\d{10}$/.test(String(e.esic_no).replace(/\s/g, ""))) w.esic_no = "ESIC insurance number is 10 digits";
   if (e.pin && !/^\d{6}$/.test(e.pin)) w.pin = "PIN should be 6 digits";
+  if ("nationality" in e && !String(e.nationality ?? "").trim()) w.nationality = "Enter the nationality";
   return w;
 }

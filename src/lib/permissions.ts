@@ -100,6 +100,6 @@ export const canDo = (have: Level, action: Action) => atLeast(have, ACTION_NEEDS
 export const API_MODULES: [prefix: string, module: string, tab?: string, readPost?: boolean][] = [
   ["/api/bills/bundle", "expenses", "bills", true], ["/api/bills", "expenses", "bills"],
   ["/api/payroll-register", "payroll"], ["/api/payroll-bank-letter", "payroll"], ["/api/payslips", "payroll"],
-  ["/api/payments-due", "expenses", "due"], ["/api/vendor-statement", "meals"], ["/api/quotations", "quotations"], ["/api/invoices", "invoices"],
+  ["/api/payments-due", "expenses", "due"], ["/api/vendor-statement", "meals"], ["/api/quotations", "quotations"], ["/api/invoices", "invoices"], ["/api/compliance", "invoices"],
 ];
 export const apiModuleOf = (path: string) => API_MODULES.find(([p]) => path === p || path.startsWith(p + "/"));

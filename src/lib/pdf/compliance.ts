@@ -1,0 +1,245 @@
+import { PDFDocument, rgb, type PDFPage } from "pdf-lib";
+import { COMPANY, companyPan } from "../company";
+import { ITEM, ITEMS, PF_PARTS, monthEndOf, monthLabel, monthShort, periodLabel, type ItemKey, type ItemState } from "../compliance";
+import { SKILL_CODE } from "../fields";
+import { fmtDateDMY, todayISO } from "../format";
+import { issuedLetterPdf } from "../letterPdf";
+import type { Leaver, PackData, PLine } from "../complianceServer";
+import { appendFile, fileKind } from "./attach";
+import { drawStamp, embedFonts, newDoc, wrapPlain, type Fonts } from "./common";
+import { buildPayslips } from "./payslip";
+
+// The compliance pack's documents, in the client's formats: Employees Register (Form IV), Wages Register (Form I), attendance and recoveries registers,
+// salary payments, left workmen, and the signed notes for what does not apply. Each is a PDF on its own; buildPack puts them all together, in the list's order.
+
+const A3L: [number, number] = [1190.55, 841.89], A4L: [number, number] = [841.89, 595.28], A4P: [number, number] = [595.28, 841.89];
+const INK = rgb(0.1, 0.1, 0.12), MUTE = rgb(0.42, 0.45, 0.5), RULE = rgb(0.55, 0.58, 0.63), HEAD = rgb(0.86, 0.91, 0.97), SOFT = rgb(0.95, 0.96, 0.98);
+const d = (iso?: string | null) => (iso ? fmtDateDMY(iso, "-") : "");
+const amt = (x: number) => (x ? x.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00");
+const days = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(1));
+
+/** The establishment lines at the top of every register */
+export const heads = (x: PackData) => ({
+  establishment: `${x.project.name}${x.project.location ? `, ${x.project.location}` : ""}`, owner: x.client ?? "", employer: COMPANY.name, pan: companyPan(),
+});
+
+type Col = { h: string; w: number; align?: "left" | "right" | "center" };
+type Cell = string | { photo: Uint8Array | null };
+type Table = { size: [number, number]; title: string; sub?: string; rule?: string; meta: [string, string][]; cols: Col[]; rows: Cell[][]; numbers?: boolean; font?: number; minRowH?: number; empty?: string; foot?: string };
+
+/** A register: title block, column heads (repeated on every page), a row of column numbers, then the rows; rows that do not fit go to the next page. */
+async function table(doc: PDFDocument, f: Fonts, t: Table) {
+  const [W, H] = t.size, M = 24, fs = t.font ?? 6.5, lh = fs + 1.6, usable = W - 2 * M;
+  const total = t.cols.reduce((s, c) => s + c.w, 0); const ws = t.cols.map((c) => (c.w / total) * usable);
+  const xs = ws.map((_, i) => M + ws.slice(0, i).reduce((s, w) => s + w, 0));
+  const hs = fs, headLines = t.cols.map((c, i) => wrapPlain(f.bold, c.h, hs, ws[i] - 4)); const headH = Math.max(...headLines.map((l) => l.length)) * (hs + 1.4) + 6;
+  // a cell's lines at the table's size, or smaller when one word (a code, a date, a number) is wider than the column
+  const fit = (txt: string, i: number) => { let size = fs; for (;;) { const ls = txt ? txt.split("\n").flatMap((p) => wrapPlain(f.reg, p, size, ws[i] - 4)) : []; if (size <= 4 || ls.every((l) => f.reg.widthOfTextAtSize(l, size) <= ws[i] - 3)) return { ls, size }; size -= 0.25; } };
+  let page: PDFPage = null as unknown as PDFPage, y = 0, pageNo = 0;
+  const text = (p: PDFPage, s: string, x: number, yy: number, size: number, font = f.reg, color = INK) => p.drawText(s, { x, y: yy, size, font, color });
+  const start = () => {
+    page = doc.addPage(t.size); pageNo++; y = H - M;
+    const tw = f.bold.widthOfTextAtSize(t.title, 13); text(page, t.title, (W - tw) / 2, y - 10, 13, f.bold); y -= 14;
+    if (t.rule) { const rw = f.ital.widthOfTextAtSize(t.rule, 8); text(page, t.rule, (W - rw) / 2, y - 9, 8, f.ital, MUTE); y -= 11; }
+    if (t.sub) { const sw = f.bold.widthOfTextAtSize(t.sub, 9.5); text(page, t.sub, (W - sw) / 2, y - 10, 9.5, f.bold); y -= 13; }
+    y -= 8; let x = M;
+    t.meta.forEach(([k, v]) => { const s = `${k}: `, vv = v || "—"; const kw = f.bold.widthOfTextAtSize(s, 8), w = kw + f.reg.widthOfTextAtSize(vv, 8); if (x > M && x + w > W - M) { x = M; y -= 12; } text(page, s, x, y - 8, 8, f.bold); text(page, vv, x + kw, y - 8, 8); x += w + 28; });
+    y -= 18;
+    // column heads
+    t.cols.forEach((c, i) => { page.drawRectangle({ x: xs[i], y: y - headH, width: ws[i], height: headH, color: HEAD, borderColor: RULE, borderWidth: 0.5 }); const pad = (headH - headLines[i].length * (hs + 1.4)) / 2; headLines[i].forEach((l, j) => { const lw = f.bold.widthOfTextAtSize(l, hs); text(page, l, xs[i] + (ws[i] - lw) / 2, y - pad - (j + 1) * (hs + 1.4) + 2, hs, f.bold); }); });
+    y -= headH;
+    if (t.numbers !== false) { t.cols.forEach((_, i) => { page.drawRectangle({ x: xs[i], y: y - 11, width: ws[i], height: 11, borderColor: RULE, borderWidth: 0.5 }); const s = String(i + 1), sw = f.bold.widthOfTextAtSize(s, 6.5); text(page, s, xs[i] + (ws[i] - sw) / 2, y - 8, 6.5, f.bold); }); y -= 11; }
+    text(page, `${COMPANY.name} · ${t.title}${t.sub ? ` · ${t.sub}` : ""} · page ${pageNo}`, M, 12, 6.5, f.reg, MUTE);
+  };
+  start();
+  if (!t.rows.length) { text(page, t.empty ?? "Nil", M + 6, y - 16, 9, f.ital, MUTE); y -= 24; }
+  for (const r of t.rows) {
+    const cells = r.map((c, i) => (typeof c === "string" ? fit(c, i) : { ls: [] as string[], size: fs }));
+    const rowH = Math.max(t.minRowH ?? 0, Math.max(1, ...cells.map((c) => c.ls.length)) * lh + 5);
+    if (y - rowH < M + 10) start();
+    for (let i = 0; i < r.length; i++) {
+      page.drawRectangle({ x: xs[i], y: y - rowH, width: ws[i], height: rowH, borderColor: RULE, borderWidth: 0.5 });
+      const c = r[i];
+      if (typeof c !== "string") {
+        if (c.photo) { try { const k = fileKind(c.photo); const img = k === "png" ? await doc.embedPng(c.photo) : k === "jpg" ? await doc.embedJpg(c.photo) : null; if (img) { const s = Math.min((ws[i] - 4) / img.width, (rowH - 4) / img.height); page.drawImage(img, { x: xs[i] + (ws[i] - img.width * s) / 2, y: y - rowH + (rowH - img.height * s) / 2, width: img.width * s, height: img.height * s }); } } catch { /* an unreadable photo is left blank */ } }
+        continue;
+      }
+      const { ls, size } = cells[i]; ls.forEach((l, j) => { const lw = f.reg.widthOfTextAtSize(l, size); const a = t.cols[i].align; const x = a === "right" ? xs[i] + ws[i] - 2 - lw : a === "center" ? xs[i] + (ws[i] - lw) / 2 : xs[i] + 2; text(page, l, x, y - 3 - (j + 1) * lh + 1.5, size); });
+    }
+    y -= rowH;
+  }
+  if (t.foot) { const fl = wrapPlain(f.ital, t.foot, 7.5, W - 2 * M); if (y - fl.length * 10 - 6 < M) start(); fl.forEach((l) => { y -= 10; text(page, l, M, y - 4, 7.5, f.ital, MUTE); }); }
+}
+
+// ---------- 2. Employees Register (Form IV) ----------
+const splitName = (full: string) => { const p = full.trim().split(/\s+/); return p.length > 1 ? { name: p.slice(0, -1).join(" "), surname: p[p.length - 1] } : { name: full.trim(), surname: "" }; };
+export function form4Spec(x: PackData, photos: Record<string, Uint8Array | null> = {}) {
+  const cols: Col[] = [["Sr. No.", 2.2], ["Employee Code", 4], ["Name", 6], ["Surname", 4.5], ["Gender", 3.2], ["Father's Name / Spouse Name", 6], ["Date of Birth", 4.2], ["Nationality", 4], ["Education Level", 4.2], ["Date Of Joining", 4.2], ["Designation", 5], ["Category (HS / S / SS / US)", 3.6], ["Type Of Employment", 4.2], ["Mobile No.", 4.6], ["UAN", 5], ["PAN", 4.6], ["ESIC IP No.", 4.6], ["Bank Account No.", 5.6], ["BANK", 4.6], ["BRANCH (IFSC)", 5.4], ["AADHAR", 5.2], ["Present Address", 8], ["Permanent Address", 8], ["Service Book No.", 3.8], ["Reason for Exit", 5], ["Date of Exit", 4.2], ["Mark of Identification", 5], ["Photo", 4.4], ["Specimen Signature / Thumb Impression**", 5.2], ["Remarks", 4]]
+    .map(([hh, w]) => ({ h: hh as string, w: w as number, align: ["Sr. No."].includes(hh as string) ? "center" : undefined }));
+  const rows: Cell[][] = x.people.map((e, i) => {
+    const nm = splitName(e.full_name); const ex = x.exitOf[e.id];
+    return [String(i + 1), e.emp_no ?? "", nm.name, nm.surname, e.gender ?? "", e.father_spouse_name ?? "", d(e.dob), (e as any).nationality ?? "Indian", (e as any).education_level ?? "", d(e.join_date), e.designation ?? "",
+      SKILL_CODE[(e as any).skill_category ?? ""] ?? "", e.employment_type ?? "", e.phone ?? "", e.uan ?? "", e.pan ?? "", e.esic_no ?? "", e.account_no ?? "", e.bank_name ?? "",
+      [e.bank_branch, e.ifsc ? `(${e.ifsc})` : ""].filter(Boolean).join(" "), (e.aadhaar ?? "").replace(/(\d{4})(?=\d)/g, "$1 "), e.current_address || e.permanent_address || "", e.permanent_address ?? "",
+      (e as any).service_book_no ?? "", ex?.reason ?? "", d(ex?.lastDay), (e as any).identification_mark ?? "", { photo: photos[e.id] ?? null }, "", ""];
+  });
+  return { cols, rows };
+}
+export async function form4(doc: PDFDocument, f: Fonts, x: PackData, photos: Record<string, Uint8Array | null>) {
+  const h = heads(x); const { cols, rows } = form4Spec(x, photos);
+  await table(doc, f, { size: A3L, title: "FORM IV", rule: "(see rule 42(3))", sub: `EMPLOYEE REGISTER · ${periodLabel(x.months)}`, meta: [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner], ["Name Of Employer", h.employer], ["Pan/Tan Of Employer", h.pan]], cols, rows, font: 5.6, minRowH: 34 });
+}
+
+// ---------- 3. Wages Register (Form I) ----------
+const earned = (l: PLine, re: RegExp) => l.items.filter((i) => i.kind === "earning" && re.test(i.label)).reduce((s, i) => s + Number(i.amount || 0), 0);
+export function form1Spec(x: PackData) {
+  const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
+  const cols: Col[] = [["Sr. No. in Employee Register", 3], ["Name of the Employee", 8], ["Designation", 5.5], ["Department", 4.5], ["Duration of Payment of Wages (Monthly / Fortnightly / Weekly / Daily / Piece-rated)", 6.5], ["Wage Period From", 4.2], ["Wage Period To", 4.2], ["Total No. of Days Worked During the Period", 4.2], ["Rates of Wages - Basic", 4.5], ["Rates of Wages - DA", 3.5], ["Advance Bonus", 3.5], ["Leave Wages", 3.5], ["Holiday Wages", 3.5], ["Overtime Earnings", 3.8], ["Nature of Acts and Omissions for Which Fine Imposed, with Date", 6.5], ["Amount of Fine Imposed", 3.8], ["Damage or loss caused to the employer by neglect or default of the employee", 6.5], ["Amount of Deduction from Wages", 4.5], ["Total Amount of Wages Paid", 4.8], ["Date of Payment", 4.2], ["Employee Signature / Attendance", 5]]
+    .map(([hh, w], i) => ({ h: hh as string, w: w as number, align: i === 0 ? "center" : i >= 7 && i <= 17 && i !== 14 && i !== 16 ? "right" : undefined }));
+  const paidOn = (l: PLine) => x.payments.filter((p) => p.line_id === l.id).map((p) => p.paid_on).sort().pop();
+  const rows: Cell[][] = [];
+  for (const m of x.months) {
+    const ls = x.lines.filter((l) => l.pay_month === m).sort((a, b) => (srOf[a.employee_id] ?? 999) - (srOf[b.employee_id] ?? 999));
+    ls.forEach((l) => {
+      const s = l.snapshot || {}; const daily = l.kind === "daily";
+      const basic = daily ? Number(s.rate || 0) : earned(l, /^Basic salary/) && l.paid_days ? Math.round((earned(l, /^Basic salary/) / l.paid_days) * l.days_in_month) : 0;
+      rows.push([String(srOf[l.employee_id] ?? ""), s.name ?? "", s.designation ?? "", s.department ?? "", daily ? "Daily" : "Monthly", d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
+        `${amt(basic)}${daily ? " /day" : " /month"}`, "0.00", "0.00", "0.00", "0.00", amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net), d(paidOn(l)), ""]);
+    });
+  }
+  return { cols, rows };
+}
+export async function form1(doc: PDFDocument, f: Fonts, x: PackData) {
+  const h = heads(x); const { cols, rows } = form1Spec(x);
+  await table(doc, f, { size: A3L, title: "FORM-I", rule: "(See Rule 17 and 42(1), (2) and (3))", sub: `Register of Wages, Overtime, Fine, Deduction for Damage and Loss · ${periodLabel(x.months)}`, meta: [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner]], cols, rows, font: 6.2, empty: "No approved payroll for these months." });
+}
+
+// ---------- 4. Salary payments (before the uploaded bank proof) ----------
+export async function paymentsTable(doc: PDFDocument, f: Fonts, x: PackData) {
+  const h = heads(x); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
+  const rows: Cell[][] = []; let total = 0;
+  for (const m of x.months) x.lines.filter((l) => l.pay_month === m).sort((a, b) => (srOf[a.employee_id] ?? 999) - (srOf[b.employee_id] ?? 999)).forEach((l) => {
+    const ps = x.payments.filter((p) => p.line_id === l.id); const paid = ps.reduce((s, p) => s + p.amount, 0); total += paid;
+    rows.push([String(srOf[l.employee_id] ?? ""), l.snapshot?.name ?? "", monthShort(m), amt(l.net), amt(paid), ps.map((p) => d(p.paid_on)).join(", "), [...new Set(ps.map((p) => p.mode.toUpperCase()))].join(", "), ps.map((p) => p.reference).filter(Boolean).join(", "), l.held ? "On hold" : paid + 0.005 < l.net ? "Part paid" : ""]);
+  });
+  await table(doc, f, { size: A4L, title: "SALARY PAYMENTS", sub: periodLabel(x.months), meta: [["Establishment", h.establishment], ["Employer", h.employer]], numbers: false, font: 7.5,
+    cols: [{ h: "Sr. No.", w: 2.4, align: "center" }, { h: "Name", w: 9 }, { h: "Month", w: 3.6 }, { h: "Net wages", w: 4.2, align: "right" }, { h: "Paid", w: 4.2, align: "right" }, { h: "Paid on", w: 4.4 }, { h: "Mode", w: 3 }, { h: "Reference (UTR)", w: 8 }, { h: "Remarks", w: 3.6 }],
+    rows, empty: "No approved payroll for these months.", foot: `Total paid: ${amt(total)}. The bank's proof of these payments follows.` });
+}
+
+// ---------- 6. Loans / recoveries ----------
+export async function recoveriesTable(doc: PDFDocument, f: Fonts, x: PackData) {
+  const h = heads(x); const nameOf = Object.fromEntries(x.people.map((e) => [e.id, e])); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
+  const first = x.months[0] ?? "";
+  const rows: Cell[][] = x.advances.map((a) => {
+    const recs = x.recoveries.filter((r) => r.advance_id === a.id); const before = recs.filter((r) => r.pay_month < first).reduce((s, r) => s + r.amount, 0);
+    const during = x.months.map((m) => ({ m, v: recs.filter((r) => r.pay_month === m).reduce((s, r) => s + r.amount, 0) })).filter((r) => r.v);
+    const inP = during.reduce((s, r) => s + r.v, 0); return { a, before, during, inP, bal: Math.max(0, a.amount - before - inP) };
+  }).filter((r) => r.a.given_on >= first || r.a.amount - r.before > 0.005)
+    .map((r) => { const e = nameOf[r.a.employee_id]; return [String(srOf[r.a.employee_id] ?? ""), e?.full_name ?? "", e?.designation ?? "", d(r.a.given_on), r.a.note || "Salary advance", amt(r.a.amount), amt(r.a.instalment), amt(r.before), r.during.map((x2) => `${monthShort(x2.m)}: ${amt(x2.v)}`).join("\n") || "—", amt(r.before + r.inP), amt(r.bal)]; });
+  await table(doc, f, { size: A4L, title: "REGISTER OF LOANS / ADVANCES AND RECOVERIES", sub: periodLabel(x.months), meta: [["Establishment", h.establishment], ["Employer", h.employer]], font: 7.2,
+    cols: [{ h: "Sr. No. in Employee Register", w: 3, align: "center" }, { h: "Name", w: 8 }, { h: "Designation", w: 5 }, { h: "Date of advance", w: 4 }, { h: "Purpose", w: 6 }, { h: "Amount", w: 4, align: "right" }, { h: "Monthly instalment", w: 4, align: "right" }, { h: `Recovered before ${first ? monthShort(first) : ""}`, w: 4.4, align: "right" }, { h: "Recovered in these months", w: 6.5 }, { h: "Total recovered", w: 4, align: "right" }, { h: "Balance", w: 4, align: "right" }],
+    rows, empty: "Nil: no loan or advance outstanding or given in these months." });
+}
+
+// ---------- 7. Attendance register (a page set per month) ----------
+const DAYN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export async function attendanceTable(doc: PDFDocument, f: Fonts, x: PackData) {
+  const h = heads(x); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
+  const mark: Record<string, string> = {}; x.attendance.forEach((r) => { mark[`${r.employee_id}|${r.work_date}`] = r.status; });
+  const CODE: Record<string, string> = { present: "P", absent: "A", half: "½", off: "WO" };
+  for (const m of x.months) {
+    const end = monthEndOf(m); const n = Number(end.slice(8, 10)); const dates = Array.from({ length: n }, (_, i) => `${m.slice(0, 8)}${String(i + 1).padStart(2, "0")}`);
+    const who = x.people.filter((e) => dates.some((dt) => mark[`${e.id}|${dt}`]) || x.lines.some((l) => l.pay_month === m && l.employee_id === e.id));
+    const rows: Cell[][] = who.map((e) => {
+      const cells = dates.map((dt) => { if ((e.join_date && dt < e.join_date) || (e.left_on && dt > e.left_on)) return "–"; const s = mark[`${e.id}|${dt}`]; if (s) return CODE[s] ?? ""; return e.week_off && DAYN[new Date(dt + "T00:00:00Z").getUTCDay()] === e.week_off ? "WO" : ""; });
+      const cnt = (c: string) => cells.filter((v) => v === c).length; const line = x.lines.find((l) => l.pay_month === m && l.employee_id === e.id);
+      return [String(srOf[e.id]), e.full_name, e.designation ?? "", ...cells, String(cnt("P")), String(cnt("½")), String(cnt("A")), String(cnt("WO")), line ? days(line.paid_days) : ""];
+    });
+    await table(doc, f, { size: A3L, title: "ATTENDANCE REGISTER", sub: monthLabel(m), meta: [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner], ["Name Of Employer", h.employer]], numbers: false, font: 6.4,
+      cols: [{ h: "Sr. No.", w: 2.2, align: "center" }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, ...dates.map((dt) => ({ h: `${Number(dt.slice(8))} ${DAYN[new Date(dt + "T00:00:00Z").getUTCDay()].slice(0, 2)}`, w: 1.55, align: "center" as const })), { h: "P", w: 1.7, align: "center" }, { h: "½", w: 1.7, align: "center" }, { h: "A", w: 1.7, align: "center" }, { h: "WO", w: 1.9, align: "center" }, { h: "Paid days", w: 2.6, align: "center" }],
+      rows, foot: "P present · ½ half day · A absent · WO weekly off · – before joining or after leaving · blank: not marked." });
+  }
+}
+
+// ---------- 11. Left workmen ----------
+export async function leftTable(doc: PDFDocument, f: Fonts, x: PackData) {
+  const h = heads(x); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
+  const net = (l: Leaver) => { const v = l.settlement?.vars?.rows; try { const rows = v ? (JSON.parse(v) as { amount: number }[]) : null; return rows ? amt(Math.round(rows.reduce((s, r) => s + Number(r.amount || 0), 0))) : ""; } catch { return ""; } };
+  await table(doc, f, { size: A4L, title: "LEFT WORKMEN DETAILS", sub: periodLabel(x.months), meta: [["Establishment", h.establishment], ["Employer", h.employer]], numbers: false, font: 7.5,
+    cols: [{ h: "Sr. No. in Employee Register", w: 3, align: "center" }, { h: "Employee Code", w: 4 }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, { h: "Date of joining", w: 4.2 }, { h: "Last working day", w: 4.2 }, { h: "Reason for exit", w: 9 }, { h: "Full & final settlement", w: 5 }, { h: "Net settled", w: 4, align: "right" }],
+    rows: x.leavers.map((l) => [String(srOf[l.employee.id] ?? ""), l.employee.emp_no ?? "", l.employee.full_name, l.employee.designation ?? "", d(l.employee.join_date), d(l.lastDay), l.reason, l.settlement ? `${l.settlement.ref_no}, ${d(l.settlement.issued_on)}` : "Not issued yet", net(l)]),
+    empty: "Nil: nobody left in these months.", foot: x.leavers.length ? "Each full and final settlement letter follows." : undefined });
+}
+export async function settlementLetters(doc: PDFDocument, f: Fonts, x: PackData, seal: boolean) {
+  for (const l of x.leavers) {
+    if (!l.settlement) continue;
+    const { bytes } = await issuedLetterPdf(l.settlement, seal); await appendFile(doc, f, `Full and final settlement: ${l.employee.full_name}`, bytes);
+  }
+}
+
+// ---------- signed notes: PF exemption, no bonus, an item marked not applicable ----------
+async function note(doc: PDFDocument, f: Fonts, x: PackData, title: string, paras: string[], seal: boolean) {
+  const [W, H] = A4P, M = 64; const p = doc.addPage(A4P); let y = H - 70; const h = heads(x);
+  const line = (s: string, size = 10.5, font = f.reg, color = INK) => { wrapPlain(font, s, size, W - 2 * M).forEach((l) => { p.drawText(l, { x: M, y, size, font, color }); y -= size + 5; }); };
+  line(COMPANY.name, 14, f.bold); line(COMPANY.line1.replace(/^Office Address : /, ""), 9, f.reg, MUTE); y -= 4; p.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.8, color: RULE }); y -= 22;
+  line(`Date: ${d(todayISO())}`, 10); y -= 6; line(`Establishment: ${h.establishment}`, 10); if (h.owner) line(`Principal employer: ${h.owner}`, 10); line(`Salary months: ${periodLabel(x.months)}`, 10); y -= 14;
+  line(title, 12.5, f.bold); y -= 6; paras.forEach((s) => { line(s); y -= 8; });
+  y -= 16; p.drawText(`For ${COMPANY.name}`, { x: M, y, size: 10, font: f.bold, color: INK });
+  if (seal) await drawStamp(doc, p, { x: M, top: H - y + 8, signW: 100, sealW: 70 }); y -= 92;
+  p.drawText(COMPANY.signatoryLabel, { x: M, y, size: 9.5, font: f.reg, color: MUTE });
+}
+export const pfNote = (doc: PDFDocument, f: Fonts, x: PackData, seal: boolean) => note(doc, f, x, "Provident Fund: not applicable", [
+  `${COMPANY.name} is not covered under the Employees' Provident Funds and Miscellaneous Provisions Act, 1952, as it employs fewer than 20 persons${x.onRolls ? ` (${x.onRolls} on its rolls in ${x.months.length ? monthLabel(x.months[x.months.length - 1]) : "the last month"})` : ""}.`,
+  "No PF challan, ECR or payment receipt is therefore generated for these months. We will register and remit contributions from the month the Act applies to us, and provide the challans, ECR and receipts from then on."], seal);
+export const bonusNote = (doc: PDFDocument, f: Fonts, x: PackData, seal: boolean) => note(doc, f, x, "Statutory Bonus: not applicable", [
+  "No bonus has been paid to the workmen deployed at this establishment for these months, so there is no bonus payment proof, and no Bonus Register (Form C) or annual return (Form D) for this period.",
+  "Where bonus becomes payable under the Payment of Bonus Act, 1965, it is paid once a year, and the payment proof and Forms C and D will be provided with the bill that follows it."], seal);
+export const naNote = (doc: PDFDocument, f: Fonts, x: PackData, item: ItemKey, reason: string, seal: boolean) => note(doc, f, x, `${ITEM[item].label}: not applicable`, [reason], seal);
+
+// ---------- the cover: what is in the pack ----------
+export async function cover(doc: PDFDocument, f: Fonts, x: PackData, states: ItemState[]) {
+  const h = heads(x);
+  await table(doc, f, { size: A4P, title: "COMPLIANCE DOCUMENTS", sub: `${x.invoice.invoice_no ?? `Draft bill ${x.invoice.bill_no}`} · salary months: ${periodLabel(x.months)}`, numbers: false, font: 8.5,
+    meta: [["Establishment", h.establishment], ["Principal employer", h.owner], ["Contractor", h.employer], ["PAN", h.pan]],
+    cols: [{ h: "S no", w: 1.6, align: "center" }, { h: "Compliance", w: 10 }, { h: "Provided by", w: 3.4 }, { h: "Provided to", w: 3 }, { h: "Remarks", w: 8 }],
+    rows: ITEMS.map((i) => { const s = states.find((z) => z.key === i.key)!; return [String(i.no), i.label, "Contractor", "HR SPOC", s.state === "ready" ? (s.note ? `Enclosed · ${s.note}` : "Enclosed") : s.state === "na" ? `Not applicable · ${s.note}` : `To follow · ${s.note}`]; }) });
+}
+
+/** Every uploaded file of an item, in month order, each under its own title */
+export async function filesOf(doc: PDFDocument, f: Fonts, x: PackData, items: string[], read: (path: string) => Promise<Uint8Array | null>, label: (item: string, month: string | null) => string) {
+  const fs = x.files.filter((z) => items.includes(z.item)).sort((a, b) => String(a.month).localeCompare(String(b.month)) || items.indexOf(a.item) - items.indexOf(b.item));
+  for (const z of fs) await appendFile(doc, f, `${label(z.item, z.month)}${z.name ? ` (${z.name})` : ""}`, await read(z.path));
+  return fs.length;
+}
+export const fileLabel = (item: string, month: string | null) => `${item === "undertaking" ? "HR Undertaking" : item === "payment_proof" ? "Payment proof" : item === "pt" ? "Professional tax" : item.startsWith("pf_") ? `PF ${PF_PARTS.find((p) => p.key === item)?.label ?? ""}` : "Document"}${month ? `, ${monthLabel(month)}` : ""}`;
+
+/** One item as its own PDF, or the whole pack (cover first, then 1 to 12) */
+export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>> }): Promise<Uint8Array> {
+  const doc = await newDoc(); const f = await embedFonts(doc);
+  const st = (k: ItemKey) => states.find((s) => s.key === k)!;
+  const add = async (k: ItemKey) => {
+    const s = st(k), na = x.pack.na?.[k];
+    if (na && s.state === "na" && k !== "pf" && k !== "pt") { await naNote(doc, f, x, k, na, o.seal); return; }
+    switch (k) {
+      case "undertaking": if (!(await filesOf(doc, f, x, ["undertaking"], o.read, fileLabel))) (await import("./attach")).notePage(doc, f, ITEM[k].label, na || "To follow."); return;
+      case "form4": await form4(doc, f, x, await o.photos()); return;
+      case "form1": await form1(doc, f, x); return;
+      case "payment_proof": await paymentsTable(doc, f, x); await filesOf(doc, f, x, ["payment_proof"], o.read, fileLabel); return;
+      case "payslips": { const slips = x.months.flatMap((m) => x.lines.filter((l) => l.pay_month === m).map((l) => ({ projectName: x.project.name, payMonth: m, line: l }))); if (!slips.length) { (await import("./attach")).notePage(doc, f, ITEM[k].label, "No approved payroll for these months."); return; } const src = await PDFDocument.load(await buildPayslips(slips)); (await doc.copyPages(src, src.getPageIndices())).forEach((p) => doc.addPage(p)); return; }
+      case "recoveries": await recoveriesTable(doc, f, x); return;
+      case "attendance": await attendanceTable(doc, f, x); return;
+      case "pf": if (!x.pfRegistered) { await pfNote(doc, f, x, o.seal); return; } if (na) { await naNote(doc, f, x, k, na, o.seal); return; }
+        for (const sp of x.statutory.filter((z) => z.kind === "pf" && z.proof_path)) await appendFile(doc, f, `PF challan, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(sp.proof_path!));
+        await filesOf(doc, f, x, ["pf_challan", "pf_ecr", "pf_receipt"], o.read, fileLabel); return;
+      case "pt": if (na) { await naNote(doc, f, x, k, na, o.seal); return; } if (s.state === "na") { await naNote(doc, f, x, k, s.note, o.seal); return; }
+        for (const sp of x.statutory.filter((z) => z.kind === "pt" && z.proof_path)) await appendFile(doc, f, `Professional tax, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(sp.proof_path!));
+        await filesOf(doc, f, x, ["pt"], o.read, fileLabel); return;
+      case "bonus": case "bonus_register": await bonusNote(doc, f, x, o.seal); return;
+      case "left": await leftTable(doc, f, x); await settlementLetters(doc, f, x, o.seal); return;
+    }
+  };
+  if (part === "pack") { await cover(doc, f, x, states); for (const i of ITEMS) { if (i.key === "bonus_register") continue; await add(i.key); } }   // one bonus note covers 10 and 12
+  else await add(part);
+  return doc.save();
+}

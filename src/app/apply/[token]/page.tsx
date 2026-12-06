@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 import { MAX_UPLOAD, prepareUpload } from "@/lib/compress";
-import { FIELD_GROUPS, validate, withPoliceStation, type FieldDef } from "@/lib/fields";
+import { FIELD_GROUPS, REGISTER_SELF, validate, withPoliceStation, type FieldDef } from "@/lib/fields";
 import { usePoliceLists } from "@/lib/policeStations";
 import ListPick from "@/components/ListPick";
 import { DEFAULT_LANG, LANGS, NON_ENGLISH, en, isLang, loadDict, makeT, stripNonEnglish, type Dict, type LangCode } from "@/lib/apply-i18n";
@@ -14,7 +14,8 @@ import { PageLoader } from "@/components/Loader";
 // The page can be shown in any language in LANGS, but every answer is typed in English: the wording changes, the saved values never do.
 const GROUPS = [
   { title: "Your name", tk: "s.name", fields: FIELD_GROUPS[0].fields.filter((f) => f.key === "full_name") },
-  ...FIELD_GROUPS.slice(1).map((g) => ({ ...g, tk: `s.${({ Personal: "personal", Family: "family", Address: "address", "Statutory & bank": "statutory", "Nominee & emergency contact": "nominee" } as Record<string, string>)[g.title] ?? "personal"}` })),
+  // Personal also asks the Employee Register (Form IV) details the person knows: nationality, education, identification mark
+  ...FIELD_GROUPS.slice(1).map((g) => ({ ...g, fields: g.title === "Personal" ? [...g.fields, ...REGISTER_SELF] : g.fields, tk: `s.${({ Personal: "personal", Family: "family", Address: "address", "Statutory & bank": "statutory", "Nominee & emergency contact": "nominee" } as Record<string, string>)[g.title] ?? "personal"}` })),
 ];
 // A project that needs police verification (the Gujarat PCC form) also asks for the police station of the permanent address, right after PIN
 // (State → District → City → PIN → police station). invite_get says so (needs_pcc); before 2026-11-invite-police-station.sql is run it never does.
@@ -48,7 +49,7 @@ export default function ApplyPage() {
     const { data } = await supabase().rpc("invite_get", { p_token: token });
     if (!data) { setState("bad"); return; }
     setInv(data); setFiles(data.files || {});
-    setV({ father_spouse_type: "Father", full_name: data.name || "", phone: data.phone || "", email: data.email || "", ...(data.prefill || {}), ...(data.submission || {}) });
+    setV({ father_spouse_type: "Father", nationality: "Indian", full_name: data.name || "", phone: data.phone || "", email: data.email || "", ...(data.prefill || {}), ...(data.submission || {}) });
     setOnFile(data.on_file || []); setMasked(data.on_file_masked || {});
     setState(data.status === "applied" ? "applied" : "form");
   })(); }, [token]);
@@ -78,6 +79,7 @@ export default function ApplyPage() {
   async function submit() {
     setErr("");
     if (!v.full_name?.trim()) { setErr(t("e.name")); return; }
+    if (!v.nationality?.trim()) { setErr(t("w.nationality")); return; }
     const bad = groups.flatMap((g) => g.fields).find((f) => NON_ENGLISH.test(v[f.key] ?? ""));   // an old answer on file in another script
     if (bad) { setErr(t("e.english", { field: labelOf(bad.key, bad.label) })); return; }
     if (!ok) {   // take them to the tick box, which is far below on a phone, and flash it so it is obvious what is missing
@@ -138,6 +140,7 @@ export default function ApplyPage() {
                 : f.type === "select" ? <select id={f.key} className="inp" value={v[f.key] ?? ""} onChange={(e) => set(f.key, e.target.value)}><option value=""></option>{f.options!.map((o) => <option key={o} value={o}>{t(`o.${o}`)}</option>)}</select>
                 : f.type === "textarea" ? <textarea id={f.key} className="inp" rows={2} lang="en" autoComplete={AUTO[f.key] ?? "off"} value={v[f.key] ?? ""} onChange={(e) => set(f.key, e.target.value)} />
                 : <input id={f.key} className="inp" lang="en" type={f.type === "date" ? "date" : f.key === "email" ? "email" : "text"} inputMode={f.key === "email" ? "email" : ["phone", "alt_phone", "nominee_phone", "emergency_phone"].includes(f.key) ? "tel" : ["pin", "aadhaar", "account_no", "uan"].includes(f.key) ? "numeric" : undefined} autoComplete={AUTO[f.key] ?? "off"} maxLength={MAXLEN[f.key]} enterKeyHint="next" autoCapitalize={["pan", "ifsc"].includes(f.key) ? "characters" : undefined} placeholder={onFile.includes(f.key) ? t("onFilePh") : undefined} value={v[f.key] ?? ""} onChange={(e) => set(f.key, e.target.value)} />}
+              {t(`h.${f.key}`) !== `h.${f.key}` && <p className="text-xs text-slate-500 mt-1">{t(`h.${f.key}`)}</p>}
               {enKey === f.key && <p className="warn" role="alert">{t("enOnly")}</p>}
               {warn[f.key] && <p className="warn">{t(`w.${f.key}`) === `w.${f.key}` ? warn[f.key] : t(`w.${f.key}`)}</p>}
             </div>))}

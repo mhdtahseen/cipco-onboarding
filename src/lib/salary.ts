@@ -75,8 +75,10 @@ function calcDaily(cfg: SalaryCfg, gender?: string | null): Calc | null {
   const rate = Number(cfg.amount); if (!rate || rate <= 0) return null;
   const days = Number(cfg.days_per_month) > 0 ? Number(cfg.days_per_month) : DAILY_DEFAULT_DAYS;
   const R = Math.round, gross = R(rate * days);
-  // Daily wage: nothing is deducted. ESI (when earnings are within the ESI ceiling) is paid by the company, both the 0.75% employee share and the 3.25% employer share; no PF, EDLI or Professional Tax.
-  const pf = 0, pt = 0, esi = 0, eligible = gross <= ESI_CEILING;
+  // Daily wage: only Professional Tax is deducted (Maharashtra slab on the month's earnings, like everyone). ESI (when earnings are within the ESI ceiling) is paid by the company,
+  // both the 0.75% employee share and the 3.25% employer share; no PF or EDLI.
+  const pt = cfg.pt_monthly != null && cfg.pt_monthly !== ("" as any) ? Number(cfg.pt_monthly) : ptSlab(gross, gender);
+  const pf = 0, esi = 0, eligible = gross <= ESI_CEILING;
   const erPF = 0, erAdmin = 0;
   const erESI = (eligible ? Math.ceil(gross * ESI_EE) : 0) + (cfg.employer_in_ctc && eligible ? Math.ceil(gross * ESI_ER) : 0), erTotal = erPF + erAdmin + erESI, ded = pf + esi + pt;
   const m: Month = { basic: gross, hra: 0, special: 0, gross, pf, esi, pt, ded, net: gross - ded, erPF, erAdmin, erESI, erTotal, ctc: gross + erTotal };
@@ -84,7 +86,7 @@ function calcDaily(cfg: SalaryCfg, gender?: string | null): Calc | null {
   const annual: Month = { basic: A("basic"), hra: 0, special: 0, gross: A("gross"), pf: A("pf"), esi: A("esi"), pt: ptA, ded: 0, net: 0, erPF: A("erPF"), erAdmin: A("erAdmin"), erESI: A("erESI"), erTotal: A("erTotal"), ctc: 0 };
   annual.ded = annual.pf + annual.esi + annual.pt; annual.net = annual.gross - annual.ded; annual.ctc = annual.gross + annual.erTotal;
   const warnings = [`Estimate: ₹${rate.toLocaleString("en-IN")} per day × ${days} working days. Actual pay follows days worked (${DAILY_DAYS_PER_WEEK}-day week, one weekly off).`];
-  if (gross <= ESI_CEILING) warnings.push("Estimated monthly earnings are ₹21,000 or below, so ESI applies (0.75% employee + 3.25% employer). The company pays both shares; nothing is deducted from wages.");
+  if (gross <= ESI_CEILING) warnings.push("Estimated monthly earnings are ₹21,000 or below, so ESI applies (0.75% employee + 3.25% employer). The company pays both shares; nothing is deducted from wages for it.");
   return { cfg, monthly: m, annual, ptAnnual: ptA, exact: true, diff: 0, warnings, daily: { rate, days },
     labels: { basic: `Daily Wages (₹${rate.toLocaleString("en-IN")} × ${days} days)`, hra: "", special: "", pf: `Employee PF Contribution (12% of wages${cfg.pf_cap && gross > PF_WAGE_CEILING ? ", capped at ₹15k statutory ceiling" : ""})`, esi: "Employee ESI Contribution (Gross > ₹21,000 = nil)", pt: "Professional Tax (PT - Maharashtra Standard)" } };
 }
@@ -167,14 +169,16 @@ function dailyRows(c: Calc): AnnexureRow[] {
   const rows: AnnexureRow[] = [{ label: "A. Wages", monthly: "", annual: "", kind: "head" },
     info("Daily Wage Rate (per day worked)", inr(d.rate)), info("Working days per week", `${DAILY_DAYS_PER_WEEK} (one weekly off)`), info("Estimated working days per month", String(d.days)),
     r("Estimated Monthly Wages (A)", m.gross, a.gross, "total"),
-    r("Estimated Net In-Hand (no deductions)", m.net, a.net, "total")];
+    ...(m.pt ? [r("Less Professional Tax (Maharashtra)", m.pt, a.pt)] : []),
+    r(m.pt ? "Estimated Net In-Hand" : "Estimated Net In-Hand (no deductions)", m.net, a.net, "total")];
   if (m.erTotal > 0) rows.push({ label: "B. Paid by the Company (not deducted from wages)", monthly: "", annual: "", kind: "head" },
     r("ESI Contribution (employee and employer share)", m.erESI, a.erESI), r("Total Paid by the Company (B)", m.erTotal, a.erTotal, "total"), r("Estimated Monthly Cost to Company (A + B)", m.ctc, a.ctc, "grand"));
   return rows;
 }
 export function annexureNotes(c: Calc, tfa = true): string[] {
   if (c.daily) {
-    const n = [`Wages are paid at the daily rate for each day actually worked. The working week is ${DAILY_DAYS_PER_WEEK} days with one weekly off, which is not a working day. Monthly figures are an estimate based on ${c.daily.days} working days and will vary with actual attendance.`];
+    const n = [`Wages are paid at the daily rate for each day actually worked. The working week is ${DAILY_DAYS_PER_WEEK} days with one weekly off, which is not a working day. Monthly figures are an estimate based on ${c.daily.days} working days and will vary with actual attendance.`,
+      "Professional Tax is deducted per Maharashtra rules on the month's actual earnings (₹200/month for 11 months, ₹300 for February)."];
     if (tfa) n.push("All Site Travel, Food, Lodging, and Local Transportation costs are borne directly by the company and are over and above the daily wage listed above.");
     return n;
   }

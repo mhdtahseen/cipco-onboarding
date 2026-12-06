@@ -31,9 +31,10 @@ export const companyPan = () => COMPANY.pan || COMPANY.gstin.slice(2, 12);
 // salary letter to the bank. The branch name is taken from the cheque's address. The block is left off an invoice if accountNo is empty.
 export const BANK = { accountName: "Chandrika Industrial Projects Company", bank: "IDBI Bank", branch: "Wanavadi, Pune", accountNo: "65112010000428", ifsc: "IBKL0000651", branchAddress: "Fatima Memory Apartment, Ground Floor, Sr. No. 77, Hissa No. 72, Shivarkar Marg, Wanavadi, Pune - 411040" };
 
+export const PF_EXEMPT = "Exempt (under 20 employees)", PF_REGISTERED = "Registered";
 // ---------- the details an Admin can change on the Company page ----------
 // Each field: its default (what prints today), where it appears ("used on"), and whether it is only kept for copying (not printed anywhere yet).
-export type CompanyField = { key: string; label: string; group: string; def: string; usedOn: string; secret?: boolean; wide?: boolean; hint?: string };
+export type CompanyField = { key: string; label: string; group: string; def: string; usedOn: string; secret?: boolean; wide?: boolean; hint?: string; options?: string[] };
 export const COMPANY_GROUPS = ["Company", "Registrations", "Bank account", "Signatory", "Proprietor"] as const;
 export const COMPANY_FIELDS: CompanyField[] = [
   { key: "name", label: "Company name", group: "Company", def: COMPANY.name, wide: true, usedOn: "Every PDF the app makes (letters, invoices, quotations, payslips, forms, statements, challans), payslip and letter emails, Excel exports, contract clauses" },
@@ -48,6 +49,7 @@ export const COMPANY_FIELDS: CompanyField[] = [
   { key: "pan", label: "PAN", group: "Registrations", def: "", hint: "Left empty, it is taken from the GSTIN", usedOn: "Invoices, tool challans" },
   { key: "udyam", label: "Udyam number", group: "Registrations", def: COMPANY.udyam, usedOn: "Letterhead, invoices, police verification form (contractor licence)" },
   { key: "ptrc", label: "Professional tax (PTRC) no.", group: "Registrations", def: "", usedOn: "" },
+  { key: "pfStatus", label: "Provident fund (EPF Act)", group: "Registrations", def: PF_EXEMPT, options: [PF_EXEMPT, PF_REGISTERED], hint: "Exempt: the PF item of each bill's compliance pack is a signed exemption note. Registered: it needs the PF challan, ECR and receipt for each month.", usedOn: "Compliance pack with each bill (PF)" },
   { key: "epfo", label: "EPFO establishment code", group: "Registrations", def: "", usedOn: "" },
   { key: "esic", label: "ESIC employer code", group: "Registrations", def: "", usedOn: "" },
   { key: "accountName", label: "Account name", group: "Bank account", def: BANK.accountName, wide: true, usedOn: "Invoices (pay to), invoice screen, payroll bank letter" },

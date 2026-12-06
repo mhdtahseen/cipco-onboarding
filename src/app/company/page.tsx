@@ -164,7 +164,8 @@ export default function CompanyPage() {
       <div key={f.key} className={`py-2.5 border-t border-slate-100 first:border-t-0 ${f.wide ? "sm:col-span-2" : ""}`}>
         <div className="text-xs text-slate-500">{f.label}{(data[f.key] ?? "").trim() && !editing && <span className="ml-1.5 rounded-full bg-blue-50 text-blue-700 px-1.5 text-[10px]">changed</span>}</div>
         {editing ? <>
-          <input className="inp mt-1" value={draft[f.key] ?? ""} placeholder={f.key === "pan" ? `${companyPan()} (from the GSTIN)` : f.def || ""} onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))} autoComplete="off" />
+          {f.options ? <select className="inp mt-1" value={draft[f.key] || f.def} onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}>{f.options.map((o) => <option key={o}>{o}</option>)}</select> :
+          <input className="inp mt-1" value={draft[f.key] ?? ""} placeholder={f.key === "pan" ? `${companyPan()} (from the GSTIN)` : f.def || ""} onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))} autoComplete="off" />}
           {f.hint && <div className="text-[11px] text-slate-400 mt-0.5">{f.hint}</div>}
         </> : <div className="flex items-start gap-2">
           <div className={`min-w-0 flex-1 font-medium break-words ${v ? "" : "text-slate-400 font-normal italic"}`}>{f.secret && v && !reveal ? mask(v) : v || "not added yet"}</div>

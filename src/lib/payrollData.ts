@@ -11,7 +11,7 @@ export type AdvanceRow = { id: string; employee_id: string; project_id: string; 
 export type StatPay = { id: string; project_id: string; pay_month: string; kind: "pf" | "esi" | "pt" | "tds" | "other"; amount: number; paid_on: string; challan_no: string; note: string; voided_at: string | null; proof_path?: string | null };
 const num = <T extends Record<string, any>>(o: T, keys: string[]): T => { const c: Record<string, any> = { ...o }; keys.forEach((k) => { if (c[k] !== null && c[k] !== undefined) c[k] = Number(c[k]); }); return c as T; };
 
-export type PayData = { emps: PayEmp[]; att: Record<string, Record<string, DayStatus>>; revs: Record<string, Revision[]>; revArr: Record<string, RevArrear[]>; adjs: AdjRow[]; advances: AdvanceRow[]; recovered: Record<string, number>; run: Run | null; lines: Line[]; payments: Payment[]; stat: StatPay[]; names: Record<string, string> };
+export type PayData = { emps: PayEmp[]; att: Record<string, Record<string, DayStatus>>; revs: Record<string, Revision[]>; revArr: Record<string, RevArrear[]>; adjs: AdjRow[]; advances: AdvanceRow[]; recovered: Record<string, number>; run: Run | null; lines: Line[]; payments: Payment[]; stat: StatPay[]; names: Record<string, string>; ptCompany: number };
 
 // Everything the payroll screens need for one project and month: the people, their attendance (this month and the previous month's tail),
 // salary history, adjustments, advances, the saved run with its lines and payments, and statutory remittances.
@@ -29,6 +29,9 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     ]);
     const bad = emp.error || runQ.error || advQ.error || adjQ.error || statQ.error || recQ.error; if (bad) return { d: null, err: bad.message + " — has the accountability SQL migration been run?" };
     let emps = (emp.data || []) as PayEmp[];
+    // Professional tax the company pays itself this month (2026-12-pt-company.sql; none before it is run)
+    const ptc = await sb.from("payroll_pt_company").select("amount").eq("project_id", pid).eq("pay_month", monthStart(ym));
+    const ptCompany = ptc.error ? 0 : (ptc.data || []).reduce((s: number, r: { amount: number }) => s + Number(r.amount), 0);
     // attendance on this project over the window (this month and last month's tail), in pages of 1000
     const rows: { employee_id: string; work_date: string; status: DayStatus }[] = [];
     for (let f = 0; ; f += 1000) { const { data, error } = await sb.from("attendance").select("employee_id, work_date, status").eq("project_id", pid).gte("work_date", from).lte("work_date", to).order("work_date").range(f, f + 999); if (error) { setErr(error.message); break; } rows.push(...((data || []) as typeof rows)); if (!data || data.length < 1000) break; }
@@ -69,7 +72,7 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     if (run) { const [l, p] = await Promise.all([sb.from("payroll_lines").select("*").eq("run_id", run.id), sb.from("payroll_payments").select("*").eq("run_id", run.id).order("paid_on", { ascending: false })]); lines = ((l.data || []) as Line[]).map((x) => num(x, ["paid_days", "lop_days", "gross", "deductions", "net", "pf_emp", "pf_er", "pf_admin", "esi_emp", "esi_er", "pt", "er_total"])); payments = ((p.data || []) as Payment[]).map((x) => num(x, ["amount"])); }
     const recovered: Record<string, number> = {}; ((recQ.data || []) as { advance_id: string; amount: number }[]).forEach((r) => (recovered[r.advance_id] = (recovered[r.advance_id] || 0) + Number(r.amount)));
     const names: Record<string, string> = {}; emps.forEach((e) => (names[e.id] = e.full_name));
-    return { d: { emps, att, revs, revArr, adjs: ((adjQ.data || []) as AdjRow[]).map((x) => num(x, ["amount", "days"])), advances: ((advQ.data || []) as AdvanceRow[]).map((x) => num(x, ["amount", "instalment"])), recovered, run, lines, payments, stat: ((statQ.data || []) as StatPay[]).map((x) => num(x, ["amount"])), names }, err };
+    return { d: { emps, att, revs, revArr, adjs: ((adjQ.data || []) as AdjRow[]).map((x) => num(x, ["amount", "days"])), advances: ((advQ.data || []) as AdvanceRow[]).map((x) => num(x, ["amount", "instalment"])), recovered, run, lines, payments, stat: ((statQ.data || []) as StatPay[]).map((x) => num(x, ["amount"])), names, ptCompany }, err };
 }
 
 /** What is still owed on each live advance of a person (the recovery in an approved run is already counted). */

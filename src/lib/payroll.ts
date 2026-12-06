@@ -80,7 +80,7 @@ function wagePart(e: PayEmp, revs: Revision[], ym: string, from: string, to: str
            else if (st === "half") { pd += 0.5; lp += 0.5; } else if (st === "absent") lp += 1; else lp += 1; } paid += pd; lop += lp; const ratio = pd / n; gross += m.gross * ratio; basic += m.basic * ratio; hra += m.hra * ratio; perDay = m.gross / n; }
   }
   const G = R(gross), B = R(basic), H = R(hra), S = G - B - H; const cfg = cfgLast; const wage = cfg.pf_cap ? Math.min(B, PF_WAGE_CEILING) : B;
-  const daily = kind === "daily";   // daily-wage workers: ESI is the only automatic deduction, so no PF (and no employer PF / EDLI) and no Professional Tax
+  const daily = kind === "daily";   // daily-wage workers: no PF (and no employer PF / EDLI); the company pays their ESI; Professional Tax applies to everyone, on the month's earnings
   const pf = cfg.pf_applicable && !daily ? R(wage * PF_EE) : 0; const eligible = !!calcLast && calcLast.monthly.gross <= ESI_CEILING && calcLast.monthly.gross > 0; const esi = eligible ? Math.ceil(G * ESI_EE) : 0;
   const erPF = cfg.employer_in_ctc && cfg.pf_applicable && !daily ? R(wage * PF_ER) : 0, erAdmin = cfg.employer_in_ctc && cfg.pf_applicable && !daily ? R(wage * ADMIN_EDLI) : 0, erESI = cfg.employer_in_ctc && eligible ? Math.ceil(G * ESI_ER) : 0;
   return { part: { label, from, to, n, paid, lop, gross: G, basic: B, hra: H, special: S, pf, erPF, erAdmin, esi, erESI, rateOrGross: kind === "daily" ? Number(cfg.amount) : calcLast!.monthly.gross }, kind, cfg, perDay, blockers: [] };
@@ -160,7 +160,7 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   if (esi < 0) { if (kind !== "daily") { items.push({ kind: "earning", label: "ESI deducted earlier, refunded (revision)", amount: -esi }); earnings += -esi; } esi = 0; }
   erPF = Math.max(0, erPF); erAdmin = Math.max(0, erAdmin); erESI = Math.max(0, erESI);
   // Professional Tax is on the month's earnings (Maharashtra slab, ₹300 in February; an override on the salary is a fixed monthly amount)
-  const monthGross = part.gross; let pt = cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "" ? Number(cfg.pt_monthly) : ptSlab(monthGross, e.gender); if (monthGross <= 0 || kind === "daily") pt = 0; if (pt === 200 && ym.endsWith("-02") && !(cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "")) pt = 300;
+  const monthGross = part.gross; let pt = cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "" ? Number(cfg.pt_monthly) : ptSlab(monthGross, e.gender); if (monthGross <= 0) pt = 0; if (pt === 200 && ym.endsWith("-02") && !(cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "")) pt = 300;
   let additions = 0, otherDed = revDed, waived = 0;
   for (const a of adjs) {
     if (a.kind === "off_lop" || a.kind === "no_pay" || a.kind === "rev_arrears") continue;   // markers, not money (no_pay only counts for someone leaving this month, above)
@@ -217,6 +217,7 @@ export function fundsNeeded(lines: { net: number; gross: number; pf_emp: number;
 
 // ── statutory ──
 export type StatLine = { pf_emp: number; pf_er: number; pf_admin: number; esi_emp: number; esi_er: number; pt: number };
-export const statutoryTotals = (lines: StatLine[]) => { const t = { pf: 0, esi: 0, pt: 0, pfEmp: 0, pfEr: 0, pfAdmin: 0, esiEmp: 0, esiEr: 0 }; lines.forEach((l) => { t.pfEmp += Number(l.pf_emp); t.pfEr += Number(l.pf_er); t.pfAdmin += Number(l.pf_admin); t.esiEmp += Number(l.esi_emp); t.esiEr += Number(l.esi_er); t.pt += Number(l.pt); }); t.pf = t.pfEmp + t.pfEr + t.pfAdmin; t.esi = t.esiEmp + t.esiEr; return t; };
+/** ptCompany: Professional tax the company pays itself for the month, not deducted from anyone (payroll_pt_company, 2026-12-pt-company.sql) */
+export const statutoryTotals = (lines: StatLine[], ptCompany = 0) => { const t = { pf: 0, esi: 0, pt: 0, ptEmp: 0, ptEr: 0, pfEmp: 0, pfEr: 0, pfAdmin: 0, esiEmp: 0, esiEr: 0 }; lines.forEach((l) => { t.pfEmp += Number(l.pf_emp); t.pfEr += Number(l.pf_er); t.pfAdmin += Number(l.pf_admin); t.esiEmp += Number(l.esi_emp); t.esiEr += Number(l.esi_er); t.ptEmp += Number(l.pt); }); t.ptEr = Number(ptCompany) || 0; t.pt = t.ptEmp + t.ptEr; t.pf = t.pfEmp + t.pfEr + t.pfAdmin; t.esi = t.esiEmp + t.esiEr; return t; };
 /** Statutory due dates for a payroll month: PF and ESI by the 15th of the next month; Professional Tax by the last day of the payroll month. */
 export const statDue = (ym: string, kind: "pf" | "esi" | "pt") => (kind === "pt" ? monthEnd(ym) : `${addMonth(ym, 1)}-15`);

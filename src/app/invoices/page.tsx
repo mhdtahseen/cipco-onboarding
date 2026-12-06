@@ -28,6 +28,7 @@ export default function Invoices() {
   const [tab, setTab] = useState<Tab>("register"); const [invs, setInvs] = useState<Invoice[]>(snap?.invs ?? []); const [rcs, setRcs] = useState<Receipt[]>(snap?.rcs ?? []); const [clients, setClients] = useState<Client[]>(snap?.clients ?? []); const [wos, setWos] = useState<WorkOrder[]>(snap?.wos ?? []);
   const [loading, setLoading] = useState(!snap); const [err, setErr] = useState(""); const [q, setQ] = useState(""); const [status, setStatus] = useState(""); const [cid, setCid] = useState(""); const [wo, setWo] = useState(""); const [busy, setBusy] = useState(false);
   const [payment, setPayment] = useState(""); const [project, setProject] = useState(""); const [fyF, setFyF] = useState(""); const [projects, setProjects] = useState<{ id: string; name: string }[]>(snap?.projects ?? []);
+  const [openPacks, setOpenPacks] = useState<Set<string>>(new Set());
   useEffect(() => { (async () => {
     const sb = supabase(); const [i, r, c, w, p] = await Promise.all([sb.from("invoices").select("*").order("created_at", { ascending: false }), sb.from("invoice_receipts").select("*"), sb.from("clients").select("*").order("name"), sb.from("work_orders").select("*").order("created_at", { ascending: false }), sb.from("projects").select("id,name").order("name")]);
     const e = i.error || r.error || c.error || w.error; if (e) setErr(e.message + " — has the invoicing SQL migration been run?");
@@ -35,6 +36,8 @@ export default function Invoices() {
     const iv = ((i.data || []) as any[]).map((x) => { const o = { ...x }; N.forEach((k) => { o[k] = Number(o[k]); }); return o; }) as Invoice[];
     const rc = ((r.data || []) as any[]).map((x) => ({ ...x, amount: Number(x.amount), tds_amount: Number(x.tds_amount) })) as Receipt[]; const cl = (c.data || []) as Client[]; const wl = (w.data || []) as WorkOrder[]; const pj = ((p.data || []) as any[]);
     setInvs(iv); setRcs(rc); setClients(cl); setWos(wl); setProjects(pj); setLoading(false);
+    // issued bills whose compliance pack is still missing something (2026-12-compliance-pack.sql; nothing shows before it is run)
+    const { data: cp } = await sb.from("compliance_packs").select("invoice_id").eq("complete", false); setOpenPacks(new Set(((cp || []) as { invoice_id: string }[]).map((x) => x.invoice_id)));
     if (!e) swrSet("invoices", { invs: iv, rcs: rc, clients: cl, wos: wl, projects: pj } satisfies InvSnap);   // a failed load is never remembered
   })(); }, []);
   const cName = (id: string) => clients.find((c) => c.id === id)?.short_name || clients.find((c) => c.id === id)?.name || "?";
@@ -97,6 +100,7 @@ export default function Invoices() {
               <div className="min-w-0 flex-1 basis-56"><div className="font-semibold text-blue-800 truncate">{x.invoice_no ?? `Draft · Bill ${x.bill_no}`}</div><div className="text-sm text-slate-600 truncate">{cName(x.client_id)} · {woNo(x.work_order_id)} · Bill {x.bill_no}</div></div>
               <div className="text-sm text-slate-500 w-28">{fmtD(x.invoice_date)}</div><div className="text-sm sm:text-right w-32 tabular-nums">₹{money(x.total)}</div>
               <div className="text-sm sm:text-right w-36 tabular-nums">{x.status === "issued" ? (out > 0 ? <span className={late ? "text-red-700 font-medium" : "text-amber-800"}>₹{money(out)} due{late ? ` · ${daysBetween(x.due_date!, today)}d late` : ""}</span> : <span className="text-green-700">Paid</span>) : "—"}</div>
+              {x.status === "issued" && openPacks.has(x.id) && <span className="text-xs rounded-full px-2 py-0.5 bg-amber-50 text-amber-800">Pack incomplete</span>}
               <span className={`text-xs rounded-full px-2 py-0.5 capitalize ${BADGE[x.status]}`}>{x.status}</span></Link>); })}
         </div></div>}
 

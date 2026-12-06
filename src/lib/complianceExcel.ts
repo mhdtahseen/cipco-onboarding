@@ -1,0 +1,26 @@
+import ExcelJS from "exceljs";
+import { periodLabel } from "./compliance";
+import type { PackData } from "./complianceServer";
+import { form1Spec, form4Spec, heads } from "./pdf/compliance";
+
+// Form IV (Employees Register) and Form I (Wages Register) as Excel, for a client that wants to fill or check them in a spreadsheet. Same columns as the PDFs.
+type Spec = { cols: { h: string; w: number }[]; rows: (string | { photo: Uint8Array | null })[][] };
+function sheet(wb: ExcelJS.Workbook, name: string, title: string, rule: string, sub: string, meta: [string, string][], spec: Spec) {
+  const ws = wb.addWorksheet(name, { pageSetup: { orientation: "landscape", paperSize: 8 as ExcelJS.PaperSize, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  const n = spec.cols.length; const last = ws.getColumn(n).letter;
+  [title, rule, sub].forEach((t, i) => { const r = ws.addRow([t]); ws.mergeCells(`A${r.number}:${last}${r.number}`); r.getCell(1).alignment = { horizontal: "center" }; r.getCell(1).font = { bold: i !== 1, italic: i === 1, size: i === 0 ? 13 : 10 }; });
+  const m = ws.addRow(meta.flatMap(([k, v]) => [`${k}:`, v, ""])); m.font = { bold: false }; meta.forEach((_, i) => { m.getCell(i * 3 + 1).font = { bold: true }; });
+  ws.addRow([]);
+  const hr = ws.addRow(spec.cols.map((c) => c.h)); hr.height = 42;
+  hr.eachCell((c) => { c.font = { bold: true, size: 9 }; c.alignment = { wrapText: true, vertical: "middle", horizontal: "center" }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE8F7" } }; c.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } }; });
+  const nr = ws.addRow(spec.cols.map((_, i) => i + 1)); nr.eachCell((c) => { c.font = { bold: true, size: 8 }; c.alignment = { horizontal: "center" }; c.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } }; });
+  spec.rows.forEach((row) => { const r = ws.addRow(row.map((c) => (typeof c === "string" ? c : c.photo ? "On file" : ""))); r.eachCell({ includeEmpty: true }, (c) => { c.numFmt = "@"; c.alignment = { wrapText: true, vertical: "top" }; c.font = { size: 9 }; c.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } }; }); });
+  spec.cols.forEach((c, i) => { ws.getColumn(i + 1).width = Math.max(8, Math.round(c.w * 3.2)); });
+  ws.views = [{ state: "frozen", ySplit: hr.number + 1 }];
+}
+export async function registersExcel(x: PackData, which: "form4" | "form1" | "both"): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook(); const h = heads(x); const p = periodLabel(x.months);
+  if (which !== "form1") sheet(wb, "Form IV", "FORM IV", "(see rule 42(3))", `EMPLOYEE REGISTER · ${p}`, [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner], ["Name Of Employer", h.employer], ["Pan/Tan Of Employer", h.pan]], form4Spec(x));
+  if (which !== "form4") sheet(wb, "Form I", "FORM-I", "(See Rule 17 and 42(1), (2) and (3))", `Register of Wages, Overtime, Fine, Deduction for Damage and Loss · ${p}`, [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner]], form1Spec(x));
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}

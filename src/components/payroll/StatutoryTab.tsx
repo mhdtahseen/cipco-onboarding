@@ -15,10 +15,10 @@ const KIND = { pf: "Provident fund", esi: "ESI", pt: "Professional tax", tds: "T
 export default function StatutoryTab({ P, pid, ym, today }: { P: P; pid: string; ym: string; today: string }) {
   const d = P.d!; const run = d.run; const approved = run?.status === "approved";
   const [f, setF] = useState({ kind: "pf", amount: "", paid_on: today, challan_no: "", note: "" }); const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [file, setFile] = useState<File | null>(null); const [busy, setBusy] = useState("");
-  const t = statutoryTotals(approved ? d.lines : []);
+  const t = statutoryTotals(approved ? d.lines : [], approved ? d.ptCompany : 0);
   const mine = d.stat.filter((s) => s.pay_month === monthStart(ym) || s.pay_month.slice(0, 7) === ym);
   const paidOf = (k: string) => mine.filter((s) => s.kind === k && !s.voided_at).reduce((s, x) => s + x.amount, 0);
-  const rows = [{ k: "pf" as const, label: "Provident fund", parts: `employee ₹${inr(t.pfEmp)} + employer ₹${inr(t.pfEr)} + admin / EDLI ₹${inr(t.pfAdmin)}`, total: t.pf }, { k: "esi" as const, label: "ESI", parts: `employee ₹${inr(t.esiEmp)} + employer ₹${inr(t.esiEr)}`, total: t.esi }, { k: "pt" as const, label: "Professional tax", parts: "deducted from employees", total: t.pt }];
+  const rows = [{ k: "pf" as const, label: "Provident fund", parts: `employee ₹${inr(t.pfEmp)} + employer ₹${inr(t.pfEr)} + admin / EDLI ₹${inr(t.pfAdmin)}`, total: t.pf }, { k: "esi" as const, label: "ESI", parts: `employee ₹${inr(t.esiEmp)} + employer ₹${inr(t.esiEr)}`, total: t.esi }, { k: "pt" as const, label: "Professional tax", parts: t.ptEr ? `deducted from employees ₹${inr(t.ptEmp)} + paid by the company ₹${inr(t.ptEr)}` : "deducted from employees", total: t.pt }];
   // Sends the challan / receipt to storage and returns where it is, or null (with the error shown).
   async function upload(picked: File): Promise<string | null> {
     const p = await prepareUpload(picked); if (p.size > MAX_UPLOAD) { setErr("The file is larger than 5 MB."); return null; }

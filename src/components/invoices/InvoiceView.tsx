@@ -12,6 +12,8 @@ import { swrDrop } from "@/lib/swr";
 import { DEFAULT_UNIT } from "@/lib/units";
 import UnitSelect from "@/components/UnitSelect";
 import { PageLoader } from "@/components/Loader";
+import CompliancePack, { type PackSummary } from "@/components/invoices/CompliancePack";
+import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 
 type Row = { key: string; id?: string; woItemId: string | null; description: string; unit: string; rate: string; prev: number; cum: string };
 const num = (s: string) => { const n = parseFloat(s); return Number.isFinite(n) ? n : 0; };
@@ -32,6 +34,7 @@ export default function InvoiceView({ id }: { id: string }) {
   useEffect(() => { try { if (localStorage.getItem("invoice-seal") === "0") setSeal(false); } catch {} }, []);
   const pickSeal = (on: boolean) => { setSeal(on); try { localStorage.setItem("invoice-seal", on ? "1" : "0"); } catch {} };
   const [reason, setReason] = useState("");
+  const [pack, setPack] = useState<PackSummary | null>(null); const [dlg, setDlg] = useState<PromptSpec | null>(null);   // the bill's compliance pack (null: no project, or not set up)
 
   const load = useCallback(async () => {
     const sb = supabase(); const { data: i, error } = await sb.from("invoices").select("*").eq("id", id).maybeSingle();
@@ -73,6 +76,13 @@ export default function InvoiceView({ id }: { id: string }) {
   }
   async function issue() {
     if (!inv) return; if (!(await save())) return;
+    // the compliance pack: issued only when complete, or with the Admin's reason for issuing without it (checked again by the database)
+    if (pack && !pack.complete && !pack.override_reason) {
+      const why = await new Promise<string | null>((res) => setDlg({ title: "Compliance pack not complete", label: "Reason to issue without it", hint: `Missing: ${pack.missing.join(", ")}. The bill is tagged “Pack incomplete” until they are added.`, confirmLabel: "Continue", validate: (v) => (v.length < 5 ? "Give the reason, e.g. “PF challan to follow”" : null), resolve: (x) => { setDlg(null); res(x); } }));
+      if (!why) return;
+      const { error } = await supabase().from("compliance_packs").update({ override_reason: why }).eq("id", pack.id); if (error) { setErr(error.message); return; }
+      setPack({ ...pack, override_reason: why });
+    }
     if (!confirm(`Issue this invoice? It gets the next invoice number and can no longer be edited (only cancelled). Total ₹${money(calc?.total ?? 0)}.`)) return;
     setBusy(true); const { data, error } = await supabase().rpc("issue_invoice", { p_id: id }); setBusy(false);
     if (error) { setErr(error.message); return; } swrDrop("invoices", "workorders"); setMsg(`Issued as ${data} ✓`); load();
@@ -94,7 +104,9 @@ export default function InvoiceView({ id }: { id: string }) {
 
   return (
     <div className="space-y-4">
+      <PromptDialog spec={dlg} />
       <div className="flex flex-wrap items-center gap-2"><h1 className="text-xl font-bold">{inv.invoice_no ?? `Draft · Bill ${inv.bill_no}`}</h1><span className={`text-xs rounded-full px-2 py-0.5 capitalize ${BADGE[inv.status]}`}>{inv.status}</span>
+        {inv.status === "issued" && pack && !pack.complete && <span className="text-xs rounded-full px-2 py-0.5 bg-amber-50 text-amber-800" title={pack.override_reason ?? ""}>Pack incomplete</span>}
         <span className="text-sm text-slate-500 sm:mr-auto">{client.short_name || client.name} · <Link className="underline" href={`/work-orders/${wo.id}`}>{wo.wo_no}</Link>{project ? ` · ${project}` : ""} · Bill {inv.bill_no}</span>
         <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={seal} onChange={(e) => pickSeal(e.target.checked)} />Seal and signature on the PDF</label>
         <a className="btn" href={`/api/invoices/${id}${seal ? "" : "?seal=0"}`} target="_blank">{draft ? "Preview PDF (saved draft)" : "PDF"}</a>
@@ -134,6 +146,8 @@ export default function InvoiceView({ id }: { id: string }) {
           {(show.retention > 0 || num(f.other_deduction) > 0) && <><div className="flex justify-between text-sm text-slate-500 pt-1"><span>Less retention ({inv.retention_pct}%)</span><span className="tabular-nums">- {money(show.retention)}</span></div><div className="flex justify-between text-sm text-slate-500"><span>Less other deduction</span><span className="tabular-nums">- {money(draft ? num(f.other_deduction) : inv.other_deduction)}</span></div><div className="flex justify-between text-sm font-medium"><span>Payable on this bill</span><span className="tabular-nums">₹{money(show.payable)}</span></div></>}
           <div className="flex justify-between text-xs text-slate-500 pt-2"><span>TDS the client is expected to deduct ({inv.tds_pct}% of taxable)</span><span className="tabular-nums">₹{money(show.tds)}</span></div>
           {draft && <div className="pt-3"><button className="btn btn-danger btn-sm" disabled={busy} onClick={removeDraft}>Delete this draft</button></div>}</section></div>
+
+      {inv.status !== "cancelled" && inv.project_id && <CompliancePack invoiceId={id} seal={seal} onChange={setPack} />}
 
       {!draft && inv.status === "issued" && <section className="card space-y-3"><div className="flex flex-wrap items-center gap-x-6 gap-y-1"><h2 className="font-semibold mr-auto">Receipts</h2>
         <span className="text-sm">Received <b className="tabular-nums">₹{money(receivedOf(receipts))}</b></span><span className="text-sm">TDS deducted <b className="tabular-nums">₹{money(tdsOf(receipts))}</b></span>
