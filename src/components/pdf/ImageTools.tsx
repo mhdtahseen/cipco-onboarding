@@ -32,7 +32,7 @@ export default function ImageTools({ source, tool: startTool, onClose }: { sourc
       <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">{TOOLS.map(([k, l, d]) => <button key={k} type="button" onClick={() => reset(k)} className={`rounded-xl border p-2.5 text-left ${tool === k ? "border-blue-500 bg-blue-50 ring-1 ring-blue-500" : "border-slate-200 bg-white hover:bg-slate-50"}`}><div className="text-sm font-medium">{l}</div><div className="text-xs text-slate-500">{d}</div></button>)}</div>
       {err && <p className="warn">{err}</p>}
       {stage === "pick" && <div className="card !p-4 flex flex-wrap gap-2"><AddFiles primary label="Choose a photo" accept="image/*" multiple={false} onFiles={open} /><AddFiles label="📷 Camera" camera onFiles={open} /></div>}
-      {stage === "crop" && src && <div className="card !p-3"><Cropper src={src} aspect={aspect} t={t} showLooks={tool !== "passport" && tool !== "background"} initialLook="original"
+      {stage === "crop" && src && <div className="card !p-3"><Cropper src={src} aspect={aspect} layFlat={tool !== "passport"} t={t} showLooks={tool !== "passport" && tool !== "background"} initialLook="original"
         hint={tool === "passport" ? "Frame the face and shoulders: the top of the head near the top, chin about two-thirds down." : tool === "signature" || tool === "seal" ? "Put the corners just around the signature or stamp." : undefined}
         onCancel={() => reset(tool)} onDone={(c) => { setCropped(c); setStage("edit"); }} /></div>}
       {stage === "edit" && cropped && (

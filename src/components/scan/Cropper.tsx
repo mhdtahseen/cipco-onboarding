@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { rotate, resizeTo, ctx2d } from "@/lib/scan/image";
+import { rotate, resizeTo, coverTo, ctx2d } from "@/lib/scan/image";
 import { warp, fullQuad, orderQuad, type Quad, type Pt } from "@/lib/scan/warp";
 import { detectQuad } from "@/lib/scan/detect";
 import { applyLook, type Look } from "@/lib/scan/filters";
@@ -8,8 +8,10 @@ import type { ScanStrings } from "@/lib/scan/strings";
 
 // The cropper and straightener: drag the 4 corners onto the document's corners (a magnifier shows the corner while dragging), rotate, pick a look,
 // Done. The result is the document flattened into a rectangle. `aspect` (width ÷ height) fixes the result's shape: an ID card, a passport photo.
-export default function Cropper({ src, aspect, t, title, hint, onDone, onCancel, initialLook = "original", showLooks = true }: {
-  src: HTMLCanvasElement; aspect?: number; t: ScanStrings; title?: string; hint?: string; onDone: (c: HTMLCanvasElement) => void; onCancel: () => void; initialLook?: Look; showLooks?: boolean;
+// layFlat (cards): a card photographed standing up is turned to lie flat. A passport photo is never turned (its subject is upright whatever the frame),
+// and is cut to the passport shape around the middle instead of being stretched.
+export default function Cropper({ src, aspect, t, title, hint, onDone, onCancel, initialLook = "original", showLooks = true, layFlat = true }: {
+  src: HTMLCanvasElement; aspect?: number; t: ScanStrings; title?: string; hint?: string; onDone: (c: HTMLCanvasElement) => void; onCancel: () => void; initialLook?: Look; showLooks?: boolean; layFlat?: boolean;
 }) {
   const [img, setImg] = useState(src); const [quad, setQuad] = useState<Quad>(() => detectQuad(src) ?? fullQuad(src.width, src.height, Math.min(src.width, src.height) * 0.04));
   const [look, setLook] = useState<Look>(initialLook); const [busy, setBusy] = useState(false);
@@ -41,8 +43,8 @@ export default function Cropper({ src, aspect, t, title, hint, onDone, onCancel,
     try {
       let out = warp(img, quad, { maxSide: aspect ? 1600 : 2400 });
       if (aspect) {
-        if ((out.width >= out.height) !== (aspect >= 1)) out = rotate(out, 90);   // a card photographed upright is laid flat
-        const W = aspect >= 1 ? 1200 : Math.round(1200 * aspect), H = Math.round(W / aspect); out = resizeTo(out, W, H);
+        if (layFlat && (out.width >= out.height) !== (aspect >= 1)) out = rotate(out, 90);   // a card photographed upright is laid flat
+        const W = aspect >= 1 ? 1200 : Math.round(1200 * aspect), H = Math.round(W / aspect); out = layFlat ? resizeTo(out, W, H) : coverTo(out, W, H);
       }
       onDone(applyLook(out, look));
     } finally { setBusy(false); }

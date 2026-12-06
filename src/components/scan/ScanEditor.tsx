@@ -148,7 +148,7 @@ function PhotoFlow({ req, t, setErr, onClose }: { req: ScanRequest; t: ScanStrin
   if (!src) return <p className="text-sm text-slate-500">{t.working}</p>;
   return (
     <div className="space-y-2"><button type="button" className="btn btn-sm" onClick={() => onClose(req.files)}>{t.asIs}</button>
-      <Cropper src={src} aspect={35 / 45} t={t} hint={t.photoHint} showLooks={false} onCancel={() => onClose(null)}
+      <Cropper src={src} aspect={35 / 45} layFlat={false} t={t} hint={t.photoHint} showLooks={false} onCancel={() => onClose(null)}
         onDone={async (c) => onClose([fileFrom(await jpegUnder(c, 900 * 1024), `${baseName(req.name)}.jpg`, "image/jpeg")])} /></div>);
 }
 
