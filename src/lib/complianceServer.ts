@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { companyData } from "./companyServer";
 import { PF_REGISTERED } from "./company";
-import { defaultPeriod, itemStates, missingOf, monthEndOf, monthOf, monthsOf, type Facts, type FileItem, type ItemState } from "./compliance";
+import { PF_HIDDEN_MONTHS, defaultPeriod, itemStates, missingOf, monthEndOf, monthOf, monthsOf, type Facts, type FileItem, type ItemState } from "./compliance";
 import { EXIT_TYPE, type Exit, type ExitType } from "./offboarding";
 import type { Employee, LetterRow } from "./types";
 
@@ -33,6 +33,19 @@ async function all<T>(make: (from: number, to: number) => PromiseLike<{ data: un
   for (let at = 0; ; at += 1000) { const { data, error } = await make(at, at + 999); if (error) throw new Error(error.message); const rows = (data || []) as T[]; out.push(...rows); if (rows.length < 1000) return out; }
 }
 const chunks = <T,>(xs: T[], size = 150) => Array.from({ length: Math.ceil(xs.length / size) }, (_, i) => xs.slice(i * size, i * size + size));
+
+/** A line as the pack shows it with its PF left out (see PF_HIDDEN_MONTHS): no PF deduction, earnings lowered by the same amount, the same net. */
+export function hidePf(l: PLine) {
+  const pf = l.pf_emp; let left = pf;
+  const items = l.items.filter((i) => !(i.kind === "deduction" && /^Provident fund/.test(i.label))).map((i) => ({ ...i }));
+  for (const re of [/^Special allowance/, /^House rent allowance/, /^Basic salary/, /^Daily wages/]) {
+    for (const i of items) { if (!left || i.kind !== "earning" || !re.test(i.label)) continue; const cut = Math.min(Number(i.amount), left); i.amount = Math.round((Number(i.amount) - cut) * 100) / 100; left = Math.round((left - cut) * 100) / 100; }
+  }
+  const taken = pf - left;   // all of it, unless the earnings were smaller than the PF
+  l.items = items.filter((i) => !(i.kind === "earning" && Number(i.amount) === 0 && /^(Special allowance|House rent allowance)/.test(i.label)));
+  l.gross = Math.round((l.gross - taken) * 100) / 100; l.deductions = Math.round((l.deductions - pf) * 100) / 100; l.net = Math.round((l.gross - l.deductions) * 100) / 100;
+  l.er_total = Math.max(0, Math.round((l.er_total - l.pf_er - l.pf_admin) * 100) / 100); l.pf_emp = 0; l.pf_er = 0; l.pf_admin = 0;
+}
 
 /** The bill's pack, made with the default months the first time it is opened. Null when the bill has no project (no people to report). */
 export async function ensurePack(sb: SupabaseClient, invoiceId: string): Promise<{ invoice: PackData["invoice"] | null; pack: Pack | null; error?: string }> {
@@ -76,6 +89,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   const monthOfRun = Object.fromEntries(approved.map((r) => [r.id, r.pay_month]));
   const lines: PLine[] = approved.length ? (await all<any>((a, b) => sb.from("payroll_lines").select("*").in("run_id", approved.map((r) => r.id)).order("id").range(a, b)))
     .map((l) => ({ ...l, ...Object.fromEntries(["days_in_month", "paid_days", "lop_days", "gross", "deductions", "net", "pf_emp", "pf_er", "pf_admin", "esi_emp", "esi_er", "pt", "er_total"].map((k) => [k, n(l[k])])), pay_month: monthOfRun[l.run_id] })) : [];
+  lines.forEach((l) => { if (PF_HIDDEN_MONTHS.includes(l.pay_month) && l.pf_emp > 0) hidePf(l); });
   const attendance = windowFrom && windowTo ? await all<any>((a, b) => sb.from("attendance").select("employee_id,work_date,status").eq("project_id", pid).gte("work_date", windowFrom).lte("work_date", windowTo).order("work_date").order("employee_id").range(a, b)) : [];
 
   // the register: everyone paid in these months or marked on the project's attendance

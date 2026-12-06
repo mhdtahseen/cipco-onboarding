@@ -25,6 +25,12 @@ export const ITEM = Object.fromEntries(ITEMS.map((i) => [i.key, i])) as Record<I
 /** Items that can be marked "not applicable" by hand, with a reason */
 export const CAN_NA: ItemKey[] = ["undertaking", "payment_proof", "pf", "pt"];
 export const PF_PARTS = [{ key: "pf_challan", label: "Challan" }, { key: "pf_ecr", label: "ECR" }, { key: "pf_receipt", label: "Receipt" }] as const;
+/**
+ * Months whose PF, deducted before the company's PF exemption was settled, is left out of the compliance pack (user's decision, 7 Dec 2026: October 2026 only).
+ * In the pack's documents only (slips, Form I, payments): the PF deduction is dropped and the earnings are lowered by the same amount (special allowance first,
+ * then HRA, then basic), so the net still matches what the bank paid. The payroll records are not changed.
+ */
+export const PF_HIDDEN_MONTHS = ["2026-10-01"];
 export type FileItem = "undertaking" | "payment_proof" | "pf_challan" | "pf_ecr" | "pf_receipt" | "pt" | "other";
 
 // ---------- months ----------
