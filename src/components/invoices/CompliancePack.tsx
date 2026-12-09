@@ -4,6 +4,7 @@ import { supabase } from "@/lib/supabase/client";
 import { prepareUpload } from "@/lib/compress";
 import { CAN_NA, ITEMS, PF_PARTS, monthLabel, monthShort, periodLabel, type FileItem, type ItemKey, type ItemState } from "@/lib/compliance";
 import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
+import RedactDialog from "@/components/pdf/RedactDialog";
 
 // The compliance pack of one bill: the 12 items the client's HR asks for, for the salary months the bill covers (see src/lib/compliance.ts).
 // Generated items open as PDFs; proofs are uploaded here; an item can be marked not applicable with a reason. The bill is issued only with the pack
@@ -20,6 +21,8 @@ const ym = (m: string | null) => (m ? m.slice(0, 7) : "");
 
 export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceId: string; seal: boolean; onChange: (p: PackSummary | null) => void }) {
   const [r, setR] = useState<Res | null>(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(""); const [dlg, setDlg] = useState<PromptSpec | null>(null);
+  // a payment proof (a bank statement) opens in Black out before it is uploaded; an uploaded one can be opened again and replaced
+  const [redact, setRedact] = useState<{ item: FileItem; month: string | null; file: File; replace?: PFile } | null>(null);
   const ask = (s: Omit<PromptSpec, "resolve">) => new Promise<string | null>((res) => setDlg({ ...s, resolve: (x) => { setDlg(null); res(x); } }));
   const load = useCallback(async () => {
     const res = await fetch(`/api/compliance/${invoiceId}`, { cache: "no-store" }); const j = (await res.json().catch(() => ({ error: "Could not load the compliance pack." }))) as Res;
@@ -43,11 +46,20 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
     setBusy("months"); const { error } = await supabase().from("compliance_packs").update({ from_month: f, to_month: t }).eq("id", pack.id); setBusy("");
     if (error) setErr(error.message); else load();
   }
-  async function upload(item: FileItem, month: string | null, picked: File) {
+  async function upload(item: FileItem, month: string | null, picked: File, replace?: PFile) {
     setErr(""); setBusy(`${item}|${month}`);
     const file = await prepareUpload(picked); const fd = new FormData(); fd.set("file", file); fd.set("packId", pack.id); fd.set("item", item); if (month) fd.set("month", month);
     const res = await fetch("/api/compliance/upload", { method: "POST", body: fd }); setBusy("");
-    if (!res.ok) { setErr((await res.json().catch(() => null))?.error ?? "Upload failed."); return; } load();
+    if (!res.ok) { setErr((await res.json().catch(() => null))?.error ?? "Upload failed."); return; }
+    if (replace) { const { error } = await supabase().from("compliance_files").delete().eq("id", replace.id); if (error) setErr(`The new copy was added, but the old one could not be removed: ${error.message}`); }
+    load();
+  }
+  async function editFile(f: PFile) {
+    setErr(""); setBusy(`edit|${f.id}`);
+    try {
+      const res = await fetch(view(f.path)); if (!res.ok) throw new Error("Could not open the file.");
+      const b = await res.blob(); setRedact({ item: f.item, month: f.month, file: new File([b], f.name || "file.pdf", { type: b.type }), replace: f });
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(""); }
   }
   async function remove(f: PFile) { if (!confirm(`Remove ${f.name || "this file"} from the pack?`)) return; const { error } = await supabase().from("compliance_files").delete().eq("id", f.id); if (error) setErr(error.message); else load(); }
   async function markNa(k: ItemKey) {
@@ -56,11 +68,15 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
   }
   async function undoNa(k: ItemKey) { const na = { ...(pack.na || {}) }; delete na[k]; const { error } = await supabase().from("compliance_packs").update({ na }).eq("id", pack.id); if (error) setErr(error.message); else load(); }
 
+  const blackOut = (item: FileItem) => item === "payment_proof";
   const upBtn = (item: FileItem, month: string | null, label = "Upload") => (
     <label className="btn btn-sm cursor-pointer">{busy === `${item}|${month}` ? "Uploading…" : label}
-      <input type="file" className="hidden" accept="image/*,.pdf" disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(item, month, f); }} /></label>);
+      <input type="file" className="hidden" accept="image/*,.pdf" disabled={!!busy} {...(blackOut(item) ? { "data-scan": "off" } : {})}
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; if (blackOut(item)) setRedact({ item, month, file: f }); else upload(item, month, f); }} /></label>);
   const fileChips = (item: FileItem, month: string | null) => files.filter((f) => f.item === item && (month === null ? !f.month : f.month === month)).map((f) => (
-    <span key={f.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs"><a className="underline max-w-[11rem] truncate" href={view(f.path)} target="_blank" rel="noreferrer">{f.name || "file"}</a><button type="button" className="text-slate-400 hover:text-red-700" aria-label={`Remove ${f.name}`} onClick={() => remove(f)}>✕</button></span>));
+    <span key={f.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs"><a className="underline max-w-[11rem] truncate" href={view(f.path)} target="_blank" rel="noreferrer">{f.name || "file"}</a>
+      {blackOut(item) && <button type="button" className="text-blue-700 hover:underline disabled:opacity-50" disabled={!!busy} title="Black out details and replace this file" onClick={() => editFile(f)}>{busy === `edit|${f.id}` ? "Opening…" : "Black out"}</button>}
+      <button type="button" className="text-slate-400 hover:text-red-700" aria-label={`Remove ${f.name}`} onClick={() => remove(f)}>✕</button></span>));
   const fromPayroll = (kind: string, m: string) => r.statutory.filter((s) => s.kind === kind && s.pay_month === m).map((s, i) => <span key={i} className="text-xs text-green-700">✓ from Payroll → Statutory{s.challan_no ? ` (${s.challan_no})` : ""}</span>);
 
   const uploads = (k: ItemKey) => {
@@ -75,6 +91,9 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
   return (
     <section className="card space-y-3">
       <PromptDialog spec={dlg} />
+      {redact && <RedactDialog key={redact.replace?.id ?? redact.file.name} file={redact.file} saveLabel={redact.replace ? "Save & replace" : "Upload"}
+        title={`Payment proof${redact.month ? ` · ${monthShort(redact.month)}` : ""}: drag over what the client should not see (other entries, balances), then ${redact.replace ? "save" : "upload"}`}
+        onCancel={() => setRedact(null)} onSave={async (f) => { const r = redact; setRedact(null); await upload(r.item, r.month, f, r.replace); }} />}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="font-semibold">Compliance pack</h2>
         <span className={`text-xs rounded-full px-2 py-0.5 ${pack.complete ? CHIP.ready : CHIP.missing}`}>{pack.complete ? "Complete" : `${ready} of ${states.length} ready`}</span>

@@ -13,7 +13,7 @@ const SIG_KEY = "cipco_pdf_signature";   // the last signature used, kept on thi
 // Fill & sign (text, today's date, a signature, a seal or picture: drag to place, drag the corner handle to resize) and Black out (drag boxes over
 // what must not be seen). Opened from the PDF workspace on its pages. Changes are put on the page when you move to another page or press Done:
 // the page is redrawn with them, so blacked-out text is really gone, not just covered.
-export default function MarkupTool({ mode, pages, setPages, startId, onClose }: { mode: "sign" | "redact"; pages: Page[]; setPages: (f: (p: Page[]) => Page[]) => void; startId?: string; onClose: () => void }) {
+export default function MarkupTool({ mode, pages, setPages, startId, onClose, doneLabel = "Done", onCancel }: { mode: "sign" | "redact"; pages: Page[]; setPages: (f: (p: Page[]) => Page[]) => void; startId?: string; onClose: () => void; doneLabel?: string; onCancel?: () => void }) {
   const [pid, setPid] = useState<string>(startId ?? pages[0]?.id ?? ""); const [base, setBase] = useState<HTMLCanvasElement | null>(null); const [scale, setScale] = useState(1);
   const [items, setItems] = useState<Item[]>([]); const [boxes, setBoxes] = useState<Box[]>([]); const [cur, setCur] = useState<string | null>(null);
   const [draw, setDraw] = useState<Box | null>(null); const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; resize?: boolean } | null>(null);
@@ -68,7 +68,8 @@ export default function MarkupTool({ mode, pages, setPages, startId, onClose }: 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold sm:mr-auto">{mode === "sign" ? "Fill & sign" : "Black out"} · page {idx + 1} of {pages.length}</h2>
-        <button type="button" className="btn btn-primary" onClick={() => { commit(); onClose(); }}>Done</button></div>
+        {onCancel && <button type="button" className="btn" onClick={onCancel}>Cancel</button>}
+        <button type="button" className="btn btn-primary" onClick={() => { commit(); onClose(); }}>{doneLabel}</button></div>
       {pages.length > 1 && <div className="flex gap-2 overflow-x-auto pb-1">{pages.map((p, i) => <button key={p.id} type="button" onClick={() => go(p.id)} aria-label={`Page ${i + 1}`} className={`shrink-0 rounded-lg border p-1 ${p.id === pid ? "border-blue-500 ring-1 ring-blue-500" : "border-slate-200"}`}><img src={p.thumb} alt="" className="h-16" style={{ transform: `rotate(${p.rotation}deg)` }} /><div className="text-[10px] text-slate-500">{i + 1}</div></button>)}</div>}
       <div className="card !p-3 space-y-2">
         {mode === "sign" ? <div className="flex flex-wrap items-center gap-2">
@@ -83,7 +84,7 @@ export default function MarkupTool({ mode, pages, setPages, startId, onClose }: 
             <button type="button" className="btn btn-sm btn-danger" onClick={() => { setItems((its) => its.filter((i) => i.id !== selected.id)); setCur(null); }}>Remove</button></div>}
         </div> : <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-600">Drag over anything to hide: account numbers, phone numbers, the first 8 digits of an Aadhaar…</span>{boxes.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setBoxes((b) => b.slice(0, -1))}>Undo last box</button>}</div>}
         <div ref={wrap} className="w-full flex justify-center"><canvas ref={view} className="rounded border border-slate-200 touch-none shadow-sm" style={{ cursor: mode === "redact" ? "crosshair" : drag ? "grabbing" : "default" }} onPointerDown={down} onPointerMove={moveP} onPointerUp={up} onPointerCancel={up} /></div>
-        <p className="text-xs text-slate-400">{mode === "sign" ? "Drag a thing to move it; drag its blue corner to resize. It is put on the page when you press Done or open another page." : "The boxes are put on the page when you press Done or open another page. What is under them is then gone for good."}</p>
+        <p className="text-xs text-slate-400">{mode === "sign" ? "Drag a thing to move it; drag its blue corner to resize. It is put on the page when you press Done or open another page." : `The boxes are put on the page when you press ${doneLabel} or open another page. What is under them is then gone for good.`}</p>
       </div>
       {sig && <SignaturePad onCancel={() => setSig(false)} onDone={(c) => { setSig(false); newSignature(c); }} />}
     </div>);
