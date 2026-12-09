@@ -48,19 +48,23 @@ export async function buildExitLetterPdf(a: {
 }
 
 async function table(w: Writer, rows: SettlementRow[]) {
-  const f = w.f, x0 = ML, cw = [W - ML - MR - 130, 130], line = rgb(0.72, 0.75, 0.82), size = 9.5, h = 21;
+  const f = w.f, x0 = ML, cw = [W - ML - MR - 130, 130], line = rgb(0.72, 0.75, 0.82), size = 9.5, lh = 12.5, pad = 7;
+  // a long particular wraps onto more lines inside its cell (the row grows), instead of running past the table
+  const linesOf = (label: string, bold?: boolean) => wrapPlain(bold ? f.bold : f.reg, label, size, cw[0] - 2 * pad);
+  const heightOf = (n: number) => Math.max(21, n * lh + 8.5);
   const draw = (label: string, amount: string, opts: { bold?: boolean; fill?: [number, number, number] } = {}) => {
-    const top = w.y, bottom = H - top - h, font = opts.bold ? f.bold : f.reg;
+    const font = opts.bold ? f.bold : f.reg, ls = linesOf(label, opts.bold), h = heightOf(ls.length);
+    const top = w.y, bottom = H - top - h;
     if (opts.fill) w.page.drawRectangle({ x: x0, y: bottom, width: cw[0] + cw[1], height: h, color: rgb(...opts.fill) });
     w.page.drawRectangle({ x: x0, y: bottom, width: cw[0], height: h, borderColor: line, borderWidth: 0.6 });
     w.page.drawRectangle({ x: x0 + cw[0], y: bottom, width: cw[1], height: h, borderColor: line, borderWidth: 0.6 });
-    w.page.drawText(label.length > 80 ? label.slice(0, 79) + "…" : label, { x: x0 + 7, y: H - top - 14, size, font, color: INK });
+    ls.forEach((l, i) => w.page.drawText(l, { x: x0 + pad, y: H - top - 14 - i * lh, size, font, color: INK }));
     w.page.drawText(amount, { x: x0 + cw[0] + cw[1] - 8 - font.widthOfTextAtSize(amount, size), y: H - top - 14, size, font, color: INK });
     w.y += h;
   };
-  await w.ensure(h * (rows.length + 2) + 20); w.y += 4;
+  await w.ensure(heightOf(1) * 2 + rows.reduce((t, r) => t + heightOf(linesOf(r.label).length), 0) + 20); w.y += 4;
   draw("Particulars", "Amount", { bold: true, fill: [0.86, 0.9, 0.97] });
-  for (const r of rows) { if (w.y + h > H - BOTTOM) await w.newPage(); const n = Number(r.amount) || 0; draw(r.label, n < 0 ? `(-) ${rupees(n)}` : rupees(n)); }
+  for (const r of rows) { if (w.y + heightOf(linesOf(r.label).length) > H - BOTTOM) await w.newPage(); const n = Number(r.amount) || 0; draw(r.label, n < 0 ? `(-) ${rupees(n)}` : rupees(n)); }
   const net = settlementNet(rows);
   draw(net >= 0 ? "Net payable to the employee" : "Net recoverable from the employee", rupees(net), { bold: true, fill: [0.94, 0.95, 0.98] });
   w.y += 12;
