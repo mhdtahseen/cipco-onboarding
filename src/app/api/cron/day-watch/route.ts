@@ -5,6 +5,7 @@ import { sendPush } from "@/lib/push";
 import { disableLeavers } from "@/lib/loginAccess";
 import { jslAutoSend } from "@/lib/jslAuto";
 import { companyDocReminders } from "@/lib/companyReminders";
+import { catchupNotices } from "@/lib/catchupNotices";
 import { decideNotices, istDate, istMinutes, WATCH_FROM, WATCH_UNTIL, type Snapshot } from "@/lib/reminders";
 
 export const runtime = "nodejs";
@@ -29,6 +30,9 @@ export async function POST(req: NextRequest) {
   // company documents about to expire: a push to the Admins 30 days before, 7 days before and on the day (src/lib/companyReminders.ts)
   const docs = await companyDocReminders(db).catch((e) => ({ error: (e as Error).message }));
   if ("error" in docs) console.error("day-watch: company document reminders", docs.error);
+  // a new person's catch-up opened (or closes within a day with days blank): the site's Supervisors and Site Engineers are told (src/lib/catchupNotices.ts)
+  const catchups = await catchupNotices(db).catch((e) => ({ error: (e as Error).message }));
+  if ("error" in catchups) console.error("day-watch: catch-up notices", catchups.error);
   const { data, error } = await db.rpc("day_watch_snapshot", { p_date: date });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const sent: { project: string; kind: string; devices: number }[] = [];
@@ -40,5 +44,5 @@ export async function POST(req: NextRequest) {
     for (const m of n.messages) { const r = await sendPush(m.to, { title: m.title, body: m.body, url: n.url, tag: `${n.kind}-${n.project_id}` }); devices += Object.values(r.devices).reduce((s, x) => s + x, 0); }
     sent.push({ project: n.project_id, kind: n.kind, devices });
   }
-  return NextResponse.json({ ok: true, date, minutes, sent, logins_disabled: leavers.disabled, jsl, company_docs: docs });
+  return NextResponse.json({ ok: true, date, minutes, sent, logins_disabled: leavers.disabled, jsl, company_docs: docs, catchups });
 }
