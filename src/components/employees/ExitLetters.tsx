@@ -1,8 +1,12 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { openViewer } from "@/lib/viewer";
 import { EXIT_LETTER, draftLetter, letterBlock, rupees, settlementNet, type Exit, type ExitItem, type ExitLetterKind, type NoticeArgs, type SettlementRow } from "@/lib/offboarding";
 import type { Employee } from "@/lib/types";
+import { supabase } from "@/lib/supabase/client";
+import { fetchPayroll, owedFrom } from "@/lib/payrollData";
+import { addMonth, expectedLine, monthEnd, type Adjustment } from "@/lib/payroll";
+import { istToday } from "@/lib/attendance";
 
 type Slip = { line_id: string; pay_month: string; project: string | null; net: number; held: boolean };
 const KINDS: ExitLetterKind[] = ["relieving", "experience", "recommendation", "settlement", "absconding_notice"];
@@ -10,21 +14,46 @@ const monthName = (iso: string) => new Date(iso.slice(0, 7) + "-01T00:00:00").to
 
 /** Write and issue an exit letter: pick the kind, the wording is drafted from the employee and the exit, edit anything, preview, issue.
  *  Operations follow the rules (checklist finished, not absconded…); an Admin can override them after confirming. */
-export default function ExitLetters({ emp, exit, items, slips, advance, admin, loginOk = true, onIssued }: { emp: Employee; exit: Exit | null; items: ExitItem[]; slips: Slip[]; advance: number; admin: boolean; loginOk?: boolean; onIssued: () => void }) {
-  const [kind, setKind] = useState<ExitLetterKind | null>(null);
+export default function ExitLetters({ emp, exit, items, slips, advance, admin, loginOk = true, onIssued, initialKind = null }: { emp: Employee; exit: Exit | null; items: ExitItem[]; slips: Slip[]; advance: number; admin: boolean; loginOk?: boolean; onIssued: () => void; initialKind?: ExitLetterKind | null }) {
+  const [kind, setKind] = useState<ExitLetterKind | null>(initialKind);
+  const box = useRef<HTMLDivElement>(null); useEffect(() => { if (initialKind) setTimeout(() => box.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 300); }, [initialKind]);
   const [subject, setSubject] = useState(""); const [text, setText] = useState(""); const [rows, setRows] = useState<SettlementRow[]>([]); const [seal, setSeal] = useState(true);
   const [notice, setNotice] = useState<NoticeArgs>({ notice_no: 1, absent_since: "", report_by: "" });
   const [busy, setBusy] = useState(""); const [err, setErr] = useState(""); const [ok, setOk] = useState("");
   const settled = items.some((i) => i.item === "settlement");
 
+  // What is still to be paid to them: every approved salary not paid in full (2026-12-exit-dues.sql), and for a month with no approved payroll yet
+  // (usually the month they leave in) an estimate from their attendance and salary up to the last working day (Admin only: it reads payroll).
+  // When that month's payroll is approved, the estimate gives way to the slip's exact net, as long as the letter has not been issued.
+  type Due = { pay_month: string; net: number; paid: number; held: boolean };
+  const [dues, setDues] = useState<Due[] | null>(null); const [est, setEst] = useState<{ ym: string; net: number; days: number; to: string }[]>([]); const [estBusy, setEstBusy] = useState(false); const [touched, setTouched] = useState(false);
+  const lastDay = exit?.last_day ?? emp.left_on ?? null; const m = lastDay?.slice(0, 7) ?? null;
+  useEffect(() => { if (kind !== "settlement") return; let live = true; (async () => {
+    const { data, error } = await supabase().rpc("employee_slip_dues", { p_employee: emp.id });
+    const ds: Due[] = error ? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held })) : ((data || []) as Due[]).map((x) => ({ ...x, net: Number(x.net), paid: Number(x.paid) }));   // before the function exists: the last month's slip, as before
+    if (live) setDues(ds);
+    if (!admin || !m || !emp.project_id) return;
+    const months = [addMonth(m, -1), m].filter((ym) => !ds.some((x) => x.pay_month.slice(0, 7) === ym) && (!emp.join_date || emp.join_date.slice(0, 7) <= ym));
+    if (!months.length) return; setEstBusy(true); const out: typeof est = [];
+    for (const ym of months) {
+      const { d } = await fetchPayroll(emp.project_id, ym); const e = d?.emps.find((x) => x.id === emp.id); if (!d || !e) continue;
+      const r = expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], istToday());
+      if (!r.line) continue; const rec = r.line.items.filter((i: any) => i.advance_id).reduce((t: number, i) => t + Number(i.amount), 0);   // advance recovery: shown once, as the outstanding advance below
+      const to = lastDay && lastDay < monthEnd(ym) ? lastDay : monthEnd(ym);
+      out.push({ ym, net: Math.round(r.line.net + rec), days: r.line.paid_days, to });
+    }
+    if (live) { setEst(out); setEstBusy(false); }
+  })(); return () => { live = false; }; }, [kind, emp.id, admin, m]);   // eslint-disable-line react-hooks/exhaustive-deps
   const defaultRows = useMemo<SettlementRow[]>(() => {
-    const out: SettlementRow[] = []; const m = exit?.last_day?.slice(0, 7);
-    const last = slips.find((s) => s.pay_month.slice(0, 7) === m);
-    if (last) out.push({ label: `Salary for ${monthName(last.pay_month)} (net, as per salary slip)`, amount: Number(last.net) });
-    else out.push({ label: `Salary for ${m ? monthName(m) : "the last month"} (up to the last working day)`, amount: 0 });
+    const out: SettlementRow[] = []; const ds = dues ?? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held }));
+    ds.filter((x) => x.net - x.paid > 0.5).forEach((x) => out.push({ label: `Salary for ${monthName(x.pay_month)} (net, as per salary slip${x.paid > 0 ? `, less ₹${Math.round(x.paid).toLocaleString("en-IN")} already paid` : ""}${x.held ? ", on hold" : ""})`, amount: Math.round(x.net - x.paid) }));
+    est.forEach((x) => out.push({ label: `Salary for ${monthName(x.ym)}, up to ${new Date(x.to + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })} (${x.days} paid days; estimated, final figure from the ${monthName(x.ym)} payroll)`, amount: x.net }));
+    if (!out.length && m && !ds.some((x) => x.pay_month.slice(0, 7) === m)) out.push({ label: `Salary for ${monthName(m)} (up to the last working day)`, amount: 0 });
     if (advance > 0) out.push({ label: "Less: advance outstanding", amount: -advance });
     return out;
-  }, [slips, exit, advance]);
+  }, [slips, dues, est, advance, m]);
+  // the worked-out lines replace the draft's until someone edits them
+  useEffect(() => { if (kind !== "settlement" || touched || dues === null) return; setRows(defaultRows); const dft = draftLetter("settlement", emp, exit, { rows: defaultRows, notice, settled }); setText(dft.paragraphs.join("\n\n")); }, [defaultRows]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // a fresh draft whenever the kind (or, for a notice, its dates) changes
   useEffect(() => {
@@ -55,7 +84,7 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
   }
 
   return (
-    <div className="card space-y-3" data-exit-letters>
+    <div ref={box} className="card space-y-3 scroll-mt-20" data-exit-letters>
       <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold mr-auto">Exit letters</h3>{kind && <button type="button" className="text-sm text-slate-500 underline" onClick={() => setKind(null)}>Close</button>}</div>
       <div className="flex flex-wrap gap-2">
         {KINDS.map((k) => { const why = letterBlock(k, exit, items, loginOk); return (
@@ -73,11 +102,13 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
         </div>}
         {kind === "settlement" && <div className="space-y-2">
           <div className="text-xs text-slate-500">Lines: a positive amount is payable to them, a negative one is recovered from them (advance, notice pay not served, unreturned items…).</div>
-          {rows.map((r, i) => <div key={i} className="flex gap-2">
+          {estBusy && <div className="text-xs text-slate-500">Working out the salary up to the last working day…</div>}
+          {est.length > 0 && <div className="text-xs rounded-lg bg-amber-50 text-amber-900 px-2.5 py-1.5">The salary up to the last working day is an estimate from attendance. Issue this after that month&apos;s payroll is approved to show the exact amount.</div>}
+          {rows.map((r, i) => <div key={i} className="flex gap-2" onChange={() => setTouched(true)}>
             <input className="inp flex-1" aria-label="Particulars" value={r.label} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
             <input className="inp !w-32 text-right" aria-label="Amount" inputMode="decimal" value={String(r.amount)} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amount: Number(e.target.value.replace(/[^\d.-]/g, "")) || 0 } : x)))} onBlur={redraftNet} />
-            <button type="button" className="text-xs text-red-700 underline" onClick={() => setRows(rows.filter((_, j) => j !== i))}>remove</button></div>)}
-          <div className="flex flex-wrap items-center gap-3"><button type="button" className="btn btn-sm" onClick={() => setRows([...rows, { label: "", amount: 0 }])}>+ Add line</button>
+            <button type="button" className="text-xs text-red-700 underline" onClick={() => { setTouched(true); setRows(rows.filter((_, j) => j !== i)); }}>remove</button></div>)}
+          <div className="flex flex-wrap items-center gap-3"><button type="button" className="btn btn-sm" onClick={() => { setTouched(true); setRows([...rows, { label: "", amount: 0 }]); }}>+ Add line</button>
             <span className="text-sm">Net: <b className={net < 0 ? "text-rose-700" : ""}>{net < 0 ? "(-) " : ""}{rupees(net)}</b> {net < 0 ? "recoverable from them" : "payable to them"}</span></div>
         </div>}
         <label className="block text-xs text-slate-500">Subject<input className="inp mt-1" value={subject} onChange={(e) => setSubject(e.target.value)} /></label>

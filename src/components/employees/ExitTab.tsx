@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { useRole } from "@/lib/roles";
@@ -23,6 +24,7 @@ const monthName = (iso: string) => new Date(iso.slice(0, 7) + "-01T00:00:00").to
 /** The Exit tab: record someone leaving, run the exit checklist, issue the exit letters, and keep every document issued to them (letters, salary slips, files)
  *  in one place to view and share. Admin and Operations only. */
 export default function ExitTab({ emp, onChange }: { emp: Employee; onChange: (e: Employee) => void }) {
+  const sp = useSearchParams(); const startLetter = sp.get("letter") === "settlement" ? "settlement" as const : null;   // opened from Payroll → Pay for someone who left that month
   const { admin, staff } = useRole();
   const [exits, setExits] = useState<Exit[] | null>(null); const [items, setItems] = useState<ExitItem[]>([]); const [letters, setLetters] = useState<LetterRow[]>([]);
   const [slips, setSlips] = useState<Slip[]>([]); const [docs, setDocs] = useState<Doc[]>([]); const [advance, setAdvance] = useState(0); const [missing, setMissing] = useState(false);
@@ -138,7 +140,7 @@ export default function ExitTab({ emp, onChange }: { emp: Employee; onChange: (e
       </div>}
 
       {/* letters */}
-      {!missing && (current || emp.stage === "onboarded") && <ExitLetters emp={emp} exit={current} items={items} slips={slips} advance={advance} admin={admin} loginOk={loginOk} onIssued={load} />}
+      {!missing && (current || emp.stage === "onboarded") && <ExitLetters emp={emp} exit={current} items={items} slips={slips} advance={advance} admin={admin} loginOk={loginOk} onIssued={load} initialKind={startLetter} />}
 
       {/* everything issued */}
       <div className="card space-y-4" data-issued>

@@ -103,7 +103,7 @@ export function form1Spec(x: PackData) {
     ls.forEach((l) => {
       const s = l.snapshot || {}; const daily = l.kind === "daily";
       const basic = daily ? Number(s.rate || 0) : earned(l, /^Basic salary/) && l.paid_days ? Math.round((earned(l, /^Basic salary/) / l.paid_days) * l.days_in_month) : 0;
-      rows.push([String(srOf[l.employee_id] ?? ""), s.name ?? "", s.designation ?? "", s.department ?? "", daily ? "Daily" : "Monthly", d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
+      rows.push([String(srOf[l.employee_id] ?? ""), s.name ?? "", s.designation ?? "", s.department ?? "", "Monthly",   /* wages are paid monthly, daily-wage workers included (their rate stays per day, column 9) */ d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
         `${amt(basic)}${daily ? " /day" : " /month"}`, "0.00", "0.00", "0.00", "0.00", amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net), d(paidOn(l)), ""]);
     });
   }

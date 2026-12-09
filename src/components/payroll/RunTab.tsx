@@ -11,6 +11,9 @@ type P = ReturnType<typeof usePayroll>;
 const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
 const fmtD = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" }) : "");
 
+/** Left during the month this line pays for (their last working day is in it): settled with a full and final settlement */
+const leftIn = (l: Line) => { const d = l.snapshot?.left_on as string | null | undefined; const m = (l.snapshot?.month as string | undefined) ?? ""; return !!d && !!m && d.slice(0, 7) === m; };
+
 export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: string; ym: string; today: string; projectName: string }) {
   const { admin } = useRole();   // approving, reopening and the pay-slip links stay with an Admin whatever the level
   const d = P.d!; const run = d.run; const approved = run?.status === "approved";
@@ -144,11 +147,13 @@ export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: 
       <div className="card !p-0 overflow-x-auto"><table className="w-full text-sm min-w-[52rem]" data-lines><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="text-left p-2.5">Employee</th><th className="text-left">Type</th><th className="text-right">P / ½ / A / Off</th><th className="text-right">LOP</th><th className="text-right">Gross</th><th className="text-right">Deductions</th><th className="text-right">Net</th><th className="text-left pl-3">Pay by</th><th></th></tr></thead>
         <tbody className="divide-y divide-slate-100">{shown.map((x) => { const c = (x.line.snapshot?.counts ?? {}) as Record<string, number>; const isOpen = open === x.id; return (<Fragment key={x.id}>
           <tr key={x.id} className="hover:bg-slate-50/70 cursor-pointer" onClick={() => setOpen(isOpen ? null : x.id)}>
-            <td className="p-2.5"><div className="font-medium">{x.name}</div><div className="text-xs text-slate-400">{x.emp_no ?? ""}{x.flags.length > 0 && <span className="text-amber-700"> ⚑ {x.flags.join(" · ")}</span>}</div></td>
+            <td className="p-2.5"><div className="font-medium">{x.name}{leftIn(x.line) && <span className="ml-1.5 rounded-full bg-amber-50 text-amber-800 px-1.5 py-0.5 text-[10px] font-normal align-middle">left {new Date(String(x.line.snapshot.left_on) + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>}</div><div className="text-xs text-slate-400">{x.emp_no ?? ""}{x.flags.length > 0 && <span className="text-amber-700"> ⚑ {x.flags.join(" · ")}</span>}</div></td>
             <td>{x.line.kind === "daily" ? "Daily" : "Salaried"}</td><td className="text-right tabular-nums">{c.present ?? 0} / {c.half ?? 0} / {c.absent ?? 0} / {c.off ?? 0}</td><td className="text-right tabular-nums">{x.line.kind === "salaried" ? x.line.lop_days || "–" : "–"}</td>
             <td className="text-right tabular-nums">₹{inr(x.line.gross)}</td><td className="text-right tabular-nums">₹{inr(x.line.deductions)}</td><td className="text-right tabular-nums font-medium">₹{inr(x.line.net)}</td><td className="pl-3 capitalize">{x.line.pay_mode}</td><td className="text-right pr-2 text-slate-400">{isOpen ? "▾" : "▸"}</td></tr>
           {isOpen && <tr key={x.id + "-d"} className="bg-slate-50/60"><td colSpan={9} className="p-3"><div className="fade-in grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-            <div onClick={(e) => e.stopPropagation()}><SalarySlip projectName={projectName} payMonth={monthStart(ym)} line={x.line} draft={!approved} /></div>
+            <div onClick={(e) => e.stopPropagation()}>
+              {approved && leftIn(x.line) && <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"><span className="flex-1 min-w-0">Left this month: settle with a full and final settlement (this month&apos;s net, any salary still unpaid, less the advance owed). The slip below supports it.</span><Link className="btn btn-sm btn-primary" href={`/employees/${x.id}?tab=exit&letter=settlement`}>Full &amp; final settlement</Link></div>}
+              <SalarySlip projectName={projectName} payMonth={monthStart(ym)} line={x.line} draft={!approved} /></div>
             <div className="space-y-2"><div className="text-xs font-medium text-slate-500">Adjustments for {monthName(ym)}</div>
               {adjFor(x.id).map((a) => <div key={a.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{a.kind === "off_lop" || a.kind === "rev_arrears" ? "" : a.kind === "deduction" ? "− " : "+ "}{a.label}{a.kind === "off_lop" || a.kind === "rev_arrears" ? "" : a.kind === "lop_waiver" ? ` (${a.days} days)` : ` ₹${inr(a.amount)}`}{a.reason ? <span className="text-xs text-slate-400"> · {a.reason}</span> : null}</span>{!approved && <button className="text-xs text-red-700 underline" onClick={(e) => { e.stopPropagation(); voidAdj(a.id); }}>Void</button>}</div>)}
               {!adjFor(x.id).length && <div className="text-xs text-slate-400">None.</div>}
