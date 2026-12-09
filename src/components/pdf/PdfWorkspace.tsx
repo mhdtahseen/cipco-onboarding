@@ -24,7 +24,7 @@ const TILES: [Intent, string, string, string][] = [
   ["merge", "🗂", "Merge or organise", "Join PDFs and photos, reorder, delete pages"],
   ["compress", "🗜", "Make it smaller", "Under a size limit for a portal or WhatsApp"],
   ["sign", "✍️", "Fill & sign", "Text, date, signature, seal"],
-  ["redact", "⬛", "Black out details", "Hide numbers for good"],
+  ["redact", "⬛", "Redact", "Hide numbers and details for good"],
   ["scan", "📄", "Scan to PDF", "Photos of papers, cropped and cleaned"],
   ["unlock", "🔓", "Unlock a PDF", "Save a copy without the password"],
   ["passport", "🧑", "Passport photo", "3.5 × 4.5 cm, single or a print sheet"],
@@ -186,7 +186,7 @@ export default function PdfWorkspace() {
           </div>
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
             <B icon="✍️" label="Fill & sign" onClick={() => setMode({ kind: "sign", startId: one?.id ?? picked[0]?.id })} />
-            <B icon="⬛" label="Black out" onClick={() => setMode({ kind: "redact", startId: one?.id ?? picked[0]?.id })} />
+            <B icon="⬛" label="Redact" onClick={() => setMode({ kind: "redact", startId: one?.id ?? picked[0]?.id })} />
             <B icon="🪪" label="ID card on one page" onClick={() => void idCard()} disabled={targets.length > 2} title={targets.length > 2 ? "Tick the front and the back (one or two pages)" : "Front above back, true card size, on one A4 page"} />
             <span className="text-xs text-slate-400 sm:ml-2">From {one ? "this page" : "one ticked page"}:</span>
             <B icon="🧑" label="Passport photo" onClick={() => void photo("passport")} disabled={!one} />

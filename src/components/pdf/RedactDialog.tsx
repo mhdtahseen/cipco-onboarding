@@ -6,8 +6,8 @@ import { filesToPages, type Page } from "@/lib/scan/pages";
 import { pagesToPdfUnder } from "@/lib/scan/build";
 import { baseName } from "@/lib/scan/image";
 
-// Black out details on a file before it is uploaded (e.g. other entries on a bank statement given as a payment proof), or on one already
-// uploaded. Opens the file's pages in the PDF tool's Black out; Save gives back a PDF with the blacked-out pages redrawn as pictures (what was
+// Redact (black out) details on a file before it is uploaded (e.g. other entries on a bank statement given as a payment proof), or on one already
+// uploaded. Opens the file's pages in the PDF tool's Redact; Save gives back a PDF with the blacked-out pages redrawn as pictures (what was
 // under the boxes is gone), the other pages as they were. With nothing blacked out, the original file comes back unchanged.
 const MAX = 9.5 * 1024 * 1024;   // the upload limit is 10 MB
 

@@ -10,7 +10,7 @@ type Box = { x: number; y: number; w: number; h: number };
 let n = 0; const iid = () => `m${n++}`;
 const SIG_KEY = "cipco_pdf_signature";   // the last signature used, kept on this device only
 
-// Fill & sign (text, today's date, a signature, a seal or picture: drag to place, drag the corner handle to resize) and Black out (drag boxes over
+// Fill & sign (text, today's date, a signature, a seal or picture: drag to place, drag the corner handle to resize) and Redact (drag boxes over
 // what must not be seen). Opened from the PDF workspace on its pages. Changes are put on the page when you move to another page or press Done:
 // the page is redrawn with them, so blacked-out text is really gone, not just covered. Zoom: − / + / Fit, Ctrl (⌘) + scroll, or pinch; zoomed in, the
 // page scrolls in its box (two fingers move it on a phone).
@@ -103,7 +103,7 @@ export default function MarkupTool({ mode, pages, setPages, startId, onClose, do
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold sm:mr-auto">{mode === "sign" ? "Fill & sign" : "Black out"} · page {idx + 1} of {pages.length}</h2>
+      <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold sm:mr-auto">{mode === "sign" ? "Fill & sign" : "Redact"} · page {idx + 1} of {pages.length}</h2>
         {onCancel && <button type="button" className="btn" onClick={onCancel}>Cancel</button>}
         <button type="button" className="btn btn-primary" onClick={() => { commit(); onClose(); }}>{doneLabel}</button></div>
       {pages.length > 1 && <div className="flex gap-2 overflow-x-auto pb-1">{pages.map((p, i) => <button key={p.id} type="button" onClick={() => go(p.id)} aria-label={`Page ${i + 1}`} className={`shrink-0 rounded-lg border p-1 ${p.id === pid ? "border-blue-500 ring-1 ring-blue-500" : "border-slate-200"}`}><img src={p.thumb} alt="" className="h-16" style={{ transform: `rotate(${p.rotation}deg)` }} /><div className="text-[10px] text-slate-500">{i + 1}</div></button>)}</div>}

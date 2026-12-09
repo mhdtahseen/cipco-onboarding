@@ -5,6 +5,7 @@ import { prepareUpload } from "@/lib/compress";
 import { CAN_NA, ITEMS, PF_PARTS, monthLabel, monthShort, periodLabel, type FileItem, type ItemKey, type ItemState } from "@/lib/compliance";
 import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 import RedactDialog from "@/components/pdf/RedactDialog";
+import { openViewer } from "@/lib/viewer";
 
 // The compliance pack of one bill: the 12 items the client's HR asks for, for the salary months the bill covers (see src/lib/compliance.ts).
 // Generated items open as PDFs; proofs are uploaded here; an item can be marked not applicable with a reason. The bill is issued only with the pack
@@ -21,7 +22,7 @@ const ym = (m: string | null) => (m ? m.slice(0, 7) : "");
 
 export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceId: string; seal: boolean; onChange: (p: PackSummary | null) => void }) {
   const [r, setR] = useState<Res | null>(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(""); const [dlg, setDlg] = useState<PromptSpec | null>(null);
-  // a payment proof (a bank statement) opens in Black out before it is uploaded; an uploaded one can be opened again and replaced
+  // a payment proof (a bank statement) opens in Redact before it is uploaded; an uploaded one can be opened again and replaced
   const [redact, setRedact] = useState<{ item: FileItem; month: string | null; file: File; replace?: PFile } | null>(null);
   const ask = (s: Omit<PromptSpec, "resolve">) => new Promise<string | null>((res) => setDlg({ ...s, resolve: (x) => { setDlg(null); res(x); } }));
   const load = useCallback(async () => {
@@ -57,7 +58,8 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
   async function editFile(f: PFile) {
     setErr(""); setBusy(`edit|${f.id}`);
     try {
-      const res = await fetch(view(f.path)); if (!res.ok) throw new Error("Could not open the file.");
+      // the bytes through the route first (same site); a file over ~4.4 MB is refused there (413), so then the stored copy's own link
+      let res = await fetch(`${view(f.path)}&raw=1`); if (res.status === 413) res = await fetch(view(f.path)); if (!res.ok) throw new Error("Could not open the file.");
       const b = await res.blob(); setRedact({ item: f.item, month: f.month, file: new File([b], f.name || "file.pdf", { type: b.type }), replace: f });
     } catch (e) { setErr((e as Error).message); } finally { setBusy(""); }
   }
@@ -69,13 +71,16 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
   async function undoNa(k: ItemKey) { const na = { ...(pack.na || {}) }; delete na[k]; const { error } = await supabase().from("compliance_packs").update({ na }).eq("id", pack.id); if (error) setErr(error.message); else load(); }
 
   const blackOut = (item: FileItem) => item === "payment_proof";
+  /** Opens a file in the viewer, with the other files of the same item (every month) to step through. */
+  const show = (f: PFile) => { const list = files.filter((x) => x.item === f.item).sort((a, b) => (a.month ?? "").localeCompare(b.month ?? "")); openViewer(list.map((x) => ({ src: view(x.path), name: `${x.month ? `${monthShort(x.month)} · ` : ""}${x.name || "file"}` })), Math.max(0, list.findIndex((x) => x.id === f.id))); };
   const upBtn = (item: FileItem, month: string | null, label = "Upload") => (
     <label className="btn btn-sm cursor-pointer">{busy === `${item}|${month}` ? "Uploading…" : label}
       <input type="file" className="hidden" accept="image/*,.pdf" disabled={!!busy} {...(blackOut(item) ? { "data-scan": "off" } : {})}
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; if (blackOut(item)) setRedact({ item, month, file: f }); else upload(item, month, f); }} /></label>);
   const fileChips = (item: FileItem, month: string | null) => files.filter((f) => f.item === item && (month === null ? !f.month : f.month === month)).map((f) => (
-    <span key={f.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs"><a className="underline max-w-[11rem] truncate" href={view(f.path)} target="_blank" rel="noreferrer">{f.name || "file"}</a>
-      {blackOut(item) && <button type="button" className="text-blue-700 hover:underline disabled:opacity-50" disabled={!!busy} title="Black out details and replace this file" onClick={() => editFile(f)}>{busy === `edit|${f.id}` ? "Opening…" : "Black out"}</button>}
+    <span key={f.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs"><a className="underline max-w-[11rem] truncate" href={view(f.path)} onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); show(f); }}>{f.name || "file"}</a>
+      <button type="button" className="text-blue-700 hover:underline" onClick={() => show(f)}>View</button>
+      {blackOut(item) && <button type="button" className="text-blue-700 hover:underline disabled:opacity-50" disabled={!!busy} title="Hide details on this file and replace it" onClick={() => editFile(f)}>{busy === `edit|${f.id}` ? "Opening…" : "Redact"}</button>}
       <button type="button" className="text-slate-400 hover:text-red-700" aria-label={`Remove ${f.name}`} onClick={() => remove(f)}>✕</button></span>));
   const fromPayroll = (kind: string, m: string) => r.statutory.filter((s) => s.kind === kind && s.pay_month === m).map((s, i) => <span key={i} className="text-xs text-green-700">✓ from Payroll → Statutory{s.challan_no ? ` (${s.challan_no})` : ""}</span>);
 
