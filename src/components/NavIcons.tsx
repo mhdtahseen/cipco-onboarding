@@ -1,6 +1,6 @@
 import type { IconName } from "@/lib/nav";
 
-export type AnyIcon = IconName | "menu" | "x" | "chevron-left" | "chevron-right" | "chevron-down" | "logout" | "grid" | "phone" | "chat" | "download" | "more" | "eye" | "eye-off" | "copy" | "arrow-up" | "arrow-down";
+export type AnyIcon = IconName | "menu" | "x" | "chevron-left" | "chevron-right" | "chevron-down" | "logout" | "grid" | "phone" | "chat" | "download" | "more" | "eye" | "eye-off" | "copy" | "arrow-up" | "arrow-down" | "bell";
 const P: Record<AnyIcon, React.ReactNode> = {
   users: <><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>,
   "user-plus": <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M19 8v6M22 11h-6" /></>,
@@ -28,6 +28,7 @@ const P: Record<AnyIcon, React.ReactNode> = {
   pin: <><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" /><circle cx="12" cy="10" r="2.5" /></>,
   bed: <><path d="M3 20V6" /><path d="M3 12h18v8" /><path d="M21 12V9a2 2 0 00-2-2h-8v5" /><circle cx="7" cy="9" r="1.5" /></>,
   utensils: <><path d="M4 3v7a2 2 0 002 2h1v9" /><path d="M7 3v6" /><path d="M10 3v7a2 2 0 01-2 2" /><path d="M17 3c-2 1.5-3 4-3 7 0 1.5 1 2.500 2 2.500h1V21" /></>,
+  bell: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>,
   truck: <><path d="M1 3h15v13H1z" /><path d="M16 8h4l3 3v5h-7z" /><circle cx="5.5" cy="18.5" r="2.5" /><circle cx="18.5" cy="18.5" r="2.5" /></>,
   phone: <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" />,
   chat: <path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.9-.9L3 21l1.9-5.6a8.5 8.5 0 1 1 16.1-3.9z" />,

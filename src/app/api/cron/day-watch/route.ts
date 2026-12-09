@@ -22,7 +22,8 @@ export async function POST(req: NextRequest) {
   // at any hour: the logins of people whose last working day is over are disabled (src/lib/loginAccess.ts), so this runs just after midnight
   const leavers = await disableLeavers(db);
   if (leavers.failed.length) console.error("day-watch: could not disable", leavers.failed);
-  await db.rpc("usage_prune").then(() => {}, () => {});   // app activity older than a month is deleted (2026-11-usage-activity.sql)
+  await db.rpc("usage_prune").then(() => {}, () => {});
+  await db.rpc("notif_prune").then(() => {}, () => {});   // read notifications older than 90 days (2026-12-notifications.sql)   // app activity older than a month is deleted (2026-11-usage-activity.sql)
   // from 08:30 (not Sundays): bills authorized for the JSL portal and not sent go out one at a time (src/lib/jslAuto.ts; the database checks the time)
   const jsl = await jslAutoSend(db).catch((e) => ({ error: (e as Error).message }));
   if ("error" in jsl) console.error("day-watch: JSL automatic send", jsl.error);

@@ -103,6 +103,7 @@ export function canAccess(role: string, path: string, method = "GET"): boolean {
   if (path === "/no-access") return true;
   if (role === "none") return false;
   if (path === "/api/usage/beat" || path === "/api/usage/event") return true;   // the app's own activity signal, sent by everyone signed in (2026-11-usage-activity.sql)
+  if (path === "/notifications" || path === "/api/notifications/test") return true;   // everyone's own updates (2026-12-notifications.sql)
   const co = companyRule(path, role); if (co !== null) return co;
   const item = itemFor(path);
   // a Viewer reads only: the menu pages above, and data routes (documents, PDFs, exports) when they are asked for with GET. Every route that saves or sends something is POST and is refused.
@@ -116,6 +117,7 @@ export function canAccessWith(role: string, path: string, method: string, m: Mat
   if (role === "admin" || path === "/no-access") return true;
   if (role === "none") return false;
   if (path === "/api/usage/beat" || path === "/api/usage/event") return true;   // the app's own activity signal, sent by everyone signed in
+  if (path === "/notifications" || path === "/api/notifications/test") return true;   // everyone's own updates (2026-12-notifications.sql)
   const co = companyRule(path, role); if (co !== null) return co;
   const write = !(method === "GET" || method === "HEAD");
   const item = itemFor(path);

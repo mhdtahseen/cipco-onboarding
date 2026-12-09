@@ -14,7 +14,9 @@ export const setWriteLevel = (l: WriteLevel) => { level = l; };
 const effective = (): WriteLevel => (viewer ? "view" : level);
 export const VIEW_ONLY_MESSAGE = "You have view-only access, so nothing can be changed.";
 const message = (l: WriteLevel) => (l === "view" ? VIEW_ONLY_MESSAGE : l === "create" ? "You can add new entries here but not change or remove existing ones." : "You can add and change entries here but not delete them.");
-const READ_RPCS = new Set(["attendance_roster", "day_readiness", "is_admin", "is_staff", "is_viewer", "can_attend", "can_see", "relogin_before", "perm_level", "save_push_subscription"]);
+const READ_RPCS = new Set(["attendance_roster", "day_readiness", "is_admin", "is_staff", "is_viewer", "can_attend", "can_see", "relogin_before", "perm_level", "save_push_subscription", "notif_mark_all"]);
+// a person's own notifications and their settings: marking read and choosing what to get is theirs on any screen and at any level (2026-12-notifications.sql)
+const PERSONAL = new Set(["notifications", "notification_prefs"]);
 const refused = (l: WriteLevel): any => new Proxy(function () { /* chainable stand-in for a query that was never sent */ }, {
   get: (_t, k) => (k === "then" ? (res: any, rej: any) => Promise.resolve({ data: null, error: { message: message(l), code: "view_only" }, count: null, status: 403, statusText: "not allowed" }).then(res, rej) : () => refused(l)),
   apply: () => refused(l),
@@ -26,7 +28,7 @@ export const guard = <T extends object>(client: T): T => new Proxy(client, {
     const value = (target as any)[key];
     if (key === "rpc") return (name: string, ...args: unknown[]) => { const l = effective(); return l === "view" && !READ_RPCS.has(name) ? refused(l) : isPractice() && practiceRpc(name) ? practiceRpcResult() : value.call(target, name, ...args); };
     // Practice mode: what the person's level allows is kept in the browser instead of being sent (lib/supabase/practice.ts); what it doesn't allow is refused as usual
-    if (key === "from") return (table: string) => new Proxy(value.call(target, table), { get(q, qk) { const v = (q as any)[qk]; const l = effective(); if (BLOCKED[l].includes(qk as string)) return () => refused(l);
+    if (key === "from") return (table: string) => PERSONAL.has(table) ? value.call(target, table) : new Proxy(value.call(target, table), { get(q, qk) { const v = (q as any)[qk]; const l = effective(); if (BLOCKED[l].includes(qk as string)) return () => refused(l);
       if (isPractice() && WRITES.includes(qk as string)) return (payload: unknown, opts: unknown) => practiceWrite(target, table, qk as any, payload, opts);
       if (isPractice() && qk === "select") return (...a: unknown[]) => practiceRead(table, v.apply(q, a));
       return typeof v === "function" ? v.bind(q) : v; } });

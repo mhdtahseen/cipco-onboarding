@@ -1,4 +1,5 @@
 "use client";
+import NotificationBell from "./NotificationBell";
 import { usageEvent, useUsageBeacon } from "@/lib/usageBeacon";
 import Logo from "./Logo";
 import Link from "next/link";
@@ -186,6 +187,7 @@ function Shell({ path, children }: { path: string; children: React.ReactNode }) 
           {!minimal && <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu" className="md:hidden h-11 w-11 -ml-1 grid place-items-center rounded-lg text-slate-600 hover:bg-slate-100 touch-manipulation"><Icon name="menu" /></button>}
           <Link href="/" aria-label="CIPCO home" className={`shrink-0 items-center gap-2 ${minimal ? "flex" : "hidden"}`}><Logo className="h-7 w-auto" /></Link>
           <div className="min-w-0 flex-1 truncate text-sm">{crumb}</div>
+          <NotificationBell />
           <Account email={email} name={name} role={role} />
         </header>
         {practice && <div role="status" data-practice className="print:hidden sticky top-14 z-10 bg-amber-100 border-b border-amber-200 text-amber-950 text-xs sm:text-sm px-4 py-2 text-center">🧪 <b>Practice mode</b>: try anything you like. Nothing you change is saved, sent or uploaded. Refresh the page to start again.</div>}
