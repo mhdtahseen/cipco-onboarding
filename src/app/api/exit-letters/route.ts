@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
   const subject = String(b.subject || "").trim().slice(0, 140);
   if (!subject || !paragraphs.length) return NextResponse.json({ error: "The letter is empty." }, { status: 400 });
   if (paragraphs.some((p) => /\[(describe|date)[^\]]*\]/i.test(p)) && !b.preview) return NextResponse.json({ error: "Replace the text in [square brackets] before issuing." }, { status: 400 });
-  const rows = kind === "settlement" ? (b.rows || []).map((r) => ({ label: String(r.label || "").trim().slice(0, 90), amount: Math.round((Number(r.amount) || 0) * 100) / 100 })).filter((r) => r.label).slice(0, 15) : null;
+  const rows = kind === "settlement" ? (b.rows || []).map((r) => ({ label: String(r.label || "").replace(/\s+/g, " ").trim().slice(0, 300), amount: Math.round((Number(r.amount) || 0) * 100) / 100 })).filter((r) => r.label).slice(0, 15) : null;
   if (kind === "settlement" && !rows?.length) return NextResponse.json({ error: "Add at least one line to the statement." }, { status: 400 });
 
   const { data: e } = await sb.from("employees").select("*").eq("id", b.employee_id).maybeSingle(); if (!e) return NextResponse.json({ error: "Employee not found." }, { status: 404 });
