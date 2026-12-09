@@ -45,7 +45,7 @@ export async function loadDashboard(sb: SupabaseClient): Promise<Dash> {
   const warnings: string[] = [];
   const safe = async <T,>(label: string, f: () => Promise<T>, empty: T): Promise<T> => { try { return await f(); } catch (e) { warnings.push(`${label}: ${(e as Error).message}`); return empty; } };
 
-  const [projects, snap, attRows, emps, edocs, due, exps, cats, runs, bills, inv, cdocs, sessions, roles, subs, rentals] = await Promise.all([
+  const [projects, snap, attRows, emps, edocs, due, exps, cats, runs, bills, inv, cdocs, sessions, roles, subs, rentals, joiners] = await Promise.all([
     safe("Projects", () => all(() => sb.from("projects").select("id, name, status").eq("status", "active").order("name")), [] as Any[]),
     safe("Today at the sites", async () => { const { data, error } = await adminClient().rpc("day_watch_snapshot", { p_date: today }); if (error) throw new Error(error.message); return data as Snapshot; }, null as Snapshot | null),
     safe("Attendance", () => all(() => sb.from("attendance").select("work_date, status, project_id").gte("work_date", addDays(today, -29)).lte("work_date", today)), [] as Any[]),
@@ -62,6 +62,8 @@ export async function loadDashboard(sb: SupabaseClient): Promise<Dash> {
     safe("Users", () => all(() => sb.from("user_roles").select("user_id, role")), [] as Any[]),
     safe("Phones", () => all(() => adminClient().from("push_subscriptions").select("user_id")), [] as Any[]),
     loadRentalBook(sb),   // rented items: before the migrations, simply no alerts
+    // new joiners from the sites who filled in their details, for the Admin to approve (on their employee page); 0 before the new-joiners migration
+    Promise.resolve(sb.from("form_invites").select("id", { count: "exact", head: true }).in("source", ["supervisor", "site_link"]).is("decided_at", null).in("status", ["submitted", "applied"])).then((r) => (r.error ? 0 : r.count ?? 0), () => 0),
   ]);
 
   const pname = new Map(projects.map((p) => [p.id, p.name as string]));
@@ -134,6 +136,7 @@ export async function loadDashboard(sb: SupabaseClient): Promise<Dash> {
     rs.forEach((r) => { const dep = depositState(r, r.terms);
       if (dep.toCollect > 0 && r.returned_on) alerts.push({ level: "warn", p: r.project_id, href: "/site-supplies", text: `${vname}: deposit ${inr(dep.toCollect)} to collect (items returned ${r.returned_on.slice(8)}/${r.returned_on.slice(5, 7)})` }); });
   });
+  if (joiners) alerts.push({ level: "warn", text: `${plural(joiners, "new joiner")} from the sites waiting for your approval`, href: "/employees?site=1" });
   if (docsMissing.length) alerts.push({ level: "info", text: `${plural(docsMissing.length, "Aadhaar, PAN or bank document")} missing for people on the rolls`, href: "/employees" });
   const rank = { bad: 0, warn: 1, info: 2 }; alerts.sort((a, b) => rank[a.level] - rank[b.level]);
 

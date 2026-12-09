@@ -7,7 +7,10 @@ import { fmtShort, idleDays, initials, joinInfo, telHref, waHref, type ExitSumma
 import { EXIT_TYPE, ITEMS, type ExitType } from "@/lib/offboarding";
 import { Icon } from "../NavIcons";
 
-type Common = { rows: ListRow[]; pile: Pile; sel: string[]; setSel: (s: string[]) => void; docs: Record<string, number>; exits: Record<string, ExitSummary>; loading: boolean; empty: string; emptyAction?: React.ReactNode };
+type Common = { rows: ListRow[]; pile: Pile; sel: string[]; setSel: (s: string[]) => void; docs: Record<string, number>; exits: Record<string, ExitSummary>; loading: boolean; empty: string; emptyAction?: React.ReactNode; site?: Record<string, SiteState> };
+/** A joiner added from a site, not decided yet: "waiting" = filled in, for the Admin to approve; "link" = their form is not filled in yet. */
+export type SiteState = "waiting" | "link";
+const SiteTag = ({ s }: { s?: SiteState }) => (s ? <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${s === "waiting" ? "bg-sky-100 text-sky-900" : "bg-slate-100 text-slate-600"}`} title={s === "waiting" ? "Added from a site; filled in and waiting for your approval" : "Added from a site; their form is not filled in yet"}>{s === "waiting" ? "From site · to approve" : "From site"}</span> : null);
 
 /** How someone left, and where their exit stands. */
 function ExitBadges({ x }: { x?: ExitSummary }) {
@@ -45,7 +48,7 @@ function Skeleton({ table }: { table?: boolean }) {
     : <div key={i} className="card !p-3"><div className="skeleton h-4 w-2/3 mb-2" /><div className="skeleton h-3 w-1/2" /></div>)}</>;
 }
 
-export function EmployeeCards({ rows, pile, sel, setSel, docs, exits, loading, empty, emptyAction }: Common) {
+export function EmployeeCards({ rows, pile, sel, setSel, docs, exits, loading, empty, emptyAction, site }: Common) {
   const toggle = (id: string, on: boolean) => setSel(on ? [...sel, id] : sel.filter((x) => x !== id));
   return (
     <div className="md:hidden space-y-2">
@@ -57,7 +60,7 @@ export function EmployeeCards({ rows, pile, sel, setSel, docs, exits, loading, e
           <Link href={`/employees/${r.id}`} className="flex-1 min-w-0 flex gap-3">
             <Avatar name={r.full_name} />
             <span className="min-w-0 flex-1">
-              <span className="flex items-start gap-2"><span className="font-semibold text-blue-800 truncate">{r.full_name}</span>{pile !== "rejected" && pile !== "offboarded" && <span className="pill ml-auto">{stageLabel(r.stage)}</span>}</span>
+              <span className="flex items-start gap-2"><span className="font-semibold text-blue-800 truncate">{r.full_name}</span><SiteTag s={site?.[r.id]} />{pile !== "rejected" && pile !== "offboarded" && <span className="pill ml-auto">{stageLabel(r.stage)}</span>}</span>
               <span className="block text-sm text-slate-600 truncate">{[r.designation, r.department].filter(Boolean).join(" · ") || "—"}</span>
               <span className="block text-xs text-slate-500 truncate">{[r.project, r.site_location].filter(Boolean).join(" · ")}</span>
               {pile === "rejected" && <span className="block text-xs text-red-800 mt-1">{r.closed_reason} · at {stageLabel(r.closed_stage)}</span>}
@@ -72,7 +75,7 @@ export function EmployeeCards({ rows, pile, sel, setSel, docs, exits, loading, e
   );
 }
 
-export function EmployeeTable({ rows, pile, sel, setSel, docs, exits, loading, empty, emptyAction, sort, dir, onSort }: Common & { sort: SortKey; dir: "asc" | "desc"; onSort: (k: SortKey) => void }) {
+export function EmployeeTable({ rows, pile, sel, setSel, docs, exits, loading, empty, emptyAction, sort, dir, onSort, site }: Common & { sort: SortKey; dir: "asc" | "desc"; onSort: (k: SortKey) => void }) {
   const router = useRouter();
   const toggle = (id: string, on: boolean) => setSel(on ? [...sel, id] : sel.filter((x) => x !== id));
   const Th = ({ k, children }: { k: SortKey; children: React.ReactNode }) => (
@@ -97,7 +100,7 @@ export function EmployeeTable({ rows, pile, sel, setSel, docs, exits, loading, e
           {rows.map((r) => { const j = pile === "process" ? joinInfo(r) : null; const idle = pile === "process" ? idleDays(r) : null; return (
             <tr key={r.id} className="fade border-t border-slate-100 hover:bg-slate-50 cursor-pointer" onClick={() => router.push(`/employees/${r.id}`)}>
               <td className="p-3" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${r.full_name}`} checked={sel.includes(r.id)} onChange={(e) => toggle(r.id, e.target.checked)} /></td>
-              <td className="p-3"><div className="flex items-center gap-3"><Avatar name={r.full_name} /><div className="min-w-0"><Link className="font-medium text-blue-800 hover:underline" href={`/employees/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.full_name}</Link><div className="text-xs text-slate-500">{r.emp_no}</div></div></div></td>
+              <td className="p-3"><div className="flex items-center gap-3"><Avatar name={r.full_name} /><div className="min-w-0"><Link className="font-medium text-blue-800 hover:underline" href={`/employees/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.full_name}</Link>{site?.[r.id] && <> <SiteTag s={site[r.id]} /></>}<div className="text-xs text-slate-500">{r.emp_no}</div></div></div></td>
               <td className="p-3">{r.designation}<div className="text-xs text-slate-500">{r.department}</div></td>
               <td className="p-3">{r.project}<div className="text-xs text-slate-500">{r.site_location}</div></td>
               {pile === "offboarded" ? <><td className="p-3 whitespace-nowrap text-xs">{fmtShort(r.join_date, true)} –<div className="text-sm">{fmtShort(r.left_on, true)}</div></td><td className="p-3"><ExitBadges x={exits[r.id]} /></td></>

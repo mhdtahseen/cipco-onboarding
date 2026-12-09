@@ -3,7 +3,7 @@
 // Pure data + helpers (no React), so the server-side route guard can import it too.
 import { apiModuleOf, levelRank, levelIn, openLevel, type Matrix } from "./permissions";
 export type NavRole = "admin" | "staff" | "site_engineer" | "supervisor" | "attendance" | "viewer";   // "attendance" = the old name for Supervisor, kept so the app still works before the migration renames it
-export type IconName = "chart" | "users" | "user-check" | "crane" | "calculator" | "book" | "mail" | "quote" | "gear" | "user-cog" | "building" | "truck" | "utensils" | "bed" | "wallet" | "pin" | "wheelbarrow" | "box" | "rupee-down" | "receipt" | "clipboard-list" | "hard-hat" | "wrench" | "key" | "file";
+export type IconName = "chart" | "users" | "user-check" | "user-plus" | "crane" | "calculator" | "book" | "mail" | "quote" | "gear" | "user-cog" | "building" | "truck" | "utensils" | "bed" | "wallet" | "pin" | "wheelbarrow" | "box" | "rupee-down" | "receipt" | "clipboard-list" | "hard-hat" | "wrench" | "key" | "file";
 export type NavItem = {
   href: string;            // where the link goes
   label: string;
@@ -11,6 +11,7 @@ export type NavItem = {
   section: string;         // heading in the sidebar (see NAV_SECTIONS for the order)
   roles: NavRole[];        // who sees it AND who may open it (admin may always open everything)
   paths: string[];         // addresses that belong to this item; "/" matches only the home page, others match themselves and anything under them
+  adminMenu?: false;       // kept off the Admin's menu (the Admin can still open it): a page for the sites whose Admin side lives elsewhere
   module?: string;         // the permission module this page belongs to (see permissions.ts); pages without one follow `roles`
   bar?: boolean | NavRole[];   // also shown on the phone's bottom bar (the first four that a role can see): true for every role, or only for the listed roles
 };
@@ -25,7 +26,7 @@ const CONSUMABLES_BAR: NavRole[] = SITE_ROLES_GET_CONSUMABLES ? ["site_engineer"
 
 export const NAV: NavItem[] = [
   { href: "/attendance", label: "Attendance", icon: "user-check", section: "People", module: "attendance", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/attendance"], bar: true },
-  { href: "/joiners", label: "New joiners", icon: "user-check", section: "People", module: "joiners", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/joiners"] },
+  { href: "/joiners", label: "New joiners", icon: "user-plus", adminMenu: false, section: "People", module: "joiners", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/joiners"] },
   { href: "/employees", label: "Employees", icon: "users", section: "People", module: "employees", roles: ["admin", "staff", "viewer"], paths: ["/employees"], bar: true },
   { href: "/payroll", label: "Payroll", icon: "wallet", section: "People", module: "payroll", roles: ["admin", "viewer"], paths: ["/payroll"] },
   { href: "/projects", label: "Projects", icon: "crane", section: "Operations", module: "projects", roles: ["admin", "staff", "viewer"], paths: ["/projects"], bar: true },
@@ -56,7 +57,7 @@ export const NAV: NavItem[] = [
 const matches = (path: string, p: string) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/"));
 export const itemFor = (path: string) => NAV.find((i) => i.paths.some((p) => matches(path, p)));
 /** The menu for a role under the permission matrix (null = the built-in defaults): a page shows when the role can open its module; pages with no module follow `roles`. */
-export const visibleItemsWith = (role: string | null | undefined, m: Matrix | null) => NAV.filter((i) => !!role && (role === "admin" || (i.module ? levelRank(openLevel(role, m, i.module)) > 0 : i.roles.includes(role as NavRole))));
+export const visibleItemsWith = (role: string | null | undefined, m: Matrix | null) => NAV.filter((i) => !!role && (role === "admin" ? i.adminMenu !== false : (i.module ? levelRank(openLevel(role, m, i.module)) > 0 : i.roles.includes(role as NavRole))));
 export const visibleItems = (role: string | null | undefined) => NAV.filter((i) => !!role && i.roles.includes(role as NavRole));
 /** When this login session began, in ms: the latest sign-in time recorded in the token ("amr"), which stays the same when the token is quietly renewed,
  *  else the token's own issue time. null when the token says neither. Used to sign out everyone who signed in before a chosen moment. */

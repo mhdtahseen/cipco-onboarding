@@ -15,6 +15,7 @@ import { swrDrop } from "@/lib/swr";
 import { ActivityTab, PayTab } from "@/components/EmployeeWorkTabs";
 import ExitTab from "@/components/employees/ExitTab";
 import SalaryTab from "@/components/employees/SalaryTab";
+import JoinerCard, { loadJoinerInvite, type JoinerInvite } from "@/components/employees/JoinerCard";
 import { useRole } from "@/lib/roles";
 import { istToday } from "@/lib/attendance";
 import { Icon } from "@/components/NavIcons";
@@ -44,14 +45,19 @@ function EmployeeScreen() {
   const touched = useRef(false); const firstDocs = useRef<number | null>(null);
   const setEmp = useCallback((e: Employee) => { touched.current = true; setEmp0(e); }, []);
   useEffect(() => () => { if (touched.current) swrDrop("employees"); }, []);
-  useEffect(() => { if (isNew) return; (async () => {
-    const { data, error } = await supabase().from("employees").select("*").eq("id", id).maybeSingle();
+  // a joiner added from a site: approved here (JoinerCard), not with the self-fill card's "Apply"
+  const [joiner, setJoiner] = useState<JoinerInvite | null | undefined>(undefined);
+  const loadEmp = useCallback(async () => {
+    if (isNew) return;
+    const [{ data, error }, inv] = await Promise.all([supabase().from("employees").select("*").eq("id", id).maybeSingle(), loadJoinerInvite(id)]);
     if (error) setErr(error.message); else if (!data) setMissing(true); else setEmp0(data as Employee);
-  })(); }, [id, isNew]);
+    setJoiner(inv);
+  }, [id, isNew]);
+  useEffect(() => { loadEmp(); }, [loadEmp]);
   const loadCounts = useCallback(async () => {
     if (isNew) return; const sb = supabase();
     const [d, l, x, f] = await Promise.all([sb.from("employee_documents").select("status, doc_type").eq("employee_id", id).neq("doc_type", "resume"), sb.from("letters").select("id", { count: "exact", head: true }).eq("employee_id", id).in("kind", ["offer", "appointment"]), sb.from("employee_exits").select("id", { count: "exact", head: true }).eq("employee_id", id),
-      sb.from("form_invites").select("id", { count: "exact", head: true }).eq("employee_id", id).eq("status", "submitted")]);
+      sb.from("form_invites").select("id", { count: "exact", head: true }).eq("employee_id", id).eq("status", "submitted").not("source", "in", "(supervisor,site_link)")]);
     const docsN = (d.data || []).filter((x: any) => x.status === "verified" || x.status === "received").length;
     if (firstDocs.current === null) firstDocs.current = docsN; else if (docsN !== firstDocs.current) touched.current = true;   // the list shows this count
     // submitted: the candidate has filled in their self-fill link and nobody has applied it yet (applying sets the invite to "applied", and onApplied reloads this)
@@ -90,6 +96,7 @@ function EmployeeScreen() {
           {emp.email ? <a className="btn" href={`mailto:${emp.email}`} aria-label={`Email ${emp.full_name}`}><Icon name="mail" className="h-4 w-4" /><span className="hidden sm:inline">Email</span></a> : null}
         </div>
       </div>
+      {joiner && <JoinerCard emp={emp} invite={joiner} onChanged={() => { touched.current = true; loadEmp(); setDocsKey((k) => k + 1); }} />}
       <PipelineBar emp={emp} onChange={setEmp} />
       <div>
         <div className="space-y-4 min-w-0">
@@ -108,7 +115,7 @@ function EmployeeScreen() {
           </div>
         </div>
       </div>
-      <CandidatePanel emp={emp} onChange={setEmp} open={panel} onClose={() => setPanel(false)} showInvite={!onboarded && !rejected} onApplied={() => setDocsKey((k) => k + 1)} />
+      <CandidatePanel emp={emp} onChange={setEmp} open={panel} onClose={() => setPanel(false)} showInvite={!onboarded && !rejected && !joiner} onApplied={() => setDocsKey((k) => k + 1)} />
     </div>
   );
 }

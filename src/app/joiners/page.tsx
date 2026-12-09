@@ -1,31 +1,27 @@
 "use client";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import QRCode from "qrcode";
 import { supabase } from "@/lib/supabase/client";
 import { useRole } from "@/lib/roles";
 import { usePerms } from "@/lib/perms";
 import { istToday } from "@/lib/attendance";
-import { FIELD_GROUPS, PCC_GROUP } from "@/lib/fields";
 import { PageLoader } from "@/components/Loader";
 
 // New joiners (2026-12-new-joiners.sql). Supervisors and Site Engineers add the people joining their site and share the self-fill link
 // from their phone; or switch on the site's joining link and show its QR. They only ever see names and where each joiner is: what the joiner
-// fills in goes to the office. The Admin reviews and approves; an approved joiner goes on the site's attendance from their joining date.
+// fills in goes to the office. The Admin reviews and approves on the joiner's employee page (Employees → From site); an approved joiner goes on the site's attendance from their joining date.
 // Approved and not-approved joiners drop off the site's list 2 days after the decision. Operations see the lists (view only).
 type Proj = { id: string; name: string; location: string | null };
 type Row = { id: string; name: string; state: "link_sent" | "expired" | "filled" | "sent_back" | "approved" | "not_approved"; source: string; needs_confirm: boolean; created_at: string;
   submitted_at: string | null; decided_at: string | null; expires_at: string; token: string | null; phone: string | null; note: string;
   catchup_until?: string | null; catchup_first?: string | null; catchup_blank?: number | null };   // catch-up: their past days open to the site (approved after joining)
-type Pending = { id: string; status: string; source: string; project_id: string; submission: Record<string, string>; files: Record<string, string>; submitted_at: string | null; confirmed_at: string | null;
-  employees: { full_name: string; phone: string | null; designation: string | null; join_date: string | null } | null };
 const STATE: Record<Row["state"], { text: string; cls: string }> = {
   link_sent: { text: "Link sent", cls: "bg-slate-100 text-slate-700" }, expired: { text: "Link expired", cls: "bg-amber-50 text-amber-800" },
   filled: { text: "Filled · waiting for the office", cls: "bg-sky-50 text-sky-800" }, sent_back: { text: "Office asked for corrections", cls: "bg-rose-50 text-rose-800" },
   approved: { text: "Approved ✓", cls: "bg-emerald-50 text-emerald-800" }, not_approved: { text: "Not approved", cls: "bg-slate-100 text-slate-500" },
 };
 const TRADES = ["Rigger", "Fitter", "Welder", "Helper", "Gas cutter", "Grinder", "Electrician", "Crane operator", "Driver", "Supervisor", "Site engineer", "Safety officer", "Storekeeper"];
-const LABEL: Record<string, string> = Object.fromEntries([...FIELD_GROUPS.flatMap((g) => g.fields), ...PCC_GROUP.fields].map((f) => [f.key, f.label]));
-const DOC: Record<string, string> = { aadhaar: "Aadhaar", pan: "PAN", bank: "Bank passbook / cheque", uan: "UAN / PF", photo: "Photo", resume: "Resume" };
 const dmy = (iso: string | null) => (iso ? new Date(iso.length === 10 ? iso + "T00:00:00" : iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "");
 const linkOf = (token: string) => `${location.origin}/apply/${token}`;
 const message = (name: string, url: string) => `Hello ${name.split(" ")[0]}, welcome to CIPCO. Please fill in your joining details and upload your Aadhaar, PAN and bank passbook here: ${url}`;
@@ -120,8 +116,7 @@ export default function Joiners() {
         <p className="text-[11px] text-slate-400">Approved and not-approved joiners leave this list 2 days after the office decides. Approved joiners appear on the attendance sheet from their joining date. If they were approved after joining, their days so far stay open to fill (attendance and meals) for 3 days: the catch-up.</p>
       </section>}
 
-      {(admin || role === "staff" || role === "viewer") && <CatchupGaps />}
-      {(admin || role === "staff" || role === "viewer") && <ToApprove admin={admin} projects={projects} onChanged={load} />}
+      {(admin || role === "staff" || role === "viewer") && <p className="text-sm text-slate-500">Joiners who have filled in their details are reviewed and approved on their employee page: <Link className="text-blue-700 underline" href="/employees?site=1">Employees → From site · to approve</Link>.</p>}
     </div>
   );
 }
@@ -151,55 +146,6 @@ function SiteLink({ pid, project, canEdit, onError }: { pid: string; project: st
           <div className="flex flex-wrap gap-2"><button className="btn" onClick={print}>Print the QR</button><button className="btn" onClick={() => navigator.clipboard.writeText(url).catch(() => {})}>Copy link</button>
             {canEdit && <><button className="btn" onClick={() => confirm("Make a new link? The old QR stops working.") && run("new")}>New link</button><button className="btn btn-danger" onClick={() => confirm("Turn the site link off? The QR stops working.") && run("off")}>Turn off</button></>}</div></div>
       </div>}
-    </section>
-  );
-}
-
-// The Admin's queue: joiners who filled in their details, across projects. Operations and Viewers see it without the buttons.
-function ToApprove({ admin, projects, onChanged }: { admin: boolean; projects: Proj[]; onChanged: () => void }) {
-  const [list, setList] = useState<Pending[] | null>(null); const [open, setOpen] = useState<string | null>(null); const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    const { data, error } = await supabase().from("form_invites").select("id, status, source, project_id, submission, files, submitted_at, confirmed_at, employees(full_name, phone, designation, join_date)")
-      .in("source", ["supervisor", "site_link"]).in("status", ["submitted", "applied"]).is("decided_at", null).order("submitted_at");
-    if (error) { setErr(/source|decided_at|schema cache/i.test(error.message) ? "" : error.message); setList([]); return; } setList((data ?? []) as unknown as Pending[]);
-  }, []);
-  useEffect(() => { load(); }, [load]);
-  const pname = useMemo(() => (id: string) => projects.find((p) => p.id === id)?.name ?? "", [projects]);
-  async function act(fn: string, args: Record<string, unknown>, done: string) { setErr(""); setMsg(""); setBusy(true); const { error } = await supabase().rpc(fn, args); setBusy(false); if (error) { setErr(error.message); return; } setMsg(done); setOpen(null); await load(); onChanged(); }
-  if (list === null || (!list.length && !err)) return null;
-  return (
-    <section className="card space-y-2 border-sky-200" data-to-approve>
-      <h2 className="font-medium">To approve · {list.length}</h2>
-      {err && <p className="warn">{err}</p>}{msg && <p className="text-sm text-green-700">{msg}</p>}
-      <ul className="divide-y divide-slate-100">{list.map((x) => { const e = x.employees; const isOpen = open === x.id; const unconfirmed = x.source === "site_link" && !x.confirmed_at; return (<Fragment key={x.id}>
-        <li className="py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <div className="min-w-0 flex-1"><div className="font-medium">{e?.full_name}</div><div className="text-xs text-slate-500">{pname(x.project_id)} · {e?.designation || "trade not given"} · joins {dmy(e?.join_date ?? null)} · filled {dmy(x.submitted_at)}{x.source === "site_link" ? " · site link" : ""}</div>
-            {unconfirmed && <div className="text-xs text-amber-800">The site has not confirmed this person joined yet.</div>}</div>
-          <button className="btn btn-sm" onClick={() => setOpen(isOpen ? null : x.id)}>{isOpen ? "Hide" : "Review"}</button>
-        </li>
-        {isOpen && <li className="pb-3 space-y-2">
-          <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 text-sm">{Object.entries(x.submission).map(([k, v]) => <div key={k} className="flex gap-2"><span className="w-44 shrink-0 text-slate-500">{LABEL[k] ?? k}</span><span className="break-words min-w-0">{v}</span></div>)}</div>
-          <div className="flex flex-wrap gap-2">{Object.entries(x.files).map(([d, p]) => <a key={d} className="btn btn-sm" href={`/api/docs/view?path=${encodeURIComponent(p)}`} target="_blank" rel="noreferrer">📄 {DOC[d] ?? d}</a>)}{!Object.keys(x.files).length && <span className="text-xs text-amber-800">No documents uploaded.</span>}</div>
-          {admin ? <div className="flex flex-wrap gap-2">
-            {unconfirmed && <button className="btn" disabled={busy} onClick={() => act("joiner_confirm", { p_invite: x.id }, "Confirmed as joined ✓")}>Confirm joined</button>}
-            <button className="btn btn-primary" disabled={busy || unconfirmed} onClick={() => confirm(`Approve ${e?.full_name}? Their details and documents go on their record and they appear on ${pname(x.project_id)}'s attendance from ${dmy(e?.join_date ?? null)}.${e?.join_date && e.join_date < istToday() ? `\n\n${dmy(e.join_date)} to yesterday are probably locked already: the site can fill their attendance and meals for those days for 3 days (catch-up).` : ""}`) && act("joiner_approve", { p_invite: x.id }, `${e?.full_name} approved ✓ On the attendance from ${dmy(e?.join_date ?? null)}.`)}>Approve</button>
-            <button className="btn" disabled={busy} onClick={() => { const n = prompt("What should they correct? They see this on their link."); if (n?.trim()) act("joiner_send_back", { p_invite: x.id, p_note: n.trim() }, "Sent back ✓ The supervisor can share the link again."); }}>Send back</button>
-            <button className="btn btn-danger" disabled={busy} onClick={() => { const n = prompt("Why not? (kept on their record)"); if (n !== null) act("joiner_reject", { p_invite: x.id, p_reason: n }, `${e?.full_name}: not approved.`); }}>Not approved</button>
-          </div> : <p className="text-xs text-slate-500">Only the Admin approves joiners.</p>}
-        </li>}</Fragment>); })}</ul>
-    </section>
-  );
-}
-
-// The Admin's reminder: new joiners whose catch-up closed with days still not marked (they count as unpaid in payroll until someone fills them).
-function CatchupGaps() {
-  const [list, setList] = useState<{ employee_id: string; name: string; project: string; from_date: string; to_date: string; closed: string; blank: number }[]>([]);
-  useEffect(() => { (async () => { const { data, error } = await supabase().rpc("catchup_gaps"); if (!error) setList((data ?? []) as typeof list); })(); }, []);
-  if (!list.length) return null;
-  return (
-    <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3 space-y-1 text-sm text-amber-900" data-catchup-gaps>
-      <div className="font-medium">Catch-up closed with days not filled</div>
-      {list.map((g) => <div key={g.employee_id + g.closed}>• {g.name} ({g.project}): {g.blank} day{g.blank === 1 ? "" : "s"} between {dmy(g.from_date)} and {dmy(g.to_date)} not marked. They count as unpaid in payroll. <a className="underline" href={`/attendance?d=${g.from_date}`}>Open the day</a> and use “Let someone edit this day”, or mark them yourself.</div>)}
     </section>
   );
 }
