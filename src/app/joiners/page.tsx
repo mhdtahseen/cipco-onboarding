@@ -36,7 +36,7 @@ export default function Joiners() {
   const canAdd = admin || perms.can("joiners", "create");
   const [projects, setProjects] = useState<Proj[] | null>(null); const [pid, setPid] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null); const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
-  const blank = { name: "", phone: "", email: "", trade: "", join: istToday() };
+  const blank = { name: "", phone: "", email: "", trade: "", join: istToday(), arrived: "" };
   const [f, setF] = useState(blank); const [share, setShare] = useState<{ name: string; phone: string | null; url: string } | null>(null);
   const sb = () => supabase();
   useEffect(() => { (async () => {   // a supervisor reads only their own projects, so their project is picked for them
@@ -52,8 +52,8 @@ export default function Joiners() {
   const proj = projects?.find((p) => p.id === pid);
 
   async function add() {
-    setErr(""); setMsg(""); if (!f.name.trim()) return setErr("Enter the joiner's full name."); if (!f.phone.trim()) return setErr("Enter their mobile number."); if (!f.join) return setErr("Enter the joining date.");
-    setBusy(true); const { data, error } = await sb().rpc("joiner_add", { p_project: pid, p_name: f.name, p_phone: f.phone, p_email: f.email, p_designation: f.trade, p_join_date: f.join }); setBusy(false);
+    setErr(""); setMsg(""); if (!f.name.trim()) return setErr("Enter the joiner's full name."); if (!f.phone.trim()) return setErr("Enter their mobile number."); if (!f.join) return setErr("Enter the joining date."); if (f.arrived && f.arrived > f.join) return setErr("The arrival on site should be on or before the joining date.");
+    setBusy(true); const { data, error } = await sb().rpc("joiner_add", { p_project: pid, p_name: f.name, p_phone: f.phone, p_email: f.email, p_designation: f.trade, p_join_date: f.join, ...(f.arrived ? { p_arrived: f.arrived } : {}) }); setBusy(false);
     if (error) return setErr(error.message);
     const phone = f.phone.replace(/\D/g, "").slice(-10); setShare({ name: f.name.trim(), phone, url: linkOf(data as string) }); setF(blank); await load();
   }
@@ -92,6 +92,7 @@ export default function Joiners() {
           <div><label className="lbl">Email <span className="font-normal text-slate-400">(if any)</span></label><input className="inp" type="email" inputMode="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
           <div><label className="lbl">Trade</label><input className="inp" list="trades" value={f.trade} onChange={(e) => setF({ ...f, trade: e.target.value })} placeholder="e.g. Rigger" /><datalist id="trades">{TRADES.map((t) => <option key={t} value={t} />)}</datalist></div>
           <div><label className="lbl">Joining date</label><input className="inp" type="date" value={f.join} onChange={(e) => setF({ ...f, join: e.target.value })} /></div>
+          <div><label className="lbl">Arrived on site <span className="font-normal text-slate-400">(if before joining)</span></label><input className="inp" type="date" max={f.join || undefined} value={f.arrived} onChange={(e) => setF({ ...f, arrived: e.target.value })} /><p className="text-xs text-slate-500 mt-1">Meals from this day; attendance from the joining date.</p></div>
         </div>
         <div className="flex flex-wrap items-center gap-2"><button className="btn btn-primary" disabled={busy} onClick={add}>{busy ? "Adding…" : "Add & get the link"}</button>
           <span className="text-xs text-slate-500">Project: {proj?.name}. You will only see their name and where they are; their details go to the office.</span></div>

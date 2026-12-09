@@ -12,9 +12,10 @@ export type Exit = {
   id: string; employee_id: string; project_id: string | null; exit_type: ExitType; resigned_on: string | null; last_day: string; reason: string; notes: string;
   rehire: Rehire; rehire_note: string; pay_action: PayAction; pay_reason: string; status: ExitStatus; close_note: string;
   created_by: string | null; created_at: string; closed_at: string | null; cancelled_at: string | null; cancel_reason: string; rehired_at: string | null;
+  left_site_on?: string | null;   // 2026-12-site-dates.sql: on site (meals only) until this day
 };
 export type ItemKey = "assets" | "handover" | "accommodation" | "advances" | "settlement" | "esi" | "pf";
-export type ExitItem = { item: ItemKey; state: "done" | "na"; done_on: string | null; note: string; file_path: string | null; done_by: string | null; updated_at: string };
+export type ExitItem = { item: ItemKey; state: "done" | "na" | "no"; amount?: number | null; done_on: string | null; note: string; file_path: string | null; done_by: string | null; updated_at: string };
 
 export const EXIT_TYPE: Record<ExitType, string> = { resigned: "Resigned", contract_end: "Contract / project ended", terminated: "Terminated", absconded: "Absconded" };
 export const PAY_ACTION: Record<PayAction, { label: string; help: string }> = {
@@ -24,6 +25,9 @@ export const PAY_ACTION: Record<PayAction, { label: string; help: string }> = {
 };
 export const REHIRE: Record<Rehire, string> = { yes: "Yes", conditional: "With conditions", no: "No" };
 
+/** Items that can be answered "No" (with what and, for the first two, an amount to recover in the F&F) — 2026-12-site-dates.sql */
+export const NO_ITEMS: ItemKey[] = ["assets", "accommodation", "handover"];
+export const NO_AMOUNT: ItemKey[] = ["assets", "accommodation"];
 export const ITEMS: { key: ItemKey; label: string; hint: string }[] = [
   { key: "assets", label: "Company items returned", hint: "ID card, PPE, tools, SIM, keys." },
   { key: "handover", label: "Work handed over", hint: "To the Site Engineer or whoever takes over." },

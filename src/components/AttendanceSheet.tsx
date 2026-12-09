@@ -7,7 +7,7 @@ import TransportCard from "./TransportCard";
 import DayBar from "./DayBar";
 import DayGrants from "./DayGrants";
 import { trackEntry } from "@/lib/geo";
-import { MEALS, STATUS_LABEL, addDays, canWriteDay, dayName, effectiveStatus, fmtTime, isFuture, isLocked, isSupervisorRole, isWeeklyOff, istToday, type AttRow, type DayRow, type Meal, type Person, type Run, type Status, type Vehicle, type Vendor } from "@/lib/attendance";
+import { MEALS, STATUS_LABEL, addDays, canWriteDay, dayName, effectiveStatus, mealsOnly, fmtTime, isFuture, isLocked, isSupervisorRole, isWeeklyOff, istToday, type AttRow, type DayRow, type Meal, type Person, type Run, type Status, type Vehicle, type Vendor } from "@/lib/attendance";
 import { PageLoader } from "@/components/Loader";
 import TeaCard from "@/components/TeaCard";
 
@@ -129,22 +129,26 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
     if (error) { setErr(error.message); return; } setMsg(`Cleared ${p.full_name} ✓`); setTimeout(() => setMsg(""), 4000); load(true);
   }
   const clearBtn = (p: Person) => admin && override && rows[p.employee_id] ? <button type="button" className="text-[11px] text-red-700 underline" onClick={() => clearPerson(p)} data-clear-person>Clear</button> : null;
+  // on site but not on duty today (arrived before joining, or after the last working day): meals only, left out of every bulk work action
+  const offDuty = (p: Person) => mealsOnly(p, date);
+  const dmShort = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const dutyNote = (p: Person) => (p.join_date && date < p.join_date ? `On site, joins ${dmShort(p.join_date)}: meals only` : `Left duty ${p.duty_to ? dmShort(p.duty_to) : ""}: meals only`);
   const everyonePresent = () => {
-    const todo = people.filter((p) => !rows[p.employee_id] && !isWeeklyOff(p, date));
+    const todo = people.filter((p) => !offDuty(p) && !rows[p.employee_id] && !isWeeklyOff(p, date));
     const why = people.every((p) => isWeeklyOff(p, date) && !rows[p.employee_id]) ? `Everyone is on their weekly off (${dayName(date)}). Tap Present on a person to override.` : "Everyone is already marked.";
     bulk(todo.map((p) => ({ employee_id: p.employee_id, status: "present" as const })), "Marked present ✓", why);
   };
   // Mark a whole group in one go: people still open, or everyone (which changes people already marked, so it asks first). Meals are left as they are.
   function markAs() {
     const ups: Upd[] = []; let changing = 0;
-    people.forEach((p) => { const cur = rows[p.employee_id]; const st = effectiveStatus(p, date, cur); if (scopePick === "open" ? st === null : st !== statusPick) { if (cur && cur.status !== statusPick) changing++; ups.push({ employee_id: p.employee_id, status: statusPick }); } });
+    people.forEach((p) => { if (offDuty(p)) return; const cur = rows[p.employee_id]; const st = effectiveStatus(p, date, cur); if (scopePick === "open" ? st === null : st !== statusPick) { if (cur && cur.status !== statusPick) changing++; ups.push({ employee_id: p.employee_id, status: statusPick }); } });
     if (scopePick === "all" && changing && !confirm(`This changes ${changing} ${changing === 1 ? "person" : "people"} who ${changing === 1 ? "is" : "are"} already marked. Continue?`)) return;
     bulk(ups, `Marked ${STATUS_LABEL[statusPick].toLowerCase()} ✓`, scopePick === "open" ? "Nobody is still open." : `Everyone is already ${STATUS_LABEL[statusPick].toLowerCase()}.`);
   }
   async function copyYesterdayAttendance() {
     const { data } = await sb().from("attendance").select("*").eq("work_date", addDays(date, -1)).in("employee_id", people.map((p) => p.employee_id));
     const y: Record<string, AttRow> = {}; ((data || []) as AttRow[]).forEach((a) => (y[a.employee_id] = a));
-    const ups: Upd[] = []; people.forEach((p) => { const prev = y[p.employee_id]; if (!prev || !prev.status || prev.status === "off" || effectiveStatus(p, date, rows[p.employee_id]) !== null) return; ups.push({ employee_id: p.employee_id, status: prev.status }); });   // only people still open; yesterday's weekly off is not carried over
+    const ups: Upd[] = []; people.forEach((p) => { const prev = y[p.employee_id]; if (offDuty(p) || !prev || !prev.status || prev.status === "off" || effectiveStatus(p, date, rows[p.employee_id]) !== null) return; ups.push({ employee_id: p.employee_id, status: prev.status }); });   // only people still open; yesterday's weekly off is not carried over
     bulk(ups, "Copied yesterday's attendance ✓", "Nothing to copy — nobody who was marked yesterday is still open today.");
   }
   async function copyYesterday() {
@@ -173,7 +177,7 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
 
   const sum = useMemo(() => {
     const c = { present: 0, half: 0, absent: 0, off: 0, none: 0 }; const meals: Record<Meal, Record<string, number>> = { breakfast: {}, lunch: {}, dinner: {} };
-    people.forEach((p) => { const r = rows[p.employee_id]; const st = effectiveStatus(p, date, r); if (st) c[st]++; else c.none++; MEALS.forEach((m) => { const v = r?.[m.col]; if (v) meals[m.key][v] = (meals[m.key][v] || 0) + 1; }); });
+    people.forEach((p) => { const r = rows[p.employee_id]; const st = effectiveStatus(p, date, r); if (st) c[st]++; else if (!offDuty(p)) c.none++; MEALS.forEach((m) => { const v = r?.[m.col]; if (v) meals[m.key][v] = (meals[m.key][v] || 0) + 1; }); });
     return { c, meals };
   }, [people, rows, date]);
   const stamp = (r?: AttRow) => (r?.updated_by && r.updated_at ? `${names[r.updated_by] ?? "someone"} · ${fmtTime(r.updated_at)}` : "");
@@ -192,7 +196,7 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
   const shownVendors = (cur: string | null) => vendors.filter((v) => v.active || v.id === cur);
 
   const nextVendor = (cur: string | null, list: Vendor[]) => { const ids = [null, ...list.map((v) => v.id)]; return ids[(ids.indexOf(cur) + 1) % ids.length]; };   // one tap moves none → vendor 1 → vendor 2 → none
-  const shown = people.filter((p) => (!q.trim() || p.full_name.toLowerCase().includes(q.trim().toLowerCase())) && (!onlyOpen || !effectiveStatus(p, date, rows[p.employee_id])));
+  const shown = people.filter((p) => (!q.trim() || p.full_name.toLowerCase().includes(q.trim().toLowerCase())) && (!onlyOpen || (!offDuty(p) && !effectiveStatus(p, date, rows[p.employee_id]))));
 
   // ── Phones and tablets: calm, spacious cards. Status is a soft segmented control, meals appear only for people who are working,
   //    and colour is used sparingly (small dots and tints, never solid blocks). ──
@@ -254,11 +258,12 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
       <div className="space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 md:gap-3">
         {shown.map((p) => { const r = rows[p.employee_id]; const st = effectiveStatus(p, date, r); const virtualOff = !r && st === "off"; const showMeals = true; return (
           <div key={p.employee_id} data-person className={`rounded-2xl bg-white border p-3.5 space-y-3 ${caughtUp(p.employee_id) ? "border-amber-400 ring-1 ring-amber-200" : "border-slate-200/80"}`}>
-            <div className="flex items-center gap-2.5 min-w-0"><span className={`h-2 w-2 shrink-0 rounded-full ${st ? "bg-transparent" : "bg-amber-400"}`} title={st ? undefined : "Not marked yet"} />
+            <div className="flex items-center gap-2.5 min-w-0"><span className={`h-2 w-2 shrink-0 rounded-full ${st || offDuty(p) ? "bg-transparent" : "bg-amber-400"}`} title={st || offDuty(p) ? undefined : "Not marked yet"} />
               <div className="min-w-0"><div className="text-[15px] font-medium text-slate-900 truncate">{p.full_name}</div>{catchTag(p.employee_id)}<div className="text-xs text-slate-400 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : ""}</div></div>
               {(stamp(r) || clearBtn(p)) && <div className="ml-auto text-right text-[11px] leading-tight text-slate-400 shrink-0" data-stamp>{stamp(r)}{clearBtn(p) && <div>{clearBtn(p)}</div>}</div>}</div>
-            <div role="group" aria-label={`Work – ${p.full_name}`} className="grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 p-1">
-              {WORK.map((w) => <button key={w.s} type="button" disabled={rowLocked(p.employee_id)} aria-pressed={st === w.s} onClick={() => save(p, { status: w.s })} className={`h-11 rounded-lg text-[13px] font-medium touch-manipulation transition-colors disabled:opacity-60 ${st === w.s ? `bg-white shadow-sm ${SEG[w.s]}` : "text-slate-500"}`}>{w.label}</button>)}</div>
+            {offDuty(p) ? <div className="rounded-xl bg-slate-100 px-3 py-3 text-[13px] text-slate-600" data-meals-only>{dutyNote(p)}</div>
+            : <div role="group" aria-label={`Work – ${p.full_name}`} className="grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 p-1">
+              {WORK.map((w) => <button key={w.s} type="button" disabled={rowLocked(p.employee_id)} aria-pressed={st === w.s} onClick={() => save(p, { status: w.s })} className={`h-11 rounded-lg text-[13px] font-medium touch-manipulation transition-colors disabled:opacity-60 ${st === w.s ? `bg-white shadow-sm ${SEG[w.s]}` : "text-slate-500"}`}>{w.label}</button>)}</div>}
             {showMeals && <div className="grid grid-cols-3 gap-2">
               {MEALS.map((m) => { const cur = r?.[m.col] ?? null; const list = shownVendors(cur); const many = list.length > 3; return (
                 <div key={m.key} className="min-w-0"><div className="text-[10px] uppercase tracking-wide text-slate-400 mb-1 pl-1">{m.label}</div>
@@ -327,10 +332,10 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
           <tbody className="divide-y divide-slate-100">
             {shown.map((p) => { const r = rows[p.employee_id]; const st = effectiveStatus(p, date, r); const virtualOff = !r && st === "off"; return (
               <tr key={p.employee_id} className={caughtUp(p.employee_id) ? "bg-amber-50/60" : "hover:bg-slate-50/70"}>
-                <td className="pl-4 pr-2 py-1.5"><div className="flex items-center gap-2.5 min-w-0"><span className={`h-2 w-2 shrink-0 rounded-full ${st ? "bg-transparent" : "bg-amber-400"}`} title={st ? undefined : "Not marked yet"} />
+                <td className="pl-4 pr-2 py-1.5"><div className="flex items-center gap-2.5 min-w-0"><span className={`h-2 w-2 shrink-0 rounded-full ${st || offDuty(p) ? "bg-transparent" : "bg-amber-400"}`} title={st || offDuty(p) ? undefined : "Not marked yet"} />
                   <div className="min-w-0"><div className="font-medium truncate flex items-center gap-2">{p.full_name}{catchTag(p.employee_id)}</div><div className="text-xs text-slate-500 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : ""}</div></div></div></td>
-                <td className="px-2 py-1.5"><div role="group" aria-label={`Work – ${p.full_name}`} className="inline-flex rounded-lg border border-slate-300 overflow-hidden divide-x divide-slate-300 bg-white">
-                  {WORK.map((w) => <button key={w.s} type="button" disabled={rowLocked(p.employee_id)} onClick={() => save(p, { status: w.s })} aria-pressed={st === w.s} className={`h-8 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${st === w.s ? TINT[w.s] : "text-slate-600 hover:bg-slate-50"}`}>{w.label}</button>)}</div></td>
+                <td className="px-2 py-1.5">{offDuty(p) ? <span className="text-xs text-slate-500" data-meals-only>{dutyNote(p)}</span> : <div role="group" aria-label={`Work – ${p.full_name}`} className="inline-flex rounded-lg border border-slate-300 overflow-hidden divide-x divide-slate-300 bg-white">
+                  {WORK.map((w) => <button key={w.s} type="button" disabled={rowLocked(p.employee_id)} onClick={() => save(p, { status: w.s })} aria-pressed={st === w.s} className={`h-8 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${st === w.s ? TINT[w.s] : "text-slate-600 hover:bg-slate-50"}`}>{w.label}</button>)}</div>}</td>
                 {MEALS.map((m) => { const cur = r?.[m.col] ?? null; const list = shownVendors(cur); const many = list.length > 3; return (
                   <td key={m.key} className="px-2 py-1.5">{many
                     ? <select className="h-8 w-full rounded-lg border border-slate-300 bg-white px-1.5 text-xs disabled:opacity-60" disabled={rowLocked(p.employee_id)} aria-label={`${m.label} – ${p.full_name}`} value={cur ?? ""} onChange={(e) => save(p, { [m.col]: e.target.value || null })}><option value="">–</option>{list.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>

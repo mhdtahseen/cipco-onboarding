@@ -17,7 +17,7 @@ export type PackData = {
   pack: Pack; months: string[]; windowFrom: string | null; windowTo: string | null;
   runs: { id: string; pay_month: string; status: string }[]; lines: PLine[];
   people: Employee[];                                    // the Employees Register, in order: Sr. No. = index + 1
-  attendance: { employee_id: string; work_date: string; status: string }[];
+  attendance: { employee_id: string; work_date: string; status: string | null; breakfast_vendor_id?: string | null; lunch_vendor_id?: string | null; dinner_vendor_id?: string | null }[];
   leavers: Leaver[]; exitOf: Record<string, { lastDay: string; reason: string }>;
   advances: { id: string; employee_id: string; amount: number; given_on: string; instalment: number; note: string }[];
   recoveries: { advance_id: string; amount: number; pay_month: string }[];
@@ -90,7 +90,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   const lines: PLine[] = approved.length ? (await all<any>((a, b) => sb.from("payroll_lines").select("*").in("run_id", approved.map((r) => r.id)).order("id").range(a, b)))
     .map((l) => ({ ...l, ...Object.fromEntries(["days_in_month", "paid_days", "lop_days", "gross", "deductions", "net", "pf_emp", "pf_er", "pf_admin", "esi_emp", "esi_er", "pt", "er_total"].map((k) => [k, n(l[k])])), pay_month: monthOfRun[l.run_id] })) : [];
   lines.forEach((l) => { if (PF_HIDDEN_MONTHS.includes(l.pay_month) && l.pf_emp > 0) hidePf(l); });
-  const attendance = windowFrom && windowTo ? await all<any>((a, b) => sb.from("attendance").select("employee_id,work_date,status").eq("project_id", pid).gte("work_date", windowFrom).lte("work_date", windowTo).order("work_date").order("employee_id").range(a, b)) : [];
+  const attendance = windowFrom && windowTo ? await all<any>((a, b) => sb.from("attendance").select("employee_id,work_date,status,breakfast_vendor_id,lunch_vendor_id,dinner_vendor_id").eq("project_id", pid).gte("work_date", windowFrom).lte("work_date", windowTo).order("work_date").order("employee_id").range(a, b)) : [];
 
   // the register: everyone paid in these months or marked on the project's attendance
   const ids = [...new Set([...lines.map((l) => l.employee_id), ...attendance.map((r) => r.employee_id)])];

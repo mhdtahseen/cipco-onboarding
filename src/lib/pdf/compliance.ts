@@ -146,19 +146,20 @@ export async function recoveriesTable(doc: PDFDocument, f: Fonts, x: PackData) {
 const DAYN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 export async function attendanceTable(doc: PDFDocument, f: Fonts, x: PackData) {
   const h = heads(x); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
-  const mark: Record<string, string> = {}; x.attendance.forEach((r) => { mark[`${r.employee_id}|${r.work_date}`] = r.status; });
+  const mark: Record<string, string> = {}; const ate = new Set<string>();
+  x.attendance.forEach((r) => { if (r.status) mark[`${r.employee_id}|${r.work_date}`] = r.status; if (r.breakfast_vendor_id || r.lunch_vendor_id || r.dinner_vendor_id) ate.add(`${r.employee_id}|${r.work_date}`); });
   const CODE: Record<string, string> = { present: "P", absent: "A", half: "½", off: "WO" };
   for (const m of x.months) {
     const end = monthEndOf(m); const n = Number(end.slice(8, 10)); const dates = Array.from({ length: n }, (_, i) => `${m.slice(0, 8)}${String(i + 1).padStart(2, "0")}`);
     const who = x.people.filter((e) => dates.some((dt) => mark[`${e.id}|${dt}`]) || x.lines.some((l) => l.pay_month === m && l.employee_id === e.id));
     const rows: Cell[][] = who.map((e) => {
-      const cells = dates.map((dt) => { if ((e.join_date && dt < e.join_date) || (e.left_on && dt > e.left_on)) return "–"; const s = mark[`${e.id}|${dt}`]; if (s) return CODE[s] ?? ""; return e.week_off && DAYN[new Date(dt + "T00:00:00Z").getUTCDay()] === e.week_off ? "WO" : ""; });
+      const cells = dates.map((dt) => { if ((e.join_date && dt < e.join_date) || (e.left_on && dt > e.left_on)) return ate.has(`${e.id}|${dt}`) ? "M" : "–"; const s = mark[`${e.id}|${dt}`]; if (s) return CODE[s] ?? ""; return e.week_off && DAYN[new Date(dt + "T00:00:00Z").getUTCDay()] === e.week_off ? "WO" : ""; });
       const cnt = (c: string) => cells.filter((v) => v === c).length; const line = x.lines.find((l) => l.pay_month === m && l.employee_id === e.id);
       return [String(srOf[e.id]), e.full_name, e.designation ?? "", ...cells, String(cnt("P")), String(cnt("½")), String(cnt("A")), String(cnt("WO")), line ? days(line.paid_days) : ""];
     });
     await table(doc, f, { size: A3L, title: "ATTENDANCE REGISTER", sub: monthLabel(m), meta: [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner], ["Name Of Employer", h.employer]], numbers: false, font: 6.4,
       cols: [{ h: "Sr. No.", w: 2.2, align: "center" }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, ...dates.map((dt) => ({ h: `${Number(dt.slice(8))} ${DAYN[new Date(dt + "T00:00:00Z").getUTCDay()].slice(0, 2)}`, w: 1.55, align: "center" as const })), { h: "P", w: 1.7, align: "center" }, { h: "½", w: 1.7, align: "center" }, { h: "A", w: 1.7, align: "center" }, { h: "WO", w: 1.9, align: "center" }, { h: "Paid days", w: 2.6, align: "center" }],
-      rows, foot: "P present · ½ half day · A absent · WO weekly off · – before joining or after leaving · blank: not marked." });
+      rows, foot: "P present · ½ half day · A absent · WO weekly off · M on site, meals only (before joining or after the last working day; not on duty, not paid) · – before joining or after leaving · blank: not marked." });
   }
 }
 

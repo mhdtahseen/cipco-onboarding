@@ -51,6 +51,8 @@ export const REGISTER_OFFICE: FieldDef[] = [
   { key: "service_book_no", label: "Service book no. (optional)" },
 ];
 export const REGISTER_FIELDS = [...REGISTER_SELF, ...REGISTER_OFFICE];
+/** Arrived on site (2026-12-site-dates.sql), right after the joining date: meals are recorded from this day, attendance and salary from the joining date. */
+export const ARRIVAL_FIELD: FieldDef = { key: "arrived_on", label: "Arrived on site (optional)", type: "date", hint: "If they reached the site before joining: meals from this day; attendance and salary from the joining date." };
 /** Payroll details, shown only on the internal employee form (never on the candidate self-fill link). Needs the payroll migration. */
 export const PAYROLL_GROUP: { title: string; fields: FieldDef[] } = { title: "Payroll", fields: [
   { key: "left_on", label: "Last working day (when they leave)", type: "date", hint: "Pay and the attendance sheet stop after this date. Leave blank while they are working." },
@@ -76,5 +78,6 @@ export function validate(e: Record<string, any>): Record<string, string> {
   if (e.esic_no && !/^\d{10}$/.test(String(e.esic_no).replace(/\s/g, ""))) w.esic_no = "ESIC insurance number is 10 digits";
   if (e.pin && !/^\d{6}$/.test(e.pin)) w.pin = "PIN should be 6 digits";
   if ("nationality" in e && !String(e.nationality ?? "").trim()) w.nationality = "Enter the nationality";
+  if (e.arrived_on && e.join_date && e.arrived_on > e.join_date) w.arrived_on = "Arrival should be on or before the joining date";
   return w;
 }

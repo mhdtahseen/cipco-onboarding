@@ -13,7 +13,8 @@ export type Employee = {
   week_off: string | null; left_on?: string | null; pay_mode?: string | null; upi_id?: string | null; esic_no?: string | null; status: string | null; notes: string | null;
   call_notes: string | null; interview_notes: string | null;
   native_police_station?: string | null;   // PCC form (2026-11-pcc-form.sql)
-  stationed_at?: "site" | "head_office";    // 2026-11-stationed-at.sql: head office has no site posting, only project links
+  stationed_at?: "site" | "head_office";
+  arrived_on?: string | null;               // 2026-12-site-dates.sql: on site (meals) from this day; duty and salary from join_date    // 2026-11-stationed-at.sql: head office has no site posting, only project links
   stage: string; outcome: "active" | "rejected"; closed_reason: string | null; closed_note: string | null; closed_stage: string | null; closed_at: string | null;
 };
 

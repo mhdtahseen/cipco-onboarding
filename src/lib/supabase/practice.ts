@@ -95,7 +95,7 @@ export function practiceWrite(client: any, table: string, op: "insert" | "upsert
 
 // Database functions that only look things up: these run as normal. Any other function call (it would change something) is answered "done" and not sent.
 const LOOKUPS = new Set(["attendance_roster", "day_readiness", "is_admin", "is_staff", "is_viewer", "can_attend", "can_see", "relogin_before", "perm_level", "save_push_subscription", "usage_beat",
-  "invite_get", "ps_states", "ps_districts", "ps_stations", "admin_list_users", "day_watch_snapshot", "day_grant_candidates", "gas_low_stock", "gas_order_recipients", "inventory_project_wos", "inventory_project_people", "employee_slips", "employee_advance_balance", "logins_due_to_disable"]);
+  "invite_get", "ps_states", "ps_districts", "ps_stations", "admin_list_users", "day_watch_snapshot", "day_grant_candidates", "gas_low_stock", "gas_order_recipients", "inventory_project_wos", "inventory_project_people", "employee_slips", "employee_slip_dues", "employee_advance_balance", "logins_due_to_disable"]);
 export const practiceRpc = (name: string) => !LOOKUPS.has(name);
 export const practiceRpcResult = () => Promise.resolve({ data: null, error: null, count: null, status: 200, statusText: "OK" });
 

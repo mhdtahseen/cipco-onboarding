@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openViewer } from "@/lib/viewer";
-import { EXIT_LETTER, draftLetter, letterBlock, rupees, settlementNet, type Exit, type ExitItem, type ExitLetterKind, type NoticeArgs, type SettlementRow } from "@/lib/offboarding";
+import { EXIT_LETTER, ITEMS, draftLetter, letterBlock, rupees, settlementNet, type Exit, type ExitItem, type ExitLetterKind, type NoticeArgs, type SettlementRow } from "@/lib/offboarding";
 import type { Employee } from "@/lib/types";
 import { supabase } from "@/lib/supabase/client";
 import { fetchPayroll, owedFrom } from "@/lib/payrollData";
 import { addMonth, expectedLine, monthEnd, type Adjustment } from "@/lib/payroll";
-import { istToday } from "@/lib/attendance";
+import { istToday, rateFor, type MealRate } from "@/lib/attendance";
 
 type Slip = { line_id: string; pay_month: string; project: string | null; net: number; held: boolean };
 const KINDS: ExitLetterKind[] = ["relieving", "experience", "recommendation", "settlement", "absconding_notice"];
@@ -22,6 +22,24 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
   const [busy, setBusy] = useState(""); const [err, setErr] = useState(""); const [ok, setOk] = useState("");
   const settled = items.some((i) => i.item === "settlement");
 
+  // Meals after the last working day, up to the day they left the site (2026-12-site-dates.sql): the company bears them unless "charge" is ticked
+  type MealsAfter = { count: number; cost: number; days: string[]; unpriced: number };
+  const [mealsAfter, setMealsAfter] = useState<MealsAfter | null>(null); const [chargeMeals, setChargeMeals] = useState(false);
+  const mealsLabel = (x: MealsAfter) => `Less: meals after the last working day (${x.count} meal${x.count === 1 ? "" : "s"}, ${x.days.map((d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })).join(", ")})`;
+  useEffect(() => { if (kind !== "settlement" || !exit?.last_day || !exit.left_site_on || exit.left_site_on <= exit.last_day) { setMealsAfter(null); return; } let live = true; (async () => {
+    const sb = supabase(); const { data: att } = await sb.from("attendance").select("work_date, breakfast_vendor_id, lunch_vendor_id, dinner_vendor_id").eq("employee_id", emp.id).gt("work_date", exit.last_day).lte("work_date", exit.left_site_on!);
+    const rows = (att || []) as { work_date: string; breakfast_vendor_id: string | null; lunch_vendor_id: string | null; dinner_vendor_id: string | null }[];
+    const vids = [...new Set(rows.flatMap((r) => [r.breakfast_vendor_id, r.lunch_vendor_id, r.dinner_vendor_id]).filter(Boolean))] as string[];
+    const { data: rt } = vids.length ? await sb.from("meal_rates").select("*").in("vendor_id", vids) : { data: [] };
+    const rates = ((rt || []) as MealRate[]).map((r) => ({ ...r, price: Number(r.price) }));
+    let count = 0, cost = 0, unpriced = 0; const days = new Set<string>();
+    rows.forEach((r) => (["breakfast", "lunch", "dinner"] as const).forEach((meal) => { const v = r[`${meal}_vendor_id`]; if (!v) return; count++; days.add(r.work_date); const pr = rateFor(rates, v, meal, r.work_date); if (pr === null) unpriced++; else cost += pr; }));
+    if (live) setMealsAfter(count ? { count, cost: Math.round(cost), days: [...days].sort(), unpriced } : null);
+  })(); return () => { live = false; }; }, [kind, emp.id, exit?.last_day, exit?.left_site_on]);
+  function toggleCharge(on: boolean) {
+    setChargeMeals(on); if (!touched || !mealsAfter) return;   // untouched lines follow defaultRows; edited ones get the line added or taken out here
+    setRows((rs) => (on ? [...rs.filter((r) => !r.label.startsWith("Less: meals after the last working day")), { label: mealsLabel(mealsAfter), amount: -mealsAfter.cost }] : rs.filter((r) => !r.label.startsWith("Less: meals after the last working day"))));
+  }
   // What is still to be paid to them: every approved salary not paid in full (2026-12-exit-dues.sql), and for a month with no approved payroll yet
   // (usually the month they leave in) an estimate from their attendance and salary up to the last working day (Admin only: it reads payroll).
   // When that month's payroll is approved, the estimate gives way to the slip's exact net, as long as the letter has not been issued.
@@ -50,8 +68,11 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
     est.forEach((x) => out.push({ label: `Salary for ${monthName(x.ym)}, up to ${new Date(x.to + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })} (${x.days} paid days; estimated, final figure from the ${monthName(x.ym)} payroll)`, amount: x.net }));
     if (!out.length && m && !ds.some((x) => x.pay_month.slice(0, 7) === m)) out.push({ label: `Salary for ${monthName(m)} (up to the last working day)`, amount: 0 });
     if (advance > 0) out.push({ label: "Less: advance outstanding", amount: -advance });
+    // the exit checklist: items not returned / accommodation, with an amount to recover
+    items.filter((i) => i.state === "no" && Number(i.amount) > 0).forEach((i) => out.push({ label: `Less: ${(ITEMS.find((x) => x.key === i.item)?.label ?? i.item).toLowerCase().replace(/^company items returned$/, "company items not returned").replace(/^accommodation vacated$/, "accommodation")}${i.note ? ` (${i.note})` : ""}`, amount: -Number(i.amount) }));
+    if (chargeMeals && mealsAfter && mealsAfter.cost > 0) out.push({ label: mealsLabel(mealsAfter), amount: -mealsAfter.cost });
     return out;
-  }, [slips, dues, est, advance, m]);
+  }, [slips, dues, est, advance, m, items, chargeMeals, mealsAfter]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the worked-out lines replace the draft's until someone edits them
   useEffect(() => { if (kind !== "settlement" || touched || dues === null) return; setRows(defaultRows); const dft = draftLetter("settlement", emp, exit, { rows: defaultRows, notice, settled }); setText(dft.paragraphs.join("\n\n")); }, [defaultRows]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -103,6 +124,8 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
         {kind === "settlement" && <div className="space-y-2">
           <div className="text-xs text-slate-500">Lines: a positive amount is payable to them, a negative one is recovered from them (advance, notice pay not served, unreturned items…).</div>
           {estBusy && <div className="text-xs text-slate-500">Working out the salary up to the last working day…</div>}
+          {mealsAfter && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"><input type="checkbox" checked={chargeMeals} onChange={(e) => toggleCharge(e.target.checked)} />
+            <span className="flex-1 min-w-0">Meals after the last working day: {mealsAfter.count} ({mealsAfter.days.map((d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })).join(", ")}) · ₹{mealsAfter.cost.toLocaleString("en-IN")}{mealsAfter.unpriced ? ` (+${mealsAfter.unpriced} with no price set)` : ""}. <span className="text-slate-500">{chargeMeals ? "Charged in this settlement." : "The company bears them. Tick to charge them in this settlement."}</span></span></label>}
           {est.length > 0 && <div className="text-xs rounded-lg bg-amber-50 text-amber-900 px-2.5 py-1.5">The salary up to the last working day is an estimate from attendance. Issue this after that month&apos;s payroll is approved to show the exact amount.</div>}
           {rows.map((r, i) => <div key={i} className="flex gap-2" onChange={() => setTouched(true)}>
             <input className="inp flex-1" aria-label="Particulars" value={r.label} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />

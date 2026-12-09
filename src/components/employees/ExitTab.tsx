@@ -7,7 +7,7 @@ import { useRole } from "@/lib/roles";
 import { istToday } from "@/lib/attendance";
 import { fmtShort } from "@/lib/employeeList";
 import { MAX_UPLOAD, prepareUpload } from "@/lib/compress";
-import { EXIT_TYPE, ITEMS, LETTER_LABEL, PAY_ACTION, REHIRE, isCleared, rupees, type Exit, type ExitItem, type ExitType, type ItemKey, type PayAction, type Rehire } from "@/lib/offboarding";
+import { EXIT_TYPE, ITEMS, LETTER_LABEL, NO_AMOUNT, NO_ITEMS, PAY_ACTION, REHIRE, isCleared, rupees, type Exit, type ExitItem, type ExitType, type ItemKey, type PayAction, type Rehire } from "@/lib/offboarding";
 import { DOC_TYPES, type Employee, type LetterRow } from "@/lib/types";
 import PromptDialog, { type PromptSpec } from "../PromptDialog";
 import ExitLetters from "./ExitLetters";
@@ -15,9 +15,9 @@ import ShareDoc from "./ShareDoc";
 
 type Slip = { line_id: string; pay_month: string; project: string | null; net: number; held: boolean };
 type Doc = { doc_type: string; file_path: string | null; status: string };
-type Form = { exit_type: ExitType; resigned_on: string; last_day: string; reason: string; notes: string; rehire: Rehire; rehire_note: string; pay_action: PayAction; pay_reason: string };
-const blankForm = (e: Employee): Form => ({ exit_type: "resigned", resigned_on: "", last_day: e.left_on || istToday(), reason: "", notes: "", rehire: "yes", rehire_note: "", pay_action: "pay", pay_reason: "" });
-const formOf = (x: Exit): Form => ({ exit_type: x.exit_type, resigned_on: x.resigned_on || "", last_day: x.last_day, reason: x.reason, notes: x.notes, rehire: x.rehire, rehire_note: x.rehire_note, pay_action: x.pay_action, pay_reason: x.pay_reason });
+type Form = { exit_type: ExitType; resigned_on: string; last_day: string; left_site_on: string; reason: string; notes: string; rehire: Rehire; rehire_note: string; pay_action: PayAction; pay_reason: string };
+const blankForm = (e: Employee): Form => ({ exit_type: "resigned", resigned_on: "", last_day: e.left_on || istToday(), left_site_on: "", reason: "", notes: "", rehire: "yes", rehire_note: "", pay_action: "pay", pay_reason: "" });
+const formOf = (x: Exit): Form => ({ exit_type: x.exit_type, resigned_on: x.resigned_on || "", last_day: x.last_day, left_site_on: x.left_site_on || "", reason: x.reason, notes: x.notes, rehire: x.rehire, rehire_note: x.rehire_note, pay_action: x.pay_action, pay_reason: x.pay_reason });
 const STATUS_PILL: Record<string, string> = { open: "bg-amber-50 text-amber-800", closed: "bg-emerald-50 text-emerald-700", cancelled: "bg-slate-100 text-slate-600" };
 const monthName = (iso: string) => new Date(iso.slice(0, 7) + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
@@ -55,8 +55,13 @@ export default function ExitTab({ emp, onChange }: { emp: Employee; onChange: (e
   async function save() {
     if (!form) return; setBusy("save"); setErr("");
     const args = { p_type: form.exit_type, p_last_day: form.last_day, p_resigned_on: form.resigned_on || null, p_reason: form.reason, p_notes: form.notes, p_rehire: form.rehire, p_rehire_note: form.rehire_note, p_pay_action: form.pay_action, p_pay_reason: form.pay_reason };
-    const { error } = current && current.status === "open" ? await supabase().rpc("exit_update", { p_exit: current.id, ...args }) : await supabase().rpc("exit_start", { p_employee: emp.id, ...args });
-    setBusy(""); if (error) { setErr(error.message); return; }
+    if (form.left_site_on && form.left_site_on < form.last_day) { setBusy(""); setErr("Left the site should be on or after the last working day."); return; }
+    const res = current && current.status === "open" ? await supabase().rpc("exit_update", { p_exit: current.id, ...args }) : await supabase().rpc("exit_start", { p_employee: emp.id, ...args });
+    if (res.error) { setBusy(""); setErr(res.error.message); return; }
+    // the day they left the site (meals only after the last working day): 2026-12-site-dates.sql
+    const xid = current && current.status === "open" ? current.id : (res.data as string | null);
+    if (xid && (form.left_site_on || current?.left_site_on)) { const r2 = await supabase().rpc("exit_set_left_site", { p_exit: xid, p_date: form.left_site_on || null }); if (r2.error) { setBusy(""); setErr(`The exit is saved, but not the day they left the site: ${r2.error.message}`); await load(); return; } }
+    setBusy("");
     setForm(null); done(current ? "Exit updated ✓" : "Exit recorded ✓ Their last working day is set; payroll and attendance follow it."); await load(); await refreshEmp();
   }
   async function cancelExit() {
@@ -118,7 +123,7 @@ export default function ExitTab({ emp, onChange }: { emp: Employee; onChange: (e
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-4 text-sm">
-          <div><div className="lbl">Last working day</div>{fmtShort(current.last_day, true)}</div>
+          <div><div className="lbl">Last working day</div>{fmtShort(current.last_day, true)}{current.left_site_on && current.left_site_on > current.last_day && <div className="text-xs text-slate-500">Left the site {fmtShort(current.left_site_on, true)} (meals only after the last day)</div>}</div>
           {current.resigned_on && <div><div className="lbl">Resigned on</div>{fmtShort(current.resigned_on, true)}</div>}
           <div><div className="lbl">Salary</div><span className={current.pay_action === "pay" ? "" : "text-rose-700 font-medium"}>{PAY_ACTION[current.pay_action].label}</span>{current.pay_reason && <div className="text-xs text-slate-500">{current.pay_reason}</div>}</div>
           <div><div className="lbl">Rehire</div>{REHIRE[current.rehire]}{current.rehire_note && <div className="text-xs text-slate-500">{current.rehire_note}</div>}</div>
@@ -180,6 +185,7 @@ function ExitForm({ form, setForm, admin, busy, isNew, onSave, onCancel }: { for
       <div><div className="lbl">How are they leaving?</div><div className="flex flex-wrap gap-2">{(Object.keys(EXIT_TYPE) as ExitType[]).map((t) => <button key={t} type="button" className={`chip ${form.exit_type === t ? "chip-on" : ""}`} aria-pressed={form.exit_type === t} onClick={() => pickType(t)}>{EXIT_TYPE[t]}</button>)}</div></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block"><span className="lbl">Last working day</span><input type="date" className="inp" value={form.last_day} onChange={(e) => set({ last_day: e.target.value })} /><span className="text-xs text-slate-500">{form.exit_type === "absconded" ? "The last day they actually worked." : "Pay and the attendance sheet stop after this day."}</span></label>
+        <label className="block"><span className="lbl">Left the site on (optional)</span><input type="date" className="inp" min={form.last_day || undefined} value={form.left_site_on} onChange={(e) => set({ left_site_on: e.target.value })} /><span className="text-xs text-slate-500">If they stayed on after the last working day: meals until this day, no attendance or pay.</span></label>
         {form.exit_type !== "absconded" && <label className="block"><span className="lbl">{form.exit_type === "resigned" ? "Resignation date" : "Notice / decision date"} (optional)</span><input type="date" className="inp" value={form.resigned_on} onChange={(e) => set({ resigned_on: e.target.value })} /></label>}
       </div>
       <label className="block"><span className="lbl">Reason</span><input className="inp" value={form.reason} onChange={(e) => set({ reason: e.target.value })} placeholder={form.exit_type === "absconded" ? "e.g. Stopped reporting from 3 Nov; not reachable" : "e.g. Better opportunity, project completed…"} /></label>
@@ -203,9 +209,10 @@ function ExitForm({ form, setForm, admin, busy, isNew, onSave, onCancel }: { for
 function Checklist({ emp, exitId, open, items, advance, reload, setErr }: { emp: Employee; exitId: string; open: boolean; items: ExitItem[]; advance: number; reload: () => void; setErr: (s: string) => void }) {
   const [busy, setBusy] = useState("");
   const of = (k: ItemKey) => items.find((i) => i.item === k);
-  async function set(k: ItemKey, state: "done" | "na" | null, patch: { done_on?: string; note?: string; file?: string } = {}) {
+  async function set(k: ItemKey, state: "done" | "na" | "no" | null, patch: { done_on?: string; note?: string; file?: string; amount?: number } = {}) {
     const cur = of(k); setBusy(k); setErr("");
-    const { error } = await supabase().rpc("exit_item_set", { p_exit: exitId, p_item: k, p_state: state, p_done_on: patch.done_on ?? cur?.done_on ?? null, p_note: patch.note ?? cur?.note ?? "", p_file: patch.file ?? null });
+    const amount = state === "no" ? patch.amount ?? Number(cur?.amount ?? 0) : 0;
+    const { error } = await supabase().rpc("exit_item_set", { p_exit: exitId, p_item: k, p_state: state, p_done_on: patch.done_on ?? cur?.done_on ?? null, p_note: patch.note ?? cur?.note ?? "", p_file: patch.file ?? null, ...(amount ? { p_amount: amount } : {}) });
     setBusy(""); if (error) { setErr(error.message); return; } reload();
   }
   async function upload(k: ItemKey, picked: File) {
@@ -214,20 +221,30 @@ function Checklist({ emp, exitId, open, items, advance, reload, setErr }: { emp:
     const r = await fetch("/api/docs/upload", { method: "POST", body: fd }); setBusy("");
     if (!r.ok) { setErr(await r.text()); return; } const { path } = await r.json(); await set(k, of(k)?.state ?? "done", { file: path });
   }
+  // "No": what was not returned / done and, for items and accommodation, what to recover through the full and final settlement
+  async function sayNo(k: ItemKey, label: string) {
+    const cur = of(k);
+    const what = prompt(k === "handover" ? `What was not handed over? (${label})` : `What was not returned or not done? (${label})`, cur?.state === "no" ? cur.note : ""); if (what === null) return;
+    if (!what.trim() && k !== "handover") { setErr("Say what was not returned or not done."); return; }
+    let amount = 0;
+    if (NO_AMOUNT.includes(k)) { const a = prompt("Amount to recover in the full and final settlement (₹). Enter 0 to recover nothing.", String(cur?.state === "no" ? Number(cur.amount ?? 0) : 0)); if (a === null) return; amount = Math.max(0, Math.round((Number(a.replace(/[^\d.]/g, "")) || 0) * 100) / 100); }
+    await set(k, "no", { note: what.trim(), amount });
+  }
   const n = ITEMS.filter((i) => of(i.key)).length;
   return (
     <div className="card space-y-2" data-exit-checklist>
       <div className="flex items-center gap-2"><h3 className="font-semibold mr-auto">Exit checklist</h3><span className={`text-sm ${n === ITEMS.length ? "text-emerald-700" : "text-slate-500"}`}>{n}/{ITEMS.length} done</span></div>
       <ul className="divide-y divide-slate-100">{ITEMS.map((i) => { const it = of(i.key); return (
         <li key={i.key} className="py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span className="min-w-0 flex-1 basis-56"><span className={`block text-sm font-medium ${it ? "" : "text-slate-800"}`}>{it?.state === "done" ? "✓ " : it?.state === "na" ? "— " : ""}{i.label}</span>
+          <span className="min-w-0 flex-1 basis-56"><span className={`block text-sm font-medium ${it?.state === "no" ? "text-rose-800" : it ? "" : "text-slate-800"}`}>{it?.state === "done" ? "✓ " : it?.state === "na" ? "— " : it?.state === "no" ? "✗ " : ""}{i.label}</span>
             <span className="block text-xs text-slate-500">{i.key === "advances" ? (advance > 0 ? `Outstanding: ${rupees(advance)}. ` : "No advance outstanding. ") : ""}{i.hint}{i.key === "accommodation" ? <> <Link className="text-blue-700 underline" href="/accommodation">Accommodation</Link></> : null}</span>
-            {it && <span className="block text-xs text-slate-500">{it.state === "done" ? `Done${it.done_on ? ` on ${fmtShort(it.done_on, true)}` : ""}` : "Not applicable"}{it.note ? ` · ${it.note}` : ""}</span>}</span>
+            {it && <span className={`block text-xs ${it.state === "no" ? "text-rose-700" : "text-slate-500"}`}>{it.state === "done" ? `Done${it.done_on ? ` on ${fmtShort(it.done_on, true)}` : ""}` : it.state === "no" ? `No${Number(it.amount) > 0 ? ` · ${rupees(Number(it.amount))} to recover in the F&F` : ""}` : "Not applicable"}{it.note ? ` · ${it.note}` : ""}</span>}</span>
           {it?.file_path && <a className="text-xs text-blue-700 underline" href={`/api/docs/view?path=${encodeURIComponent(it.file_path)}`} target="_blank" rel="noreferrer">View file</a>}
           {open && <span className="flex flex-wrap items-center gap-1.5">
             {it?.state === "done" && <input type="date" aria-label={`${i.label}: date`} className="inp !w-auto !py-1 text-xs" value={it.done_on ?? ""} max={istToday()} onChange={(e) => e.target.value && set(i.key, "done", { done_on: e.target.value })} />}
-            {!it && <><button type="button" className="btn btn-sm" disabled={busy === i.key} onClick={() => set(i.key, "done")}>Done</button><button type="button" className="btn btn-sm" disabled={busy === i.key} onClick={() => set(i.key, "na")}>N/A</button></>}
-            {it && <button type="button" className="text-xs text-slate-500 underline" disabled={busy === i.key} onClick={() => { const v = prompt(`Note for "${i.label}"`, it.note); if (v !== null) set(i.key, it.state, { note: v }); }}>Note</button>}
+            {!it && <><button type="button" className="btn btn-sm" disabled={busy === i.key} onClick={() => set(i.key, "done")}>Done</button>{NO_ITEMS.includes(i.key) && <button type="button" className="btn btn-sm" disabled={busy === i.key} onClick={() => sayNo(i.key, i.label)}>No</button>}<button type="button" className="btn btn-sm" disabled={busy === i.key} onClick={() => set(i.key, "na")}>N/A</button></>}
+            {it?.state === "no" && <button type="button" className="text-xs text-slate-500 underline" disabled={busy === i.key} onClick={() => sayNo(i.key, i.label)}>Change</button>}
+            {it && it.state !== "no" && <button type="button" className="text-xs text-slate-500 underline" disabled={busy === i.key} onClick={() => { const v = prompt(`Note for "${i.label}"`, it.note); if (v !== null) set(i.key, it.state, { note: v }); }}>Note</button>}
             {it && <label className="text-xs text-blue-700 underline cursor-pointer">{busy === i.key ? "…" : it.file_path ? "Replace file" : "Attach file"}<input type="file" className="hidden" onChange={(e) => e.target.files?.[0] && upload(i.key, e.target.files[0])} /></label>}
             {it && <button type="button" className="text-xs text-red-700 underline" disabled={busy === i.key} onClick={() => set(i.key, null)}>Undo</button>}
           </span>}

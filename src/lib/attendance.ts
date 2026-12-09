@@ -18,7 +18,7 @@ export function teaByDay(teas: TeaCount[], rates: MealRate[], vendorId: string):
   teas.filter((t) => t.vendor_id === vendorId && t.cups > 0).forEach((t) => { const p = rateFor(rates, vendorId, "tea", t.work_date); const e = out.get(t.work_date) ?? { cups: 0, cost: 0, unpriced: 0 }; e.cups += t.cups; if (p === null) e.unpriced += t.cups; else e.cost += p * t.cups; out.set(t.work_date, e); });
   return out;
 }
-export type Person = { employee_id: string; emp_no: string | null; full_name: string; designation: string | null; week_off: string | null; join_date: string | null };
+export type Person = { employee_id: string; emp_no: string | null; full_name: string; designation: string | null; week_off: string | null; join_date: string | null; duty_to?: string | null };   // duty_to: last working day (2026-12-site-dates.sql)
 export type AttRow = { id?: string; employee_id: string; project_id: string; work_date: string; status: Status | null; breakfast_vendor_id: string | null; lunch_vendor_id: string | null; dinner_vendor_id: string | null; rank?: number; set_by_role?: string | null; updated_by?: string | null; updated_at?: string | null };
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -33,8 +33,10 @@ export const isLocked = (iso: string) => istParts() >= `${iso} 23:00:00`;
 export const isFuture = (iso: string) => iso > istToday();
 
 export const isWeeklyOff = (p: Person, iso: string) => !!p.week_off && dayName(iso) === p.week_off;
-/** What the sheet shows for a person with no saved row: weekly off on their off day, otherwise nothing marked yet. */
-export const effectiveStatus = (p: Person, iso: string, row?: AttRow): Status | null => row?.status ?? (isWeeklyOff(p, iso) ? "off" : null);
+/** On site but not on duty: after arriving and before joining, or after the last working day before leaving the site. Meals only, no work status. */
+export const mealsOnly = (p: Person, iso: string) => (!!p.join_date && iso < p.join_date) || (!!p.duty_to && iso > p.duty_to);
+/** What the sheet shows for a person with no saved row: weekly off on their off day, otherwise nothing marked yet (and never a status on a meals-only day). */
+export const effectiveStatus = (p: Person, iso: string, row?: AttRow): Status | null => (mealsOnly(p, iso) ? null : row?.status ?? (isWeeklyOff(p, iso) ? "off" : null));
 
 export const rateFor = (rates: MealRate[], vendorId: string | null, meal: Meal | "tea", iso: string): number | null => {
   if (!vendorId) return null;
