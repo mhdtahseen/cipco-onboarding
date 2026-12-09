@@ -35,7 +35,7 @@ export function monthGrid(payees: KeyedPayee[]): Grid {
     if (i.state === "running") { runCat.set(p.category, (runCat.get(p.category) ?? 0) + i.total); running[i.month] = (running[i.month] ?? 0) + i.total; return; }
     const pend = pendingOf(i); if (pend <= 0.004) return; months.add(i.month); const r = cells.get(p.category) ?? {}; r[i.month] = (r[i.month] ?? 0) + pend; cells.set(p.category, r);
   }));
-  const order: Category[] = ["food", "transport", "accommodation", "gas", "equipment", "salary", "statutory"];
+  const order: Category[] = ["food", "transport", "accommodation", "gas", "equipment", "salary", "statutory", "mobilisation"];
   return { months: [...months].sort(), running, rows: order.filter((c) => cells.has(c) || runCat.has(c)).map((c) => ({ category: c, cells: cells.get(c) ?? {}, running: runCat.get(c) ?? 0, total: Object.values(cells.get(c) ?? {}).reduce((s, n) => s + n, 0) })) };
 }
 

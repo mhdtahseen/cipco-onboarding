@@ -9,6 +9,7 @@ import { ARRIVAL_FIELD, EMPTY, FIELD_GROUPS, PAYROLL_GROUP, PCC_GROUP, REGISTER_
 import { usePoliceLists } from "@/lib/policeStations";
 import ListPick from "@/components/ListPick";
 import ProjectLinks from "@/components/employees/ProjectLinks";
+import Journeys from "@/components/employees/Journeys";
 
 /** Stationed at: Site (posted to one project, on its attendance) or Head office (no posting, linked to projects). Departments that are head office by default. */
 const STATION_FIELD: FieldDef = { key: "stationed_at", label: "Stationed at", hint: "Head office: never on a site's attendance or onsite team; linked to projects for gate passes." };
@@ -181,6 +182,7 @@ export default function EmployeeForm({ initial, onSaved }: { initial: Record<str
         </details>); })}
       {headOffice && v.id && <ProjectLinks employeeId={v.id} projects={projects} />}
       {!isNew && <SalarySummary emp={initial as Employee} />}
+      {!isNew && initial?.id && <Journeys emp={initial as Employee} />}
       <div className="flex flex-wrap items-center gap-3 sticky bottom-[var(--bottom-nav-h,0px)] z-10 border-t border-slate-200 bg-[#f6f7fb] py-3">
         <button className="btn btn-primary" disabled={busy || (!isNew && !dirty)} onClick={save}>{busy ? "Saving…" : v.id ? "Save changes" : "Add candidate"}</button>
         {dirty && !busy && <><span className="text-sm text-amber-700">● Unsaved changes</span>{!isNew && <button type="button" className="btn btn-sm" onClick={() => { setV(initial as Record<string, any>); setShown([]); setMsg(""); }}>Discard</button>}</>}

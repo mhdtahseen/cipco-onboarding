@@ -12,7 +12,7 @@ import ExpectedCard, { salaryView, type SalarySets } from "@/components/payroll/
 export type MERow = { key: string; pid: string; project: string; name: string; billed: number; month: number; notes: string[] };
 export type MECat = { category: Category; rows: MERow[]; billed: number; month: number; total: number };
 export type MonthEnd = { ym: string; cats: MECat[]; billed: number; month: number; total: number; salaryLoading: boolean; salaryErr: string };
-const ORDER: Category[] = ["salary", "statutory", "food", "transport", "accommodation", "purchases", "gas", "equipment"];
+const ORDER: Category[] = ["salary", "statutory", "food", "transport", "accommodation", "purchases", "gas", "equipment", "mobilisation"];
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 const split = (billed: number, month: number) => [billed >= 0.5 && `unpaid bills ${inr(billed)}`, month >= 0.5 && `this month ${inr(month)}`].filter(Boolean).join(" · ");
 const monthName = (ym: string) => new Date(`${ym}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });

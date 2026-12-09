@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase/client";
 import { fetchPayroll, owedFrom } from "@/lib/payrollData";
 import { addMonth, expectedLine, monthEnd, type Adjustment } from "@/lib/payroll";
 import { istToday, rateFor, type MealRate } from "@/lib/attendance";
+import { sharesOf, type JLine } from "@/lib/mobilisation";
 
 type Slip = { line_id: string; pay_month: string; project: string | null; net: number; held: boolean };
 const KINDS: ExitLetterKind[] = ["relieving", "experience", "recommendation", "settlement", "absconding_notice"];
@@ -40,6 +41,21 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
     setChargeMeals(on); if (!touched || !mealsAfter) return;   // untouched lines follow defaultRows; edited ones get the line added or taken out here
     setRows((rs) => (on ? [...rs.filter((r) => !r.label.startsWith("Less: meals after the last working day")), { label: mealsLabel(mealsAfter), amount: -mealsAfter.cost }] : rs.filter((r) => !r.label.startsWith("Less: meals after the last working day"))));
   }
+  // Joining travel (Expenses → Mobilisation, to site): may be recovered when they leave within a month of joining. Off by default: the company bears it.
+  const [joinTravel, setJoinTravel] = useState(0); const [chargeTravel, setChargeTravel] = useState(false);
+  const travelLabel = "Less: joining travel (left within a month of joining)";
+  const withinMonth = (() => { const j = emp.join_date, l = exit?.last_day; if (!j || !l) return false; const d = new Date(j + "T00:00:00"); d.setMonth(d.getMonth() + 1); return l < d.toISOString().slice(0, 10); })();
+  useEffect(() => { if (kind !== "settlement" || !withinMonth) { setJoinTravel(0); return; } let live = true; (async () => {
+    const sb = supabase(); const { data: mp, error } = await sb.from("mobilisation_people").select("mobilisation_id").eq("employee_id", emp.id); if (error || !mp?.length) return;
+    const ids = mp.map((x: { mobilisation_id: string }) => x.mobilisation_id);
+    const [js, ls, pp] = await Promise.all([sb.from("mobilisations").select("id").in("id", ids).eq("direction", "to_site").is("voided_at", null), sb.from("mobilisation_lines").select("*").in("mobilisation_id", ids), sb.from("mobilisation_people").select("*").in("mobilisation_id", ids)]);
+    let sum = 0; ((js.data || []) as { id: string }[]).forEach((j) => { const people = ((pp.data || []) as { mobilisation_id: string; employee_id: string }[]).filter((p) => p.mobilisation_id === j.id).map((p) => p.employee_id); sum += sharesOf(people, ((ls.data || []) as JLine[]).filter((l) => l.mobilisation_id === j.id))[emp.id] ?? 0; });
+    if (live) setJoinTravel(Math.round(sum));
+  })(); return () => { live = false; }; }, [kind, emp.id, withinMonth]);   // eslint-disable-line react-hooks/exhaustive-deps
+  function toggleTravel(on: boolean) {
+    setChargeTravel(on); if (!touched || !joinTravel) return;
+    setRows((rs) => (on ? [...rs.filter((r) => r.label !== travelLabel), { label: travelLabel, amount: -joinTravel }] : rs.filter((r) => r.label !== travelLabel)));
+  }
   // What is still to be paid to them: every approved salary not paid in full (2026-12-exit-dues.sql), and for a month with no approved payroll yet
   // (usually the month they leave in) an estimate from their attendance and salary up to the last working day (Admin only: it reads payroll).
   // When that month's payroll is approved, the estimate gives way to the slip's exact net, as long as the letter has not been issued.
@@ -71,8 +87,9 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
     // the exit checklist: items not returned / accommodation, with an amount to recover
     items.filter((i) => i.state === "no" && Number(i.amount) > 0).forEach((i) => out.push({ label: `Less: ${(ITEMS.find((x) => x.key === i.item)?.label ?? i.item).toLowerCase().replace(/^company items returned$/, "company items not returned").replace(/^accommodation vacated$/, "accommodation")}${i.note ? ` (${i.note})` : ""}`, amount: -Number(i.amount) }));
     if (chargeMeals && mealsAfter && mealsAfter.cost > 0) out.push({ label: mealsLabel(mealsAfter), amount: -mealsAfter.cost });
+    if (chargeTravel && joinTravel > 0) out.push({ label: travelLabel, amount: -joinTravel });
     return out;
-  }, [slips, dues, est, advance, m, items, chargeMeals, mealsAfter]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [slips, dues, est, advance, m, items, chargeMeals, mealsAfter, chargeTravel, joinTravel]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the worked-out lines replace the draft's until someone edits them
   useEffect(() => { if (kind !== "settlement" || touched || dues === null) return; setRows(defaultRows); const dft = draftLetter("settlement", emp, exit, { rows: defaultRows, notice, settled }); setText(dft.paragraphs.join("\n\n")); }, [defaultRows]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -126,6 +143,8 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
           {estBusy && <div className="text-xs text-slate-500">Working out the salary up to the last working day…</div>}
           {mealsAfter && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"><input type="checkbox" checked={chargeMeals} onChange={(e) => toggleCharge(e.target.checked)} />
             <span className="flex-1 min-w-0">Meals after the last working day: {mealsAfter.count} ({mealsAfter.days.map((d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })).join(", ")}) · ₹{mealsAfter.cost.toLocaleString("en-IN")}{mealsAfter.unpriced ? ` (+${mealsAfter.unpriced} with no price set)` : ""}. <span className="text-slate-500">{chargeMeals ? "Charged in this settlement." : "The company bears them. Tick to charge them in this settlement."}</span></span></label>}
+          {joinTravel > 0 && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"><input type="checkbox" checked={chargeTravel} onChange={(e) => toggleTravel(e.target.checked)} />
+            <span className="flex-1 min-w-0">They are leaving within a month of joining. Their joining travel cost ₹{joinTravel.toLocaleString("en-IN")} (Expenses → Mobilisation). <span className="text-slate-500">{chargeTravel ? "Recovered in this settlement." : "The company bears it. Tick to recover it in this settlement."}</span></span></label>}
           {est.length > 0 && <div className="text-xs rounded-lg bg-amber-50 text-amber-900 px-2.5 py-1.5">The salary up to the last working day is an estimate from attendance. Issue this after that month&apos;s payroll is approved to show the exact amount.</div>}
           {rows.map((r, i) => <div key={i} className="flex gap-2" onChange={() => setTouched(true)}>
             <input className="inp flex-1" aria-label="Particulars" value={r.label} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />

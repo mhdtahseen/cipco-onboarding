@@ -273,6 +273,18 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
       if (paid >= total) return; const key = `${run.project_id}:${k}`; const e = stat.get(key) ?? { total: 0, paid: 0, months: [], oldest: null, items: [] as DueItem[] }; e.total += total; e.paid += Math.min(paid, total); e.months.push(ym); const due = statDue(ym, k); e.items.push({ month: ym, label: `${KIND[k]} ${monthName(ym)}`, total, paid: Math.min(paid, total), dueOn: due, state: "billed" }); if (!e.oldest || due < e.oldest) e.oldest = due; stat.set(key, e); }); });
   stat.forEach((e, key) => { const [pid, k] = key.split(":") as [string, keyof typeof KIND]; add(pid, { key: `statutory:${key}`, category: "statutory", name: KIND[k], forWhat: `${e.months.sort().map((m) => monthName(m).replace(/ \d{4}$/, "")).join(", ")}: pay on the government portal`, total: e.total, paid: e.paid, oldestDue: e.oldest, mode: "portal", items: e.items }); });
 
+  // Mobilisation: travel a person paid for and is to be reimbursed directly (not with salary), until marked reimbursed (2026-12-mobilisation.sql)
+  const mlines = await soft<{ id: string; mobilisation_id: string; kind: string; description: string; amount: number; paid_by: string | null; settle: string | null; reimbursed_on: string | null }>(() => sb.from("mobilisation_lines").select("id, mobilisation_id, kind, description, amount, paid_by, settle, reimbursed_on").eq("settle", "direct").is("reimbursed_on", null));
+  if (mlines.length) {
+    const mj = await soft<{ id: string; project_id: string; travel_on: string; voided_at: string | null; from_place: string; to_place: string }>(() => sb.from("mobilisations").select("id, project_id, travel_on, voided_at, from_place, to_place").is("voided_at", null));
+    const who = [...new Set(mlines.map((l) => l.paid_by).filter(Boolean))] as string[];
+    const names = who.length ? await soft<{ id: string; full_name: string }>(() => sb.from("employees").select("id, full_name").in("id", who)) : [];
+    const owed = new Map<string, { pid: string; emp: string; items: DueItem[]; total: number }>();
+    mlines.forEach((l) => { const j = mj.find((x) => x.id === l.mobilisation_id); if (!j || !l.paid_by) return; const k = `${j.project_id}:${l.paid_by}`; const e = owed.get(k) ?? { pid: j.project_id, emp: l.paid_by, items: [], total: 0 };
+      e.items.push({ month: String(j.travel_on).slice(0, 7), label: `Travel ${[j.from_place, j.to_place].filter(Boolean).join(" → ") || ""} (${l.kind === "local" ? "local fare" : l.kind}${l.description ? `, ${l.description}` : ""})`.replace("Travel  (", "Travel ("), total: num(l.amount), paid: 0, dueOn: j.travel_on, state: "billed" }); e.total += num(l.amount); owed.set(k, e); });
+    owed.forEach((e, k) => add(e.pid, { key: `mobilisation:${k}`, category: "mobilisation", name: names.find((n) => n.id === e.emp)?.full_name ?? "Employee", forWhat: "Travel they paid for: reimburse, then mark it in Expenses → Mobilisation", total: e.total, paid: 0, oldestDue: e.items.map((i) => i.dueOn!).sort()[0] ?? null, mode: "upi", items: e.items }));
+  }
+
   const out = projects.filter((p) => by.has(p.id)).map((p) => ({ id: p.id, name: p.name, payees: by.get(p.id)! }));
   return { projects: out, notIncluded, monthEnd };
 }

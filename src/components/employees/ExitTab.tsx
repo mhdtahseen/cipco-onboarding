@@ -123,7 +123,8 @@ export default function ExitTab({ emp, onChange }: { emp: Employee; onChange: (e
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-4 text-sm">
-          <div><div className="lbl">Last working day</div>{fmtShort(current.last_day, true)}{current.left_site_on && current.left_site_on > current.last_day && <div className="text-xs text-slate-500">Left the site {fmtShort(current.left_site_on, true)} (meals only after the last day)</div>}</div>
+          <div><div className="lbl">Last working day</div>{fmtShort(current.last_day, true)}{current.left_site_on && current.left_site_on > current.last_day && <div className="text-xs text-slate-500">Left the site {fmtShort(current.left_site_on, true)} (meals only after the last day)</div>}
+            <Link className="text-xs text-blue-700 underline" href={`/expenses?tab=mobilisation&new=from_site&employee=${emp.id}${emp.project_id ? `&project=${emp.project_id}` : ""}&date=${current.left_site_on || current.last_day}`}>Add their journey home</Link></div>
           {current.resigned_on && <div><div className="lbl">Resigned on</div>{fmtShort(current.resigned_on, true)}</div>}
           <div><div className="lbl">Salary</div><span className={current.pay_action === "pay" ? "" : "text-rose-700 font-medium"}>{PAY_ACTION[current.pay_action].label}</span>{current.pay_reason && <div className="text-xs text-slate-500">{current.pay_reason}</div>}</div>
           <div><div className="lbl">Rehire</div>{REHIRE[current.rehire]}{current.rehire_note && <div className="text-xs text-slate-500">{current.rehire_note}</div>}</div>

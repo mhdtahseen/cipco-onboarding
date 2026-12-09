@@ -10,6 +10,8 @@ import DueView from "@/components/DueView";
 import SpentView from "@/components/SpentView";
 import BillsView from "@/components/BillsView";
 import DepositsView from "@/components/DepositsView";
+import MobilisationView, { type MobilisationStart } from "@/components/MobilisationView";
+import type { Direction } from "@/lib/mobilisation";
 import { PageLoader } from "@/components/Loader";
 import { useExpectedSalary } from "@/components/payroll/ExpectedCard";
 import { monthEndOf } from "@/components/MonthEndPanel";
@@ -25,6 +27,9 @@ const monthWord = (ym: string) => new Date(ym + "-01T00:00:00").toLocaleDateStri
 export default function ExpensesPage() {
   const { role } = useRole(); const today = istToday(); const cur = today.slice(0, 7);
   const [tab, setTab] = useState<Tab>("due"); const [project, setProject] = useState(""); const [add, setAdd] = useState(false); const [ready, setReady] = useState(false);
+  // Mobilisation (travel to and from site): Admin and Operations, alongside the permission-driven tabs (2026-12-mobilisation.sql)
+  const [mob, setMob] = useState(false); const [mobStart, setMobStart] = useState<MobilisationStart>(null); const mayMob = role === "admin" || role === "staff";
+  const pick = (t: Tab) => { setMob(false); setTab(t); };
   const { tabs: shownTabs } = useAllowedTabs("expenses", TABS, tab, setTab); const see = shownTabs.some(([k]) => k === "due"), mayList = shownTabs.some(([k]) => k === "spent"), mayBills = shownTabs.some(([k]) => k === "bills"), mayDeposits = shownTabs.some(([k]) => k === "deposits") && (role === "admin" || role === "staff"); const mayAdd = usePerms().can("expenses", "create", "spent");
   const data = useExpenseData();
   const [due, setDue] = useState<PaymentsDue | null>(null); const [dueErr, setDueErr] = useState("");
@@ -32,8 +37,10 @@ export default function ExpensesPage() {
   const me = useMemo(() => monthEndOf(due, salary, project, today), [due, salary, project, today]);
 
   // ?tab=spent&project=<id>&add=1 : links from the project page
-  useEffect(() => { const q = new URLSearchParams(window.location.search); if (q.get("tab") === "spent") setTab("spent"); if (q.get("tab") === "bills") setTab("bills"); if (q.get("tab") === "deposits") setTab("deposits"); const p = q.get("project"); if (p) setProject(p); if (q.get("add") === "1") { setTab("spent"); setAdd(true); } setReady(true); }, []);
-  useEffect(() => { if (!ready) return; const q = new URLSearchParams(); q.set("tab", tab); if (project) q.set("project", project); window.history.replaceState(null, "", `/expenses?${q}`); }, [tab, project, ready]);
+  useEffect(() => { const q = new URLSearchParams(window.location.search); if (q.get("tab") === "spent") setTab("spent"); if (q.get("tab") === "bills") setTab("bills"); if (q.get("tab") === "deposits") setTab("deposits"); const p = q.get("project"); if (p) setProject(p); if (q.get("add") === "1") { setTab("spent"); setAdd(true); }
+    if (q.get("tab") === "mobilisation") { setMob(true); const d = q.get("new"); if (d) setMobStart({ direction: (["to_site", "from_site", "between_sites"].includes(d) ? d : "to_site") as Direction, employee: q.get("employee") ?? undefined, date: q.get("date") ?? undefined, project: p ?? undefined }); }
+    setReady(true); }, []);
+  useEffect(() => { if (!ready) return; const q = new URLSearchParams(); q.set("tab", mob ? "mobilisation" : tab); if (project) q.set("project", project); window.history.replaceState(null, "", `/expenses?${q}`); }, [tab, project, ready, mob]);
   useEffect(() => { if (!see) return; (async () => { const r = await fetch("/api/payments-due"); if (!r.ok) { setDueErr(await r.text()); return; } setDue(await r.json()); })(); }, [see]);
 
   const strip = useMemo(() => {
@@ -55,7 +62,7 @@ export default function ExpensesPage() {
   const scope = project ? data.projects.find((p) => p.id === project)?.name ?? "this project" : "all projects";
 
   if (!role) return <PageLoader />;
-  if (!see && !mayList && !mayBills && !mayDeposits) return <p className="text-slate-500">You do not have access to expenses.</p>;
+  if (!see && !mayList && !mayBills && !mayDeposits && !mayMob) return <p className="text-slate-500">You do not have access to expenses.</p>;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
@@ -77,16 +84,18 @@ export default function ExpensesPage() {
       </div>
 
       <div role="tablist" aria-label="Expenses" className="flex border-b border-slate-200">
-        {see && <button role="tab" aria-selected={tab === "due"} className={`tab ${tab === "due" ? "tab-on" : ""}`} onClick={() => setTab("due")}>Due{strip.overdue > 0 && <span className="ml-1.5 rounded-full bg-rose-50 text-rose-700 px-1.5 text-[11px]">overdue</span>}</button>}
-        {mayList && <button role="tab" aria-selected={tab === "spent"} className={`tab ${tab === "spent" ? "tab-on" : ""}`} onClick={() => setTab("spent")}>Spent</button>}
-        {mayDeposits && <button role="tab" aria-selected={tab === "deposits"} className={`tab ${tab === "deposits" ? "tab-on" : ""}`} onClick={() => setTab("deposits")}>Deposits</button>}
-        {mayBills && <button role="tab" aria-selected={tab === "bills"} className={`tab ${tab === "bills" ? "tab-on" : ""}`} onClick={() => setTab("bills")}>Bills</button>}
+        {see && <button role="tab" aria-selected={!mob && tab === "due"} className={`tab ${!mob && tab === "due" ? "tab-on" : ""}`} onClick={() => pick("due")}>Due{strip.overdue > 0 && <span className="ml-1.5 rounded-full bg-rose-50 text-rose-700 px-1.5 text-[11px]">overdue</span>}</button>}
+        {mayList && <button role="tab" aria-selected={!mob && tab === "spent"} className={`tab ${!mob && tab === "spent" ? "tab-on" : ""}`} onClick={() => pick("spent")}>Spent</button>}
+        {mayDeposits && <button role="tab" aria-selected={!mob && tab === "deposits"} className={`tab ${!mob && tab === "deposits" ? "tab-on" : ""}`} onClick={() => pick("deposits")}>Deposits</button>}
+        {mayMob && <button role="tab" aria-selected={mob} className={`tab ${mob ? "tab-on" : ""}`} onClick={() => setMob(true)}>Mobilisation</button>}
+        {mayBills && <button role="tab" aria-selected={!mob && tab === "bills"} className={`tab ${!mob && tab === "bills" ? "tab-on" : ""}`} onClick={() => pick("bills")}>Bills</button>}
       </div>
 
-      {tab === "bills" && mayBills && <BillsView project={project} />}
-      {tab === "deposits" && mayDeposits && <DepositsView projects={data.projects} project={project} onChanged={data.reload} />}
-      {tab === "due" && see && <DueView d={due} err={dueErr} project={project} me={me} salary={salary} />}
-      {tab === "spent" && (data.err ? <p className="warn">{data.err}</p> : data.loading ? <PageLoader /> :
+      {mob && mayMob && <MobilisationView projects={data.projects} project={project} start={mobStart} onChanged={data.reload} />}
+      {!mob && tab === "bills" && mayBills && <BillsView project={project} />}
+      {!mob && tab === "deposits" && mayDeposits && <DepositsView projects={data.projects} project={project} onChanged={data.reload} />}
+      {!mob && tab === "due" && see && <DueView d={due} err={dueErr} project={project} me={me} salary={salary} />}
+      {!mob && tab === "spent" && (data.err ? <p className="warn">{data.err}</p> : data.loading ? <PageLoader /> :
         <SpentView projects={data.projects} cats={data.cats} setCats={data.setCats} exps={data.exps} reload={data.reload} project={project} setProject={setProject} openAdd={add} onAddClosed={() => setAdd(false)} />)}
     </div>
   );
