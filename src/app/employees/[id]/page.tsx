@@ -97,7 +97,7 @@ function EmployeeScreen() {
         </div>
       </div>
       {joiner && <JoinerCard emp={emp} invite={joiner} onChanged={() => { touched.current = true; loadEmp(); setDocsKey((k) => k + 1); }} />}
-      <PipelineBar emp={emp} onChange={setEmp} />
+      <PipelineBar emp={emp} onChange={setEmp} holdOnboard={joiner && !joiner.decided_at ? "This is a new joiner from the site and is not approved yet. Approve them in the card above: that marks them Onboarded and opens their attendance catch-up." : undefined} />
       <div>
         <div className="space-y-4 min-w-0">
           <div role="tablist" className="flex border-b border-slate-200 overflow-x-auto">{tabs.map((t) => <button key={t.slug} role="tab" aria-selected={slug === t.slug} className={`tab ${slug === t.slug ? "tab-on" : ""}`} onClick={() => goTab(t.slug)}>{t.label}{badge(t.slug) && <span className="ml-1.5 text-xs font-normal text-slate-500">{badge(t.slug)}</span>}</button>)}</div>

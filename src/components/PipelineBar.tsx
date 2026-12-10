@@ -5,7 +5,8 @@ import { REJECT_REASONS, STAGES, stageIndex, stageLabel } from "@/lib/pipeline";
 import type { Employee } from "@/lib/types";
 import { Icon } from "./NavIcons";
 
-export default function PipelineBar({ emp, onChange }: { emp: Employee; onChange: (e: Employee) => void }) {
+// holdOnboard: why this person cannot be moved to Onboarded here (a joiner from a site not approved yet: approving them does it, and opens their catch-up)
+export default function PipelineBar({ emp, onChange, holdOnboard }: { emp: Employee; onChange: (e: Employee) => void; holdOnboard?: string }) {
   const [open, setOpen] = useState(false); const [reason, setReason] = useState(REJECT_REASONS[0]); const [note, setNote] = useState(""); const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
   const rejected = emp.outcome === "rejected"; const cur = stageIndex(emp.stage);
   async function patch(p: Record<string, any>) {
@@ -17,7 +18,9 @@ export default function PipelineBar({ emp, onChange }: { emp: Employee; onChange
   const next = !rejected ? STAGES[cur + 1] : undefined;
   // Moving one step forward is the normal case and needs no question; jumping or going back could be a slip of the finger, so ask first.
   const setStage = (k: string) => {
-    if (rejected || k === emp.stage) return; const d = stageIndex(k) - cur;
+    if (rejected || k === emp.stage) return;
+    if (k === "onboarded" && holdOnboard) { alert(holdOnboard); return; }
+    const d = stageIndex(k) - cur;
     if (d !== 1 && !confirm(d < 0 ? `Move back from ${stageLabel(emp.stage)} to ${stageLabel(k)}?` : `Skip ahead from ${stageLabel(emp.stage)} to ${stageLabel(k)}? The steps in between will show as done.`)) return;
     patch({ stage: k });
   };

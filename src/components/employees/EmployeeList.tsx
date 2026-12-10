@@ -79,12 +79,27 @@ export default function EmployeeList() {
 
   async function bulk(patch: Record<string, any>, done: string, confirmText?: string) {
     if (!live.length || (confirmText && !confirm(confirmText))) return;
-    setBusy(true); setMsg("");
-    const { error } = await supabase().from("employees").update({ ...patch, updated_at: new Date().toISOString() }).in("id", live);
-    setBusy(false); if (error) { setMsg(error.message); return; }
-    setRows((rs) => rs.map((r) => (live.includes(r.id) ? { ...r, ...patch, updated_at: new Date().toISOString() } : r))); swrDrop("employees"); setMsg(`${done} for ${live.length} ${live.length === 1 ? "person" : "people"} ✓`); setSel([]); setTimeout(() => setMsg(""), 3000);
+    return bulkIds(live, patch, done);
   }
-  const moveStage = (k: string) => k && bulk({ stage: k }, `Moved to ${stageLabel(k)}`, `Move ${live.length} ${live.length === 1 ? "person" : "people"} to ${stageLabel(k)}?${k === "onboarded" ? " They will appear in the Onboarded list." : ""}`);
+  async function bulkIds(ids: string[], patch: Record<string, any>, done: string) {
+    if (!ids.length) return;
+    setBusy(true); setMsg("");
+    const { error } = await supabase().from("employees").update({ ...patch, updated_at: new Date().toISOString() }).in("id", ids);
+    setBusy(false); if (error) { setMsg(error.message); return; }
+    setRows((rs) => rs.map((r) => (ids.includes(r.id) ? { ...r, ...patch, updated_at: new Date().toISOString() } : r))); swrDrop("employees"); setMsg(`${done} for ${ids.length} ${ids.length === 1 ? "person" : "people"} ✓`); setSel([]); setTimeout(() => setMsg(""), 3000);
+  }
+  const moveStage = (k: string) => {
+    if (!k) return;
+    // joiners from a site not approved yet are onboarded only by approving them on their page (that also opens their catch-up)
+    const held = k === "onboarded" ? live.filter((id) => site[id]) : [];
+    if (held.length) {
+      const names = held.map((id) => rows.find((r) => r.id === id)?.full_name).filter(Boolean).join(", ");
+      if (held.length === live.length) { alert(`${names} ${held.length === 1 ? "is a new joiner" : "are new joiners"} from the site, not approved yet. Approve them on their page: that marks them Onboarded.`); return; }
+      if (!confirm(`${names} ${held.length === 1 ? "is a new joiner" : "are new joiners"} from the site, not approved yet, and will be left out (approve them on their page). Move the other ${live.length - held.length} to Onboarded? They will appear in the Onboarded list.`)) return;
+      const ids = live.filter((id) => !site[id]); return bulkIds(ids, { stage: k }, "Moved to Onboarded");
+    }
+    bulk({ stage: k }, `Moved to ${stageLabel(k)}`, `Move ${live.length} ${live.length === 1 ? "person" : "people"} to ${stageLabel(k)}?${k === "onboarded" ? " They will appear in the Onboarded list." : ""}`);
+  };
   const assignProject = (id: string) => { const p = projects.find((x) => x.id === id); if (p) bulk({ project: p.name, project_id: p.id, ...(p.location ? { site_location: p.location } : {}) }, `Assigned to ${p.name}`, `Assign ${live.length} ${live.length === 1 ? "person" : "people"} to ${p.name}? Their work location changes to the project's.`); };
 
   const filterControls = (
