@@ -6,6 +6,7 @@ import { disableLeavers } from "@/lib/loginAccess";
 import { jslAutoSend } from "@/lib/jslAuto";
 import { companyDocReminders } from "@/lib/companyReminders";
 import { catchupNotices } from "@/lib/catchupNotices";
+import { dispatchPush } from "@/lib/pushDispatch";
 import { decideNotices, istDate, istMinutes, WATCH_FROM, WATCH_UNTIL, type Snapshot } from "@/lib/reminders";
 
 export const runtime = "nodejs";
@@ -23,7 +24,10 @@ export async function POST(req: NextRequest) {
   const leavers = await disableLeavers(db);
   if (leavers.failed.length) console.error("day-watch: could not disable", leavers.failed);
   await db.rpc("usage_prune").then(() => {}, () => {});
-  await db.rpc("notif_prune").then(() => {}, () => {});   // read notifications older than 90 days (2026-12-notifications.sql)   // app activity older than a month is deleted (2026-11-usage-activity.sql)
+  await db.rpc("notif_prune").then(() => {}, () => {});   // read notifications older than 90 days (2026-12-notifications.sql)
+  // updates not yet on phones (normally sent the moment they are saved; this catches any missed, and what waited through quiet hours): src/lib/pushDispatch.ts
+  const pushed = await dispatchPush(db).catch((e) => ({ error: (e as Error).message }));
+  if ("error" in pushed) console.error("day-watch: notifications to phones", pushed.error);   // app activity older than a month is deleted (2026-11-usage-activity.sql)
   // from 08:30 (not Sundays): bills authorized for the JSL portal and not sent go out one at a time (src/lib/jslAuto.ts; the database checks the time)
   const jsl = await jslAutoSend(db).catch((e) => ({ error: (e as Error).message }));
   if ("error" in jsl) console.error("day-watch: JSL automatic send", jsl.error);

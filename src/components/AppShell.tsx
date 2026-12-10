@@ -137,6 +137,9 @@ function Shell({ path, children }: { path: string; children: React.ReactNode }) 
   const closeRef = useRef<HTMLButtonElement>(null);
   const perms = usePerms(); const items = visibleItemsWith(role, perms.matrix);
   useUsageBeacon(!!role && role !== "none", path);   // the Admin's activity log: when the app is open and on screen, and which page
+  // opened from a phone / desktop notification (?nid=…, src/lib/pushDispatch.ts): that update is marked read, and the address tidied
+  useEffect(() => { const u = new URL(window.location.href); const nid = u.searchParams.get("nid"); if (!nid) return; u.searchParams.delete("nid"); window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+    if (/^[0-9a-f-]{36}$/.test(nid)) void supabase().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", nid).is("read_at", null).then(() => {}, () => {}); }, [path]);
   const minimal = role ? items.length <= 1 : hint === "min";   // a single-purpose login gets no sidebar or bottom bar
   const item = itemFor(path); const title = path === "/no-access" ? "No access" : path === "/company" ? "Company" : item?.label ?? "CIPCO Operations";
 

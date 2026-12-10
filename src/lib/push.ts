@@ -19,6 +19,7 @@ export type PushPayload = { title: string; body: string; url: string; tag?: stri
 export type PushResult = { configured: boolean; devices: Record<string, number> };
 
 let ready = false;
+export const pushConfigured = () => configure();
 function configure(): boolean {
   const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, priv = process.env.VAPID_PRIVATE_KEY;
   if (!pub || !priv) return false;
@@ -34,17 +35,29 @@ export async function sendPush(userIds: string[], payload: PushPayload, opts: { 
   const sendTo = opts.record === false ? userIds : await record(db, userIds, payload, configure());   // kept under the bell too; people who switched this category off get neither
   if (!configure()) return { configured: false, devices };
   if (!sendTo.length) return { configured: true, devices };
-  const { data: subs } = await db.from("push_subscriptions").select("*").in("user_id", sendTo);
-  const body = JSON.stringify(payload);
-  await Promise.all(((subs || []) as any[]).map(async (s) => {
+  const sent = await deliverEach(db, sendTo.map((u) => ({ user_id: u, payload })));
+  Object.entries(sent).forEach(([u, n]) => { devices[u] = n; });
+  return { configured: true, devices };
+}
+
+/** Hands each message to every device its person has switched on (phones and desktop browsers). A device that has gone (uninstalled, permission removed)
+ *  is forgotten. Returns, for each person, how many devices took it. Used by sendPush and by the notification sender (pushDispatch.ts). */
+export async function deliverEach(db: ReturnType<typeof adminClient>, items: { user_id: string; payload: PushPayload }[]): Promise<Record<string, number>> {
+  const out: Record<string, number> = {}; if (!items.length || !configure()) return out;
+  const users = [...new Set(items.map((i) => i.user_id))];
+  const { data: subs } = await db.from("push_subscriptions").select("*").in("user_id", users);
+  const byUser = new Map<string, any[]>(); ((subs || []) as any[]).forEach((s) => { const l = byUser.get(s.user_id) ?? []; l.push(s); byUser.set(s.user_id, l); });
+  const gone = new Set<string>();
+  await Promise.all(items.flatMap((it) => (byUser.get(it.user_id) ?? []).map(async (s) => {
+    if (gone.has(s.id)) return;
     try {
-      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, { TTL: 3600, urgency: "high" });
-      devices[s.user_id] = (devices[s.user_id] || 0) + 1;
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(it.payload), { TTL: 3600, urgency: "high" });
+      out[it.user_id] = (out[it.user_id] || 0) + 1;
       await db.from("push_subscriptions").update({ last_sent_at: new Date().toISOString(), fail_count: 0 }).eq("id", s.id);
     } catch (e: any) {
-      if (e?.statusCode === 404 || e?.statusCode === 410) await db.from("push_subscriptions").delete().eq("id", s.id);
+      if (e?.statusCode === 404 || e?.statusCode === 410) { gone.add(s.id); await db.from("push_subscriptions").delete().eq("id", s.id); }
       else await db.from("push_subscriptions").update({ fail_count: (s.fail_count || 0) + 1 }).eq("id", s.id);
     }
-  }));
-  return { configured: true, devices };
+  })));
+  return out;
 }

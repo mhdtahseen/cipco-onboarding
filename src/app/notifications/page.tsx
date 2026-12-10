@@ -21,6 +21,7 @@ export default function NotificationsPage() {
     const { data, error } = await q; if (error) { setErr(/notifications/.test(error.message) ? "Notifications are not set up in the database yet (2026-12-notifications.sql)." : error.message); setRows([]); return; }
     const all = (data || []) as Notif[]; setMore(all.length > limit); setRows(all.slice(0, limit));
   }, [cat, unreadOnly, limit]);
+  useEffect(() => { const c = new URLSearchParams(window.location.search).get("cat"); if (c && NOTIF_CATEGORIES.some((x) => x.key === c)) setCat(c); }, []);   // a summary notification opens its category
   useEffect(() => { load(); }, [load]);
   useEffect(() => { (async () => { const { data } = await supabase().from("notification_prefs").select("category, mode"); setPrefs(Object.fromEntries(((data || []) as { category: string; mode: Mode }[]).map((p) => [p.category, p.mode]))); })(); }, []);
   async function open(n: Notif) { if (!n.read_at) await supabase().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", n.id); router.push(n.url || "/"); }
