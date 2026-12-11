@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { companyPtFor, showCompanyPt } from "@/lib/companyPt";
 import { serverClient } from "@/lib/supabase/server";
 import { buildPayslips } from "@/lib/pdf/payslip";
 import { mailBcc, mailConfigured, mailFrom, mailTransport, validEmail } from "@/lib/mail";
@@ -42,7 +43,7 @@ async function testSend(sb: Awaited<ReturnType<typeof serverClient>>, r: any, ru
   if (!all.length) return NextResponse.json({ error: "Calculate the draft first, so there is a salary slip to send." }, { status: 409 });
   const { line } = all[0]; const name = String(line.snapshot?.name ?? "");
   try {
-    const pdf = await buildPayslips([{ projectName: proj?.name ?? "", payMonth: r.pay_month, line }]); const m = slipEmail(name, r.pay_month);
+    const pdf = await buildPayslips([{ projectName: proj?.name ?? "", payMonth: r.pay_month, line: showCompanyPt(line, (await companyPtFor(sb, r.project_id, r.pay_month))[line.employee_id] ?? 0) }]); const m = slipEmail(name, r.pay_month);
     await mailTransport().sendMail({ from: mailFrom(), to: to.trim(), subject: `[TEST] ${m.subject}`, text: `This is a test. In a real send, this goes to ${name || "the employee"} only.\n\n${m.text}`, html: `<p style="font:12px Arial;color:#b54708">This is a test. In a real send, this goes to ${name.replace(/[<&]/g, "") || "the employee"} only.</p>${m.html}`, attachments: [{ filename: m.file, content: Buffer.from(pdf), contentType: "application/pdf" }] });
     return NextResponse.json({ ok: true, to: to.trim(), sample: name });
   } catch (e) { return NextResponse.json({ error: `The mailbox refused it: ${String((e as Error).message || e).slice(0, 200)}` }, { status: 502 }); }
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
     const name = String(line.snapshot?.name ?? "");
     if (!validEmail(email)) { results.push({ lineId: line.id, name, email, status: "no_email" }); continue; }
     try {
-      const pdf = await buildPayslips([{ projectName: proj?.name ?? "", payMonth: r.pay_month, line }]); const m = slipEmail(name, r.pay_month);
+      const pdf = await buildPayslips([{ projectName: proj?.name ?? "", payMonth: r.pay_month, line: showCompanyPt(line, (await companyPtFor(sb, r.project_id, r.pay_month))[line.employee_id] ?? 0) }]); const m = slipEmail(name, r.pay_month);
       await tx.sendMail({ from: mailFrom(), to: email.trim(), bcc: mailBcc(), subject: m.subject, text: m.text, html: m.html, attachments: [{ filename: m.file, content: Buffer.from(pdf), contentType: "application/pdf" }] });
       results.push({ lineId: line.id, name, email, status: "sent" });
     } catch (e) { results.push({ lineId: line.id, name, email, status: "failed", error: String((e as Error).message || e).slice(0, 200) }); }

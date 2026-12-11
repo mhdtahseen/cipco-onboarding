@@ -3,6 +3,7 @@ import { companyData } from "./companyServer";
 import { PF_REGISTERED } from "./company";
 import { PF_HIDDEN_MONTHS, defaultPeriod, itemStates, missingOf, monthEndOf, monthOf, monthsOf, type Facts, type FileItem, type ItemState } from "./compliance";
 import { EXIT_TYPE, type Exit, type ExitType } from "./offboarding";
+import { showCompanyPt } from "./companyPt";
 import type { Employee, LetterRow } from "./types";
 
 // Server only: everything a bill's compliance pack is made from, read with the signed-in Admin's own access (payroll and invoices are Admin only).
@@ -90,6 +91,10 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   const lines: PLine[] = approved.length ? (await all<any>((a, b) => sb.from("payroll_lines").select("*").in("run_id", approved.map((r) => r.id)).order("id").range(a, b)))
     .map((l) => ({ ...l, ...Object.fromEntries(["days_in_month", "paid_days", "lop_days", "gross", "deductions", "net", "pf_emp", "pf_er", "pf_admin", "esi_emp", "esi_er", "pt", "er_total"].map((k) => [k, n(l[k])])), pay_month: monthOfRun[l.run_id] })) : [];
   lines.forEach((l) => { if (PF_HIDDEN_MONTHS.includes(l.pay_month) && l.pf_emp > 0) hidePf(l); });
+  // PT the company paid shows on the slips as a deduction, with the same amount in the earnings (src/lib/companyPt.ts)
+  { const { data: pc } = approved.length ? await sb.from("payroll_pt_company").select("employee_id, pay_month, amount").eq("project_id", pid).in("pay_month", approved.map((r) => r.pay_month)) : { data: [] };
+    const pcs = (pc || []) as { employee_id: string; pay_month: string; amount: number }[];
+    lines.forEach((l, i) => { const a = pcs.filter((x) => x.employee_id === l.employee_id && String(x.pay_month) === l.pay_month).reduce((s, x) => s + Number(x.amount), 0); if (a) lines[i] = showCompanyPt(l, a); }); }
   const attendance = windowFrom && windowTo ? await all<any>((a, b) => sb.from("attendance").select("employee_id,work_date,status,breakfast_vendor_id,lunch_vendor_id,dinner_vendor_id").eq("project_id", pid).gte("work_date", windowFrom).lte("work_date", windowTo).order("work_date").order("employee_id").range(a, b)) : [];
 
   // the register: everyone paid in these months or marked on the project's attendance

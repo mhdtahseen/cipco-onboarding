@@ -5,6 +5,8 @@ import { ITEM, ITEMS, periodLabel, type ItemKey } from "@/lib/compliance";
 import { buildPart } from "@/lib/pdf/compliance";
 import { registersExcel } from "@/lib/complianceExcel";
 import { r2Get } from "@/lib/r2";
+import { ptData } from "@/lib/ptStatement";
+import { companyData } from "@/lib/companyServer";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -33,7 +35,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     for (let i = 0; i < ids.length; i += 150) { const { data } = await sb.from("employee_documents").select("employee_id,file_path").eq("doc_type", "photo").in("employee_id", ids.slice(i, i + 150)); for (const r of (data || []) as { employee_id: string; file_path: string | null }[]) if (r.file_path) out[r.employee_id] = await r2Get(r.file_path).catch(() => null); }
     return out;
   };
-  const pdf = await buildPart(d, states, part as ItemKey | "pack", { seal: q.get("seal") !== "0", read: (p) => r2Get(p).catch(() => null), photos });
+  const pt = async () => { const months = d.months.map((m) => m.slice(0, 7)); if (!months.length) return null; const [data, co] = await Promise.all([ptData(sb, months, invoice.project_id), companyData()]); return { projectName: d.project.name, months: data, ptrc: (co.ptrc || "").trim() }; };
+  const pdf = await buildPart(d, states, part as ItemKey | "pack", { seal: q.get("seal") !== "0", read: (p) => r2Get(p).catch(() => null), photos, pt });
   const fname = `${part === "pack" ? "Compliance pack" : ITEM[part as ItemKey].label.replace(/[/()]/g, " ").replace(/\s+/g, " ").trim()} - ${base}.pdf`;
   return new NextResponse(Buffer.from(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${encodeURIComponent(fname)}"` } });
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { companyPtFor, showCompanyPt } from "@/lib/companyPt";
 import { adminClient } from "@/lib/supabase/admin";
 import { buildPayslips } from "@/lib/pdf/payslip";
 import { verifySlip } from "@/lib/slipLink";
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
   const name = String(line.snapshot?.name ?? "employee").replace(/[^\w ]/g, "").trim(), ym = String(run.pay_month).slice(0, 7), file = `Salary slip ${name} ${ym}.pdf`;
   const mode = req.nextUrl.searchParams.get("file");   // "download" saves the PDF, "view" opens it in the browser; with neither, show the page below
   if (mode === "download" || mode === "view") {
-    const pdf = await buildPayslips([{ projectName: proj?.name ?? "", payMonth: run.pay_month, line }]);
+    const pdf = await buildPayslips([{ projectName: proj?.name ?? "", payMonth: run.pay_month, line: showCompanyPt(line, (await companyPtFor(db, run.project_id, run.pay_month))[line.employee_id] ?? 0) }]);
     return new NextResponse(Buffer.from(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `${mode === "download" ? "attachment" : "inline"}; filename="${file}"`, "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow, noarchive" } });
   }
   const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");

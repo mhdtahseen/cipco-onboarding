@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { monthName, monthStart, statDue, statutoryTotals } from "@/lib/payroll";
 import type { usePayroll } from "@/lib/payrollData";
@@ -44,6 +44,7 @@ export default function StatutoryTab({ P, pid, ym, today }: { P: P; pid: string;
         <div className="overflow-x-auto"><table className="w-full text-sm min-w-[36rem]"><thead className="text-[11px] uppercase tracking-wide text-slate-400"><tr><th className="text-left py-1">Item</th><th className="text-left">Made up of</th><th className="text-right">Due</th><th className="text-left pl-3">By</th><th className="text-right">Remitted</th><th className="text-right">Left</th></tr></thead>
           <tbody className="divide-y divide-slate-100">{rows.map((r) => { const left = Math.max(0, r.total - paidOf(r.k)); const by = statDue(ym, r.k); return <tr key={r.k}><td className="py-2 font-medium">{r.label}</td><td className="text-xs text-slate-500">{approved ? r.parts : "—"}</td><td className="text-right tabular-nums">₹{inr(r.total)}</td><td className={`pl-3 ${left > 0 && today > by ? "text-rose-700 font-medium" : "text-slate-500"}`}>{new Date(by + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td><td className="text-right tabular-nums">₹{inr(paidOf(r.k))}</td><td className={`text-right tabular-nums ${left > 0 ? "text-amber-800 font-medium" : ""}`}>₹{inr(left)}</td></tr>; })}</tbody></table></div>
         <p className="text-xs text-slate-400">PF and ESI are due by the 15th of the next month; Professional tax by the last day of the payroll month. Check the dates and the wage month with your CA.</p></section>
+      <PtStatement pid={pid} ym={ym} />
       <section className="card space-y-3"><h2 className="font-medium">Record a remittance</h2>
         {err && <p className="warn">{err}</p>}{msg && <p className="text-sm text-green-700">{msg}</p>}
         <div className="flex flex-wrap gap-2 items-end"><select className="inp !w-40" aria-label="Remittance type" value={f.kind} onChange={(e) => { const k = e.target.value; const r = rows.find((x) => x.k === k); setF({ ...f, kind: k, amount: r ? String(Math.max(0, r.total - paidOf(k)) || "") : f.amount }); }}>{(Object.keys(KIND) as (keyof typeof KIND)[]).map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select>
@@ -55,4 +56,24 @@ export default function StatutoryTab({ P, pid, ym, today }: { P: P; pid: string;
         {!mine.length && <p className="text-sm text-slate-400">Nothing remitted for {monthName(ym)} yet.</p>}</section>
     </div>
   );
+}
+
+/** The Professional Tax statement for one or more months: who was on the approved payroll, what they earned, their slab and the PT (deducted or paid by the
+ *  company), with the summary by slab and the payments. For this project, or all projects (the PTRC return is filed for the company). PDF or Excel. */
+function PtStatement({ pid, ym }: { pid: string; ym: string }) {
+  const [from, setFrom] = useState(ym); const [to, setTo] = useState(ym); const [all, setAll] = useState(false);
+  useEffect(() => { setFrom(ym); setTo(ym); }, [ym]);
+  const ok = /^\d{4}-\d{2}$/.test(from) && /^\d{4}-\d{2}$/.test(to) && from <= to;
+  const href = (xlsx: boolean) => `/api/payroll-pt?from=${from}&to=${to}${all ? "" : `&project=${pid}`}${xlsx ? "&fmt=xlsx" : ""}`;
+  return (
+    <section className="card space-y-2" data-pt-statement><h2 className="font-medium">Professional Tax statement</h2>
+      <p className="text-xs text-slate-500">Everyone on the approved payroll each month, what they earned for the days worked, their slab and their PT (as on their salary slip), then the summary by slab and the payments. Ready to hand to a client. All projects is what is filed under the company&apos;s PTRC.</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div><label className="lbl">From</label><input type="month" className="inp !w-40" value={from} onChange={(e) => { setFrom(e.target.value); if (e.target.value > to) setTo(e.target.value); }} /></div>
+        <div><label className="lbl">To</label><input type="month" className="inp !w-40" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></div>
+        <div><label className="lbl">For</label><select className="inp !w-44" value={all ? "all" : "this"} onChange={(e) => setAll(e.target.value === "all")}><option value="this">This project</option><option value="all">All projects</option></select></div>
+        <a className={`btn btn-primary ${ok ? "" : "pointer-events-none opacity-50"}`} href={href(false)} target="_blank" rel="noreferrer">PDF</a>
+        <a className={`btn ${ok ? "" : "pointer-events-none opacity-50"}`} href={href(true)}>Excel</a>
+      </div>
+    </section>);
 }

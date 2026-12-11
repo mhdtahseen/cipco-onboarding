@@ -23,12 +23,12 @@ export const heads = (x: PackData) => ({
   establishment: `${x.project.name}${x.project.location ? `, ${x.project.location}` : ""}`, owner: x.client ?? "", employer: COMPANY.name, pan: companyPan(),
 });
 
-type Col = { h: string; w: number; align?: "left" | "right" | "center" };
-type Cell = string | { photo: Uint8Array | null };
-type Table = { size: [number, number]; title: string; sub?: string; rule?: string; meta: [string, string][]; cols: Col[]; rows: Cell[][]; numbers?: boolean; font?: number; minRowH?: number; empty?: string; foot?: string };
+export type Col = { h: string; w: number; align?: "left" | "right" | "center" };
+export type Cell = string | { photo: Uint8Array | null };
+export type Table = { size: [number, number]; title: string; sub?: string; rule?: string; meta: [string, string][]; cols: Col[]; rows: Cell[][]; numbers?: boolean; font?: number; minRowH?: number; empty?: string; foot?: string };
 
 /** A register: title block, column heads (repeated on every page), a row of column numbers, then the rows; rows that do not fit go to the next page. */
-async function table(doc: PDFDocument, f: Fonts, t: Table) {
+export async function table(doc: PDFDocument, f: Fonts, t: Table): Promise<{ page: PDFPage; y: number }> {
   const [W, H] = t.size, M = 24, fs = t.font ?? 6.5, lh = fs + 1.6, usable = W - 2 * M;
   const total = t.cols.reduce((s, c) => s + c.w, 0); const ws = t.cols.map((c) => (c.w / total) * usable);
   const xs = ws.map((_, i) => M + ws.slice(0, i).reduce((s, w) => s + w, 0));
@@ -69,6 +69,7 @@ async function table(doc: PDFDocument, f: Fonts, t: Table) {
     y -= rowH;
   }
   if (t.foot) { const fl = wrapPlain(f.ital, t.foot, 7.5, W - 2 * M); if (y - fl.length * 10 - 6 < M) start(); fl.forEach((l) => { y -= 10; text(page, l, M, y - 4, 7.5, f.ital, MUTE); }); }
+  return { page, y };
 }
 
 // ---------- 2. Employees Register (Form IV) ----------
@@ -104,7 +105,7 @@ export function form1Spec(x: PackData) {
       const s = l.snapshot || {}; const daily = l.kind === "daily";
       const basic = daily ? Number(s.rate || 0) : earned(l, /^Basic salary/) && l.paid_days ? Math.round((earned(l, /^Basic salary/) / l.paid_days) * l.days_in_month) : 0;
       rows.push([String(srOf[l.employee_id] ?? ""), s.name ?? "", s.designation ?? "", s.department ?? "", "Monthly",   /* wages are paid monthly, daily-wage workers included (their rate stays per day, column 9) */ d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
-        `${amt(basic)}${daily ? " /day" : " /month"}`, "0.00", "0.00", "0.00", "0.00", amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net), d(paidOn(l)), ""]);
+        `${amt(basic)}${daily ? " /day" : " /month"}`, "0.00", "0.00", "0.00", "0.00", amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net - Number((l as { company_pt?: number }).company_pt || 0)), d(paidOn(l)), ""]);
     });
   }
   return { cols, rows };
@@ -120,7 +121,8 @@ export async function paymentsTable(doc: PDFDocument, f: Fonts, x: PackData) {
   const rows: Cell[][] = []; let total = 0;
   for (const m of x.months) x.lines.filter((l) => l.pay_month === m).sort((a, b) => (srOf[a.employee_id] ?? 999) - (srOf[b.employee_id] ?? 999)).forEach((l) => {
     const ps = x.payments.filter((p) => p.line_id === l.id); const paid = ps.reduce((s, p) => s + p.amount, 0); total += paid;
-    rows.push([String(srOf[l.employee_id] ?? ""), l.snapshot?.name ?? "", monthShort(m), amt(l.net), amt(paid), ps.map((p) => d(p.paid_on)).join(", "), [...new Set(ps.map((p) => p.mode.toUpperCase()))].join(", "), ps.map((p) => p.reference).filter(Boolean).join(", "), l.held ? "On hold" : paid + 0.005 < l.net ? "Part paid" : ""]);
+    const co = Number((l as { company_pt?: number }).company_pt || 0);
+    rows.push([String(srOf[l.employee_id] ?? ""), l.snapshot?.name ?? "", monthShort(m), amt(l.net - co), amt(paid), ps.map((p) => d(p.paid_on)).join(", "), [...new Set(ps.map((p) => p.mode.toUpperCase()))].join(", "), ps.map((p) => p.reference).filter(Boolean).join(", "), l.held ? "On hold" : paid + 0.005 < l.net ? "Part paid" : co ? `incl. PT ${amt(co)} paid by the company` : ""]);
   });
   await table(doc, f, { size: A4L, title: "SALARY PAYMENTS", sub: periodLabel(x.months), meta: [["Establishment", h.establishment], ["Employer", h.employer]], numbers: false, font: 7.5,
     cols: [{ h: "Sr. No.", w: 2.4, align: "center" }, { h: "Name", w: 9 }, { h: "Month", w: 3.6 }, { h: "Net wages", w: 4.2, align: "right" }, { h: "Paid", w: 4.2, align: "right" }, { h: "Paid on", w: 4.4 }, { h: "Mode", w: 3 }, { h: "Reference (UTR)", w: 8 }, { h: "Remarks", w: 3.6 }],
@@ -216,7 +218,7 @@ export async function filesOf(doc: PDFDocument, f: Fonts, x: PackData, items: st
 export const fileLabel = (item: string, month: string | null) => `${item === "undertaking" ? "HR Undertaking" : item === "payment_proof" ? "Payment proof" : item === "pt" ? "Professional tax" : item.startsWith("pf_") ? `PF ${PF_PARTS.find((p) => p.key === item)?.label ?? ""}` : "Document"}${month ? `, ${monthLabel(month)}` : ""}`;
 
 /** One item as its own PDF, or the whole pack (cover first, then 1 to 12) */
-export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>> }): Promise<Uint8Array> {
+export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>>; pt?: () => Promise<import("../ptStatement").PtInput | null> }): Promise<Uint8Array> {
   const doc = await newDoc(); const f = await embedFonts(doc);
   const st = (k: ItemKey) => states.find((s) => s.key === k)!;
   const add = async (k: ItemKey) => {
@@ -234,6 +236,7 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
         for (const sp of x.statutory.filter((z) => z.kind === "pf" && z.proof_path)) await appendFile(doc, f, `PF challan, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(sp.proof_path!));
         await filesOf(doc, f, x, ["pf_challan", "pf_ecr", "pf_receipt"], o.read, fileLabel); return;
       case "pt": if (na) { await naNote(doc, f, x, k, na, o.seal); return; } if (s.state === "na") { await naNote(doc, f, x, k, s.note, o.seal); return; }
+        { const st = o.pt ? await o.pt() : null; if (st && st.months.some((m) => m.rows.length)) await (await import("./ptStatement")).ptPages(doc, f, st); }   // the PT statement for these months, then the challans
         for (const sp of x.statutory.filter((z) => z.kind === "pt" && z.proof_path)) await appendFile(doc, f, `Professional tax, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(sp.proof_path!));
         await filesOf(doc, f, x, ["pt"], o.read, fileLabel); return;
       case "bonus": case "bonus_register": await bonusNote(doc, f, x, o.seal); return;

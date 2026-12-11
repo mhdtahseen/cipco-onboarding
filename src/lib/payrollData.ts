@@ -1,4 +1,5 @@
 "use client";
+import { showCompanyPt } from "./companyPt";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "./supabase/client";
 import { addMonth, monthEnd, monthStart, revisionArrears, type Adjustment, type DayStatus, type OwedAdvance, type PastLine, type PayEmp, type RevArrear, type Revision } from "./payroll";
@@ -30,8 +31,9 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     const bad = emp.error || runQ.error || advQ.error || adjQ.error || statQ.error || recQ.error; if (bad) return { d: null, err: bad.message + " — has the accountability SQL migration been run?" };
     let emps = (emp.data || []) as PayEmp[];
     // Professional tax the company pays itself this month (2026-12-pt-company.sql; none before it is run)
-    const ptc = await sb.from("payroll_pt_company").select("amount").eq("project_id", pid).eq("pay_month", monthStart(ym));
-    const ptCompany = ptc.error ? 0 : (ptc.data || []).reduce((s: number, r: { amount: number }) => s + Number(r.amount), 0);
+    const ptc = await sb.from("payroll_pt_company").select("employee_id, amount").eq("project_id", pid).eq("pay_month", monthStart(ym));
+    const ptRows = (ptc.error ? [] : ptc.data || []) as { employee_id: string; amount: number }[];
+    const ptCompany = ptRows.reduce((s, r) => s + Number(r.amount), 0);
     // attendance on this project over the window (this month and last month's tail), in pages of 1000
     const rows: { employee_id: string; work_date: string; status: DayStatus }[] = [];
     for (let f = 0; ; f += 1000) { const { data, error } = await sb.from("attendance").select("employee_id, work_date, status").eq("project_id", pid).gte("work_date", from).lte("work_date", to).order("work_date").range(f, f + 999); if (error) { setErr(error.message); break; } rows.push(...((data || []) as typeof rows)); if (!data || data.length < 1000) break; }
@@ -72,6 +74,8 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     if (run) { const [l, p] = await Promise.all([sb.from("payroll_lines").select("*").eq("run_id", run.id), sb.from("payroll_payments").select("*").eq("run_id", run.id).order("paid_on", { ascending: false })]); lines = ((l.data || []) as Line[]).map((x) => num(x, ["paid_days", "lop_days", "gross", "deductions", "net", "pf_emp", "pf_er", "pf_admin", "esi_emp", "esi_er", "pt", "er_total"])); payments = ((p.data || []) as Payment[]).map((x) => num(x, ["amount"])); }
     const recovered: Record<string, number> = {}; ((recQ.data || []) as { advance_id: string; amount: number }[]).forEach((r) => (recovered[r.advance_id] = (recovered[r.advance_id] || 0) + Number(r.amount)));
     const names: Record<string, string> = {}; emps.forEach((e) => (names[e.id] = e.full_name));
+    // PT the company paid for someone shows on their slip as a deduction, with the same amount in their earnings (src/lib/companyPt.ts)
+    if (ptRows.length) lines = lines.map((l) => showCompanyPt(l, ptRows.filter((r) => r.employee_id === l.employee_id).reduce((s, r) => s + Number(r.amount), 0)));
     return { d: { emps, att, revs, revArr, adjs: ((adjQ.data || []) as AdjRow[]).map((x) => num(x, ["amount", "days"])), advances: ((advQ.data || []) as AdvanceRow[]).map((x) => num(x, ["amount", "instalment"])), recovered, run, lines, payments, stat: ((statQ.data || []) as StatPay[]).map((x) => num(x, ["amount"])), names, ptCompany }, err };
 }
 
