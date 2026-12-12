@@ -75,6 +75,8 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     const recovered: Record<string, number> = {}; ((recQ.data || []) as { advance_id: string; amount: number }[]).forEach((r) => (recovered[r.advance_id] = (recovered[r.advance_id] || 0) + Number(r.amount)));
     const names: Record<string, string> = {}; emps.forEach((e) => (names[e.id] = e.full_name));
     // PT the company paid for someone shows on their slip as a deduction, with the same amount in their earnings (src/lib/companyPt.ts)
+    // lines approved before the person was numbered show today's number (display only; the approved line is unchanged)
+    { const noOf = new Map(emps.map((e) => [e.id, e.emp_no])); lines = lines.map((l) => (!l.snapshot?.emp_no && noOf.get(l.employee_id) ? { ...l, snapshot: { ...l.snapshot, emp_no: noOf.get(l.employee_id) } } : l)); }
     if (ptRows.length) lines = lines.map((l) => showCompanyPt(l, ptRows.filter((r) => r.employee_id === l.employee_id).reduce((s, r) => s + Number(r.amount), 0)));
     return { d: { emps, att, revs, revArr, adjs: ((adjQ.data || []) as AdjRow[]).map((x) => num(x, ["amount", "days"])), advances: ((advQ.data || []) as AdvanceRow[]).map((x) => num(x, ["amount", "instalment"])), recovered, run, lines, payments, stat: ((statQ.data || []) as StatPay[]).map((x) => num(x, ["amount"])), names, ptCompany }, err };
 }

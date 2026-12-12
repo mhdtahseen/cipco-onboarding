@@ -23,10 +23,17 @@ export async function companyPtFor(db: SupabaseClient, projectId: string, payMon
   const out: Record<string, number> = {}; ((data || []) as { employee_id: string; amount: number }[]).forEach((x) => { out[x.employee_id] = (out[x.employee_id] || 0) + Number(x.amount); });
   return out;
 }
-/** A run's lines as their slips show them */
-export async function slipsWithCompanyPt<L extends SlipLike & { employee_id: string }>(db: SupabaseClient, run: { project_id: string; pay_month: string }, lines: L[]): Promise<L[]> {
-  const co = await companyPtFor(db, run.project_id, run.pay_month); if (!Object.keys(co).length) return lines;
-  return lines.map((l) => showCompanyPt(l, co[l.employee_id] ?? 0));
+/** Lines whose snapshot has no employee number (approved before the person was numbered) take today's number from the employee record. Display only. */
+export async function fillEmpNo<L extends { employee_id: string; snapshot?: any }>(db: SupabaseClient, lines: L[]): Promise<L[]> {
+  const ids = [...new Set(lines.filter((l) => !l.snapshot?.emp_no).map((l) => l.employee_id))]; if (!ids.length) return lines;
+  const no: Record<string, string> = {};
+  for (let i = 0; i < ids.length; i += 150) { const { data } = await db.from("employees").select("id, emp_no").in("id", ids.slice(i, i + 150)); ((data || []) as { id: string; emp_no: string | null }[]).forEach((e) => { if (e.emp_no) no[e.id] = e.emp_no; }); }
+  return lines.map((l) => (!l.snapshot?.emp_no && no[l.employee_id] ? { ...l, snapshot: { ...(l.snapshot || {}), emp_no: no[l.employee_id] } } : l));
+}
+/** A run's lines as their slips show them: the employee number filled in, and PT the company paid shown as a deduction */
+export async function slipsWithCompanyPt<L extends SlipLike & { employee_id: string; snapshot?: any }>(db: SupabaseClient, run: { project_id: string; pay_month: string }, lines: L[]): Promise<L[]> {
+  const [co, filled] = await Promise.all([companyPtFor(db, run.project_id, run.pay_month), fillEmpNo(db, lines)]);
+  return Object.keys(co).length ? filled.map((l) => showCompanyPt(l, co[l.employee_id] ?? 0)) : filled;
 }
 /** The net pay a slip shows (after every deduction, PT the company paid included); the line's own net stays what was actually paid */
 export const slipNet = (l: { net: number; company_pt?: number }) => r2(Number(l.net) - Number(l.company_pt || 0));
