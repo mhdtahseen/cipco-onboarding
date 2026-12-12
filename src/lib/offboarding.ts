@@ -3,6 +3,7 @@
 import { COMPANY } from "./company";
 import { fmtDateLong, numToWordsIN } from "./format";
 import type { Employee } from "./types";
+import { draftShowCause, draftSuspension, draftTermination, draftWarning, terminationBlock, type Discipline, type TermNotice } from "./termination";
 
 export type ExitType = "resigned" | "contract_end" | "terminated" | "absconded";
 export type PayAction = "pay" | "hold" | "forfeit";
@@ -13,6 +14,8 @@ export type Exit = {
   rehire: Rehire; rehire_note: string; pay_action: PayAction; pay_reason: string; status: ExitStatus; close_note: string;
   created_by: string | null; created_at: string; closed_at: string | null; cancelled_at: string | null; cancel_reason: string; rehired_at: string | null;
   left_site_on?: string | null;   // 2026-12-site-dates.sql: on site (meals only) until this day
+  // 2026-12-termination.sql: a termination's cause, notice and incident (src/lib/termination.ts)
+  term_cause?: string; term_notice?: TermNotice | null; term_instant?: boolean; term_incident_on?: string | null; term_details?: string; term_show_cause?: string | null; term_skip_reason?: string;
 };
 export type ItemKey = "assets" | "handover" | "accommodation" | "advances" | "settlement" | "esi" | "pf";
 export type ExitItem = { item: ItemKey; state: "done" | "na" | "no"; amount?: number | null; done_on: string | null; note: string; file_path: string | null; done_by: string | null; updated_at: string };
@@ -38,14 +41,20 @@ export const ITEMS: { key: ItemKey; label: string; hint: string }[] = [
   { key: "pf", label: "Exit date marked on the EPFO portal", hint: "Date of exit and reason (e.g. Cessation / short service) on the EPFO unified portal." },
 ];
 
-export type ExitLetterKind = "relieving" | "experience" | "recommendation" | "settlement" | "absconding_notice";
+export type ExitLetterKind = "relieving" | "experience" | "recommendation" | "settlement" | "absconding_notice" | "warning" | "show_cause" | "suspension" | "termination";
 export const EXIT_LETTER: Record<ExitLetterKind, { label: string; code: string; file: string }> = {
   relieving: { label: "Relieving letter", code: "rl", file: "Relieving Letter" },
   experience: { label: "Experience letter", code: "exp", file: "Experience Letter" },
   recommendation: { label: "Letter of recommendation", code: "lor", file: "Letter of Recommendation" },
   settlement: { label: "Full and final settlement", code: "fnf", file: "Full and Final Settlement" },
   absconding_notice: { label: "Absconding notice", code: "abs", file: "Notice of Absence" },
+  warning: { label: "Warning letter", code: "wl", file: "Warning Letter" },
+  show_cause: { label: "Show cause notice", code: "scn", file: "Show Cause Notice" },
+  suspension: { label: "Suspension letter", code: "susp", file: "Suspension Letter" },
+  termination: { label: "Termination letter", code: "term", file: "Termination Letter" },
 };
+/** Discipline and termination letters: Admin only (2026-12-termination.sql) */
+export const ADMIN_LETTERS: ExitLetterKind[] = ["warning", "show_cause", "suspension", "termination"];
 export const isExitLetter = (k: string): k is ExitLetterKind => k in EXIT_LETTER;
 export const LETTER_LABEL: Record<string, string> = { offer: "Offer letter", appointment: "Appointment letter", ...Object.fromEntries(Object.entries(EXIT_LETTER).map(([k, v]) => [k, v.label])) };
 
@@ -54,8 +63,9 @@ export const isCleared = (items: ExitItem[], loginOk = true) => loginOk && ITEMS
 
 /** May this letter be issued now? Admin and Operations only. Operations follow the rules; an Admin may override them (the screen asks first).
  *  Returns null when allowed, else the reason it is not. */
-export function letterBlock(kind: ExitLetterKind, x: Exit | null, items: ExitItem[], loginOk = true): string | null {
-  if (kind === "absconding_notice") return null;
+export function letterBlock(kind: ExitLetterKind, x: Exit | null, items: ExitItem[], loginOk = true, ctx: { records: Discipline[]; today: string } = { records: [], today: "" }): string | null {
+  if (kind === "absconding_notice" || kind === "warning" || kind === "show_cause" || kind === "suspension") return null;
+  if (kind === "termination") return terminationBlock(x ? { ...x, term_cause: x.term_cause ?? "", term_notice: x.term_notice ?? null, term_instant: !!x.term_instant, term_incident_on: x.term_incident_on ?? null, term_details: x.term_details ?? "", term_show_cause: x.term_show_cause ?? null } : null, ctx.records, ctx.today);
   if (!x || x.status === "cancelled") return "Record the exit first.";
   if (kind === "settlement") return null;
   if (x.exit_type === "absconded") return "They absconded: relieving, experience and recommendation letters are not issued.";
@@ -68,7 +78,9 @@ export function letterBlock(kind: ExitLetterKind, x: Exit | null, items: ExitIte
 
 // ── the wording ──
 export type SettlementRow = { label: string; amount: number };   // + payable to them, − recovered from them
-export type ExitLetterDraft = { subject: string; to: "person" | "whom"; paragraphs: string[]; rows?: SettlementRow[]; ack?: boolean };
+export type ExitLetterDraft = { subject: string; to: "person" | "whom"; paragraphs: string[]; rows?: SettlementRow[]; ack?: boolean | "receipt" };
+/** What the discipline letters are drafted from (the form above the letter) */
+export type DiscArgs = { cause: string; incident_on: string; details: string; reply_by: string; from_on: string; show_cause_id: string };
 export type NoticeArgs = { notice_no: 1 | 2; absent_since: string; report_by: string; first_notice_on?: string };
 
 const d = (iso: string | null | undefined) => (iso ? fmtDateLong(iso) : "");
@@ -77,7 +89,12 @@ export const rupees = (n: number) => `₹${Math.abs(Math.round(n)).toLocaleStrin
 export const settlementNet = (rows: SettlementRow[]) => Math.round(rows.reduce((s, r) => s + (Number(r.amount) || 0), 0));
 
 /** The default draft of a letter. Everything in it can be edited on screen before it is issued. */
-export function draftLetter(kind: ExitLetterKind, e: Employee, x: Exit | null, extra: { rows?: SettlementRow[]; notice?: NoticeArgs; strengths?: string; settled?: boolean } = {}): ExitLetterDraft {
+export function draftLetter(kind: ExitLetterKind, e: Employee, x: Exit | null, extra: { rows?: SettlementRow[]; notice?: NoticeArgs; strengths?: string; settled?: boolean; disc?: DiscArgs; records?: Discipline[] } = {}): ExitLetterDraft {
+  const recs = extra.records ?? []; const da = extra.disc ?? { cause: "", incident_on: "", details: "", reply_by: "", from_on: "", show_cause_id: "" };
+  if (kind === "warning") return draftWarning(e, { ...da, records: recs });
+  if (kind === "show_cause") return draftShowCause(e, { ...da, records: recs });
+  if (kind === "suspension") return draftSuspension(e, { from_on: da.from_on, sc: recs.find((r) => r.id === da.show_cause_id) ?? null });
+  if (kind === "termination") return draftTermination(e, { last_day: x?.last_day ?? e.left_on ?? "", left_site_on: x?.left_site_on ?? null, term_cause: x?.term_cause ?? "", term_notice: x?.term_notice ?? null, term_instant: !!x?.term_instant, term_incident_on: x?.term_incident_on ?? null, term_details: x?.term_details ?? "", term_show_cause: x?.term_show_cause ?? null }, recs);
   const p = pronouns(e); const hon = e.gender === "Female" ? "Ms." : "Mr."; const name = `${hon} ${e.full_name}`;
   const role = e.designation || "a member of our team"; const co = COMPANY.name; const join = d(e.join_date), last = d(x?.last_day ?? e.left_on);
   const no = e.emp_no ? ` (Employee No. ${e.emp_no})` : ""; const dept = e.department ? ` in the ${e.department} Department` : ""; const proj = e.project ? `, working at our ${e.project} project` : "";

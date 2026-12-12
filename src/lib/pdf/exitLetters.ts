@@ -8,7 +8,7 @@ import { BOTTOM, H, INK, ML, MR, TOP_P1, W, Writer } from "./letters";
 // Exit letters (relieving, experience, recommendation, full and final settlement, absconding notice) on the same letterhead, seal and signature as the
 // offer and appointment letters. The wording comes from the issued snapshot (letters.sections), so a reprint is always what was issued.
 export async function buildExitLetterPdf(a: {
-  subject: string; to: "person" | "whom"; name: string; address: string[]; paragraphs: string[]; rows?: SettlementRow[] | null; ack?: boolean;
+  subject: string; to: "person" | "whom"; name: string; address: string[]; paragraphs: string[]; rows?: SettlementRow[] | null; ack?: boolean | "receipt";
   refNo: string; issuedOn: string; withSeal: boolean; empNo?: string; designation?: string;
 }): Promise<Uint8Array> {
   const doc = await newDoc(); const f = await embedFonts(doc); const w = new Writer(doc, f);
@@ -40,7 +40,7 @@ export async function buildExitLetterPdf(a: {
 
   if (a.ack) {
     await w.ensure(120); w.y += 34; w.text("Acknowledgement", ML, 11, f.bold); w.y += 4;
-    await w.para(`I, ${a.name.replace(/^(Mr\.|Ms\.)\s+/, "")}, confirm that I have received the above amount in full and final settlement of all my dues, and that I have no further claim against the company.`, { gap: 22 });
+    await w.para(a.ack === "receipt" ? `I, ${a.name.replace(/^(Mr\.|Ms\.)\s+/, "")}, acknowledge that I have received this letter.` : `I, ${a.name.replace(/^(Mr\.|Ms\.)\s+/, "")}, confirm that I have received the above amount in full and final settlement of all my dues, and that I have no further claim against the company.`, { gap: 22 });
     w.text("Signature: ___________________________", ML, 10, f.reg); w.y += 22; w.text("Date: _______________________________", ML, 10, f.reg);
   }
   doc.getPages().forEach((p, i, all) => { if (all.length < 2) return; const t = String(i + 1); p.drawText(t, { x: (W - f.reg.widthOfTextAtSize(t, 8.5)) / 2, y: 34, size: 8.5, font: f.reg, color: rgb(0.35, 0.35, 0.4) }); });

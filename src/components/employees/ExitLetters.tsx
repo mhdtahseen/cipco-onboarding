@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openViewer } from "@/lib/viewer";
-import { EXIT_LETTER, ITEMS, draftLetter, letterBlock, rupees, settlementNet, type Exit, type ExitItem, type ExitLetterKind, type NoticeArgs, type SettlementRow } from "@/lib/offboarding";
+import { ADMIN_LETTERS, EXIT_LETTER, ITEMS, draftLetter, letterBlock, rupees, settlementNet, type DiscArgs, type Exit, type ExitItem, type ExitLetterKind, type NoticeArgs, type SettlementRow } from "@/lib/offboarding";
+import { CAUSES, causeOf, countLabel, isMisconduct, noticePay, type Discipline } from "@/lib/termination";
 import type { Employee } from "@/lib/types";
 import { supabase } from "@/lib/supabase/client";
 import { fetchPayroll, owedFrom } from "@/lib/payrollData";
@@ -11,15 +12,21 @@ import { sharesOf, type JLine } from "@/lib/mobilisation";
 
 type Slip = { line_id: string; pay_month: string; project: string | null; net: number; held: boolean };
 const KINDS: ExitLetterKind[] = ["relieving", "experience", "recommendation", "settlement", "absconding_notice"];
+const plusDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("sv-SE"); };
 const monthName = (iso: string) => new Date(iso.slice(0, 7) + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
 /** Write and issue an exit letter: pick the kind, the wording is drafted from the employee and the exit, edit anything, preview, issue.
  *  Operations follow the rules (checklist finished, not absconded…); an Admin can override them after confirming. */
-export default function ExitLetters({ emp, exit, items, slips, advance, admin, loginOk = true, onIssued, initialKind = null }: { emp: Employee; exit: Exit | null; items: ExitItem[]; slips: Slip[]; advance: number; admin: boolean; loginOk?: boolean; onIssued: () => void; initialKind?: ExitLetterKind | null }) {
+export default function ExitLetters({ emp, exit, items, records = [], slips, advance, admin, loginOk = true, onIssued, initialKind = null }: { emp: Employee; exit: Exit | null; items: ExitItem[]; records?: Discipline[]; slips: Slip[]; advance: number; admin: boolean; loginOk?: boolean; onIssued: () => void; initialKind?: ExitLetterKind | null }) {
   const [kind, setKind] = useState<ExitLetterKind | null>(initialKind);
   const box = useRef<HTMLDivElement>(null); useEffect(() => { if (initialKind) setTimeout(() => box.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 300); }, [initialKind]);
   const [subject, setSubject] = useState(""); const [text, setText] = useState(""); const [rows, setRows] = useState<SettlementRow[]>([]); const [seal, setSeal] = useState(true);
   const [notice, setNotice] = useState<NoticeArgs>({ notice_no: 1, absent_since: "", report_by: "" });
+  // warning / show cause / suspension: what the letter is drafted from, and recorded on their discipline record when issued (2026-12-termination.sql)
+  const today = istToday(); const scs = records.filter((r) => r.kind === "show_cause" && !r.voided_at);
+  const [disc, setDisc] = useState<DiscArgs>({ cause: "", incident_on: today, details: "", reply_by: plusDays(today, 2), from_on: today, show_cause_id: scs[0]?.id ?? "" });
+  const setD = (p: Partial<DiscArgs>) => setDisc((x) => ({ ...x, ...p }));
+  const kinds = admin ? [...KINDS, ...ADMIN_LETTERS] : KINDS;
   const [busy, setBusy] = useState(""); const [err, setErr] = useState(""); const [ok, setOk] = useState("");
   const settled = items.some((i) => i.item === "settlement");
 
@@ -83,6 +90,7 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
     ds.filter((x) => x.net - x.paid > 0.5).forEach((x) => out.push({ label: `Salary for ${monthName(x.pay_month)} (net, as per salary slip${x.paid > 0 ? `, less ₹${Math.round(x.paid).toLocaleString("en-IN")} already paid` : ""}${x.held ? ", on hold" : ""})`, amount: Math.round(x.net - x.paid) }));
     est.forEach((x) => out.push({ label: `Salary for ${monthName(x.ym)}, up to ${new Date(x.to + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })} (${x.days} paid days; estimated, final figure from the ${monthName(x.ym)} payroll)`, amount: x.net }));
     if (!out.length && m && !ds.some((x) => x.pay_month.slice(0, 7) === m)) out.push({ label: `Salary for ${monthName(m)} (up to the last working day)`, amount: 0 });
+    if (exit?.exit_type === "terminated" && exit.term_notice === "pay_in_lieu") out.push({ label: "Notice pay: one month's salary in lieu of notice", amount: noticePay(emp) });
     if (advance > 0) out.push({ label: "Less: advance outstanding", amount: -advance });
     // the exit checklist: items not returned / accommodation, with an amount to recover
     items.filter((i) => i.state === "no" && Number(i.amount) > 0).forEach((i) => out.push({ label: `Less: ${(ITEMS.find((x) => x.key === i.item)?.label ?? i.item).toLowerCase().replace(/^company items returned$/, "company items not returned").replace(/^accommodation vacated$/, "accommodation")}${i.note ? ` (${i.note})` : ""}`, amount: -Number(i.amount) }));
@@ -97,15 +105,15 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
   useEffect(() => {
     if (!kind) return;
     const r = kind === "settlement" ? (rows.length ? rows : defaultRows) : undefined;
-    const dft = draftLetter(kind, emp, exit, { rows: r, notice, settled });
+    const dft = draftLetter(kind, emp, exit, { rows: r, notice, settled, disc, records });
     setSubject(dft.subject); setText(dft.paragraphs.join("\n\n")); if (kind === "settlement" && !rows.length) setRows(defaultRows); setErr(""); setOk("");
-  }, [kind, notice]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [kind, notice, disc, records, exit]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the settlement's closing sentence follows the total
   const net = settlementNet(rows);
   function redraftNet() { if (kind !== "settlement") return; const dft = draftLetter("settlement", emp, exit, { rows }); const paras = text.split(/\n\s*\n/); paras[paras.length - 1] = dft.paragraphs[dft.paragraphs.length - 1]; setText(paras.join("\n\n")); }
 
-  const block = kind ? letterBlock(kind, exit, items, loginOk) : null;
-  const body = (preview: boolean, override = false) => JSON.stringify({ employee_id: emp.id, kind, exit_id: exit?.id ?? null, subject, paragraphs: text.split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean), rows: kind === "settlement" ? rows : undefined, with_seal: seal, preview, override });
+  const block = kind ? letterBlock(kind, exit, items, loginOk, { records, today }) : null;
+  const body = (preview: boolean, override = false) => JSON.stringify({ employee_id: emp.id, kind, exit_id: exit?.id ?? null, subject, paragraphs: text.split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean), rows: kind === "settlement" ? rows : undefined, disc: kind && ADMIN_LETTERS.includes(kind) ? disc : undefined, with_seal: seal, preview, override });
   async function preview() {
     setBusy("preview"); setErr("");
     const r = await fetch("/api/exit-letters", { method: "POST", headers: { "Content-Type": "application/json" }, body: body(true) });
@@ -118,14 +126,14 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
     setBusy("");
     if (r.status === 409 && j.needOverride) { if (confirm(`${j.error}\n\nIssue it anyway as an Admin override? The override is recorded on the letter.`)) issue(true); return; }
     if (!r.ok) { setErr(j.error || "Could not issue the letter."); return; }
-    setOk(`${EXIT_LETTER[kind!].label} issued · ${j.ref_no}`); openViewer({ src: `/api/letters/${j.id}/pdf` }); onIssued();
+    setOk(`${EXIT_LETTER[kind!].label} issued · ${j.ref_no}`); if (j.warning) setErr(j.warning); openViewer({ src: `/api/letters/${j.id}/pdf` }); onIssued();
   }
 
   return (
     <div ref={box} className="card space-y-3 scroll-mt-20" data-exit-letters>
       <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold mr-auto">Exit letters</h3>{kind && <button type="button" className="text-sm text-slate-500 underline" onClick={() => setKind(null)}>Close</button>}</div>
       <div className="flex flex-wrap gap-2">
-        {KINDS.map((k) => { const why = letterBlock(k, exit, items, loginOk); return (
+        {kinds.map((k) => { const why = letterBlock(k, exit, items, loginOk, { records, today }); return (
           <button key={k} type="button" className={`chip ${kind === k ? "chip-on" : ""} ${why && !admin ? "opacity-60" : ""}`} aria-pressed={kind === k} title={why ?? undefined} onClick={() => setKind(k)}>
             {EXIT_LETTER[k].label}{why ? <span aria-label="Not yet" className="text-amber-600">•</span> : null}</button>); })}
       </div>
@@ -138,6 +146,23 @@ export default function ExitLetters({ emp, exit, items, slips, advance, admin, l
           <label className="block text-xs text-slate-500">Report for duty by<input type="date" className="inp mt-1" value={notice.report_by} onChange={(e) => setNotice({ ...notice, report_by: e.target.value })} /></label>
           {notice.notice_no === 2 && <label className="block text-xs text-slate-500">First notice was dated<input type="date" className="inp mt-1" value={notice.first_notice_on ?? ""} onChange={(e) => setNotice({ ...notice, first_notice_on: e.target.value })} /></label>}
         </div>}
+        {(kind === "warning" || kind === "show_cause") && <div className="space-y-2">
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label className="block text-xs text-slate-500 sm:col-span-1">Misconduct<select className="inp mt-1" value={disc.cause} onChange={(e) => setD({ cause: e.target.value })}><option value="">Choose…</option>{CAUSES.filter((c) => c.misconduct).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
+            <label className="block text-xs text-slate-500">Incident date<input type="date" className="inp mt-1" max={today} value={disc.incident_on} onChange={(e) => setD({ incident_on: e.target.value })} /></label>
+            {kind === "show_cause" && <label className="block text-xs text-slate-500">Reply due by<input type="date" className="inp mt-1" min={today} value={disc.reply_by} onChange={(e) => setD({ reply_by: e.target.value })} /></label>}
+          </div>
+          <label className="block text-xs text-slate-500">What happened (as it goes in the letter)<textarea className="inp mt-1 text-sm" rows={2} value={disc.details} placeholder={causeOf(disc.cause)?.hint ?? "you …"} onChange={(e) => setD({ details: e.target.value })} /></label>
+          {disc.cause && <p className={`text-xs rounded-lg px-2.5 py-1.5 ${records.some((r) => r.cause === disc.cause && r.kind !== "suspension" && !r.voided_at) ? "bg-amber-50 text-amber-900" : "bg-slate-50 text-slate-600"}`}>{countLabel(records, disc.cause)}{records.some((r) => r.cause === disc.cause && r.kind !== "suspension" && !r.voided_at) ? " The letter says so." : ""}</p>}
+          <p className="text-xs text-slate-500">Fill these first: the letter below is redrafted from them. Edit the letter text last.</p>
+        </div>}
+        {kind === "suspension" && <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block text-xs text-slate-500">Show cause notice<select className="inp mt-1" value={disc.show_cause_id} onChange={(e) => setD({ show_cause_id: e.target.value })}><option value="">None</option>{scs.map((r) => <option key={r.id} value={r.id}>{new Date(r.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {causeOf(r.cause)?.label ?? r.cause}</option>)}</select></label>
+          <label className="block text-xs text-slate-500">Suspended from<input type="date" className="inp mt-1" value={disc.from_on} onChange={(e) => setD({ from_on: e.target.value })} /></label>
+          <p className="sm:col-span-2 text-xs text-slate-500">Attendance and pay during the suspension (subsistence allowance) are not changed by this letter; adjust them in Payroll.</p>
+        </div>}
+        {kind === "termination" && exit?.exit_type === "terminated" && exit.term_cause && <p className="text-xs rounded-lg bg-slate-50 px-2.5 py-1.5 text-slate-600">
+          {causeOf(exit.term_cause)?.label}{isMisconduct(exit.term_cause) ? ` · dismissal for misconduct · ${countLabel(records, exit.term_cause, exit.term_show_cause)}` : exit.term_notice === "served" ? " · one month's notice" : " · pay instead of notice (added to the settlement)"}{exit.term_instant ? " · with immediate effect" : ""}. Drafted from the exit; change it there (Edit).</p>}
         {kind === "settlement" && <div className="space-y-2">
           <div className="text-xs text-slate-500">Lines: a positive amount is payable to them, a negative one is recovered from them (advance, notice pay not served, unreturned items…).</div>
           {estBusy && <div className="text-xs text-slate-500">Working out the salary up to the last working day…</div>}
