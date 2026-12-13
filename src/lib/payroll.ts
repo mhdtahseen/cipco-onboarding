@@ -171,7 +171,8 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   if (pf) items.push({ kind: "deduction", label: "Provident fund (employee)", amount: pf }); if (esi && kind !== "daily") items.push({ kind: "deduction", label: "ESI (employee)", amount: esi }); if (pt) items.push({ kind: "deduction", label: "Professional tax", amount: pt });
   const esiDed = kind === "daily" ? 0 : esi;   // daily wage: the company pays the employee's ESI share too, so nothing comes off their pay
   let available = earnings + additions - pf - esiDed - pt - otherDed, recovery = 0;
-  for (const adv of advances) { const amt = Math.max(0, Math.min(adv.instalment, adv.owed, available)); if (amt > 0) { items.push({ kind: "deduction", label: `Advance recovery${adv.note ? ` (${adv.note})` : ""}`, amount: amt, advance_id: adv.id }); available -= amt; recovery += amt; } }
+  const leaving = !!e.left_on && e.left_on.slice(0, 7) === ym;   // their last month: the whole advance still owed is recovered, as in the full and final settlement
+  for (const adv of advances) { const amt = Math.max(0, Math.min(leaving ? adv.owed : adv.instalment, adv.owed, available)); if (amt > 0) { items.push({ kind: "deduction", label: `Advance recovery${adv.note ? ` (${adv.note})` : ""}`, amount: amt, advance_id: adv.id }); available -= amt; recovery += amt; } }
   const gross = earnings + additions, deductions = pf + esiDed + pt + otherDed + recovery, net = gross - deductions;
   const worked = counts.present + counts.half * 0.5;
   if (kind === "salaried" && offLop && counts.off > 0) out.flags.push(`${counts.off} off day${counts.off === 1 ? "" : "s"} counted as LOP`); if (kind === "salaried" && part.lop >= 10) out.flags.push(`${part.lop} LOP days`); if (kind === "daily" && worked < 10 && counts.days >= 20) out.flags.push(`only ${worked} days worked`);

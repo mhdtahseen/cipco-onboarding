@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { FnfPaid } from "./pdf/fnf";
 import { companyData } from "./companyServer";
 import { PF_REGISTERED } from "./company";
 import { PF_HIDDEN_MONTHS, defaultPeriod, itemStates, missingOf, monthEndOf, monthOf, monthsOf, type Facts, type FileItem, type ItemState } from "./compliance";
@@ -11,7 +12,7 @@ import type { Employee, LetterRow } from "./types";
 export type Pack = { id: string; invoice_id: string; project_id: string; from_month: string | null; to_month: string | null; na: Record<string, string>; complete: boolean; missing: string[]; override_reason: string | null; override_at: string | null };
 export type PackFile = { id: string; item: FileItem; month: string | null; path: string; name: string; created_at: string };
 export type PLine = { id: string; run_id: string; employee_id: string; kind: "salaried" | "daily"; days_in_month: number; paid_days: number; lop_days: number; gross: number; deductions: number; net: number; pf_emp: number; pf_er: number; pf_admin: number; esi_emp: number; esi_er: number; pt: number; er_total: number; pay_mode: string; held: boolean; items: { kind: "earning" | "deduction"; label: string; amount: number; note?: string }[]; snapshot: Record<string, any>; pay_month: string };
-export type Leaver = { employee: Employee; lastDay: string; reason: string; exitId: string | null; settlement: LetterRow | null };
+export type Leaver = { employee: Employee; lastDay: string; reason: string; exitId: string | null; settlement: LetterRow | null; fnf: FnfPaid | null };   // fnf: the settlement as paid, with its proof (2026-12-fnf-payment.sql)
 export type PackData = {
   invoice: { id: string; invoice_no: string | null; bill_no: number; invoice_date: string; status: string; project_id: string; client_id: string };
   project: { id: string; name: string; location: string | null }; client: string | null;
@@ -115,9 +116,13 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   const leftIds = people.filter((e) => exitOf[e.id] && windowFrom && exitOf[e.id].lastDay >= windowFrom).map((e) => e.id);
   const letters: LetterRow[] = [];
   for (const c of chunks(leftIds)) { const { data } = await sb.from("letters").select("*").eq("kind", "settlement").in("employee_id", c).order("issued_on", { ascending: false }); letters.push(...((data || []) as LetterRow[])); }
+  const paidX: (FnfPaid & { exit_id: string; letter_id: string | null })[] = [];
+  for (const c of chunks(leftIds)) { const { data, error } = await sb.from("exit_settlements").select("exit_id,letter_id,amount,mode,paid_on,reference,proof_path,ack_path").in("employee_id", c).is("voided_at", null); if (!error) paidX.push(...((data || []) as typeof paidX)); }
   const leavers: Leaver[] = leftIds.map((id) => {
     const e = people.find((p) => p.id === id)!; const x = exits.filter((y) => y.employee_id === id).sort((p, q) => q.last_day.localeCompare(p.last_day))[0];
-    return { employee: e, lastDay: exitOf[id].lastDay, reason: exitOf[id].reason, exitId: x?.id ?? null, settlement: letters.find((l) => l.employee_id === id && (!x || !l.exit_id || l.exit_id === x.id)) ?? null };
+    const fnf = x ? paidX.find((p) => p.exit_id === x.id) ?? null : null;
+    const settlement = (fnf?.letter_id ? letters.find((l) => l.id === fnf.letter_id) : null) ?? letters.find((l) => l.employee_id === id && (!x || !l.exit_id || l.exit_id === x.id)) ?? null;
+    return { employee: e, lastDay: exitOf[id].lastDay, reason: exitOf[id].reason, exitId: x?.id ?? null, settlement, fnf };
   }).sort((a, b) => a.lastDay.localeCompare(b.lastDay));
 
   // advances on this project and what payroll recovered (in every month, so the balance is right)
@@ -151,7 +156,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
 export function factsOf(d: PackData): Facts {
   const ptDeducted = [...new Set([...d.lines.filter((l) => l.pt > 0).map((l) => l.pay_month), ...d.ptCompanyMonths])];   // PT owed that month: deducted, or paid by the company
   const proof = (k: string) => [...new Set(d.statutory.filter((s) => s.kind === k && s.proof_path).map((s) => s.pay_month))];
-  return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), pfRegistered: d.pfRegistered, na: d.pack.na || {}, people: d.people.length, left: d.leavers.length };
+  return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), pfRegistered: d.pfRegistered, na: d.pack.na || {}, people: d.people.length, left: d.leavers.length, fnfNoProof: d.leavers.filter((l) => l.fnf && !l.fnf.proof_path).map((l) => l.employee.full_name) };
 }
 
 /** Works out each item, and keeps the pack's complete / missing up to date (the gate on issuing reads them). */

@@ -1,4 +1,5 @@
 import { PDFDocument, rgb, type PDFPage } from "pdf-lib";
+import { MODE_LABEL, appendFnfProof } from "./fnf";
 import { COMPANY, companyPan } from "../company";
 import { ITEM, ITEMS, PF_PARTS, monthEndOf, monthLabel, monthShort, periodLabel, type ItemKey, type ItemState } from "../compliance";
 import { SKILL_CODE } from "../fields";
@@ -170,14 +171,16 @@ export async function leftTable(doc: PDFDocument, f: Fonts, x: PackData) {
   const h = heads(x); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
   const net = (l: Leaver) => { const v = l.settlement?.vars?.rows; try { const rows = v ? (JSON.parse(v) as { amount: number }[]) : null; return rows ? amt(Math.round(rows.reduce((s, r) => s + Number(r.amount || 0), 0))) : ""; } catch { return ""; } };
   await table(doc, f, { size: A4L, title: "LEFT WORKMEN DETAILS", sub: periodLabel(x.months), meta: [["Establishment", h.establishment], ["Employer", h.employer]], numbers: false, font: 7.5,
-    cols: [{ h: "Sr. No. in Employee Register", w: 3, align: "center" }, { h: "Employee Code", w: 4 }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, { h: "Date of joining", w: 4.2 }, { h: "Last working day", w: 4.2 }, { h: "Reason for exit", w: 9 }, { h: "Full & final settlement", w: 5 }, { h: "Net settled", w: 4, align: "right" }],
-    rows: x.leavers.map((l) => [String(srOf[l.employee.id] ?? ""), l.employee.emp_no ?? "", l.employee.full_name, l.employee.designation ?? "", d(l.employee.join_date), d(l.lastDay), l.reason, l.settlement ? `${l.settlement.ref_no}, ${d(l.settlement.issued_on)}` : "Not issued yet", net(l)]),
-    empty: "Nil: nobody left in these months.", foot: x.leavers.length ? "Each full and final settlement letter follows." : undefined });
+    cols: [{ h: "Sr. No. in Employee Register", w: 3, align: "center" }, { h: "Employee Code", w: 4 }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, { h: "Date of joining", w: 4.2 }, { h: "Last working day", w: 4.2 }, { h: "Reason for exit", w: 9 }, { h: "Full & final settlement", w: 5 }, { h: "Net settled", w: 4, align: "right" }, { h: "Paid", w: 6 }],
+    rows: x.leavers.map((l) => [String(srOf[l.employee.id] ?? ""), l.employee.emp_no ?? "", l.employee.full_name, l.employee.designation ?? "", d(l.employee.join_date), d(l.lastDay), l.reason, l.settlement ? `${l.settlement.ref_no}, ${d(l.settlement.issued_on)}` : "Not issued yet", l.fnf ? amt(Math.round(Number(l.fnf.amount))) : net(l),
+      l.fnf ? `${d(l.fnf.paid_on)}, ${MODE_LABEL[l.fnf.mode] ?? l.fnf.mode}${l.fnf.reference ? `, ${l.fnf.reference}` : ""}` : ""]),
+    empty: "Nil: nobody left in these months.", foot: x.leavers.length ? "Each full and final settlement letter follows, with its proof of payment where it was paid on settlement." : undefined });
 }
-export async function settlementLetters(doc: PDFDocument, f: Fonts, x: PackData, seal: boolean) {
+export async function settlementLetters(doc: PDFDocument, f: Fonts, x: PackData, seal: boolean, read?: (p: string) => Promise<Uint8Array | null>) {
   for (const l of x.leavers) {
     if (!l.settlement) continue;
     const { bytes } = await issuedLetterPdf(l.settlement, seal); await appendFile(doc, f, `Full and final settlement: ${l.employee.full_name}`, bytes);
+    if (l.fnf && read) await appendFnfProof(doc, f, l.employee.full_name, l.fnf, read);
   }
 }
 
@@ -240,7 +243,7 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
         for (const sp of x.statutory.filter((z) => z.kind === "pt" && z.proof_path)) await appendFile(doc, f, `Professional tax, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(sp.proof_path!));
         await filesOf(doc, f, x, ["pt"], o.read, fileLabel); return;
       case "bonus": case "bonus_register": await bonusNote(doc, f, x, o.seal); return;
-      case "left": await leftTable(doc, f, x); await settlementLetters(doc, f, x, o.seal); return;
+      case "left": await leftTable(doc, f, x); await settlementLetters(doc, f, x, o.seal, o.read); return;
     }
   };
   if (part === "pack") { await cover(doc, f, x, states); for (const i of ITEMS) { if (i.key === "bonus_register") continue; await add(i.key); } }   // one bonus note covers 10 and 12

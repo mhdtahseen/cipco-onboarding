@@ -46,7 +46,7 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
   })(); return () => { live = false; }; }, [kind, emp.id, exit?.last_day, exit?.left_site_on]);
   function toggleCharge(on: boolean) {
     setChargeMeals(on); if (!touched || !mealsAfter) return;   // untouched lines follow defaultRows; edited ones get the line added or taken out here
-    setRows((rs) => (on ? [...rs.filter((r) => !r.label.startsWith("Less: meals after the last working day")), { label: mealsLabel(mealsAfter), amount: -mealsAfter.cost }] : rs.filter((r) => !r.label.startsWith("Less: meals after the last working day"))));
+    setRows((rs) => (on ? [...rs.filter((r) => !r.label.startsWith("Less: meals after the last working day")), { label: mealsLabel(mealsAfter), amount: -mealsAfter.cost, tag: "adj" }] : rs.filter((r) => !r.label.startsWith("Less: meals after the last working day"))));
   }
   // Joining travel (Expenses → Mobilisation, to site): may be recovered when they leave within a month of joining. Off by default: the company bears it.
   const [joinTravel, setJoinTravel] = useState(0); const [chargeTravel, setChargeTravel] = useState(false);
@@ -61,17 +61,17 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
   })(); return () => { live = false; }; }, [kind, emp.id, withinMonth]);   // eslint-disable-line react-hooks/exhaustive-deps
   function toggleTravel(on: boolean) {
     setChargeTravel(on); if (!touched || !joinTravel) return;
-    setRows((rs) => (on ? [...rs.filter((r) => r.label !== travelLabel), { label: travelLabel, amount: -joinTravel }] : rs.filter((r) => r.label !== travelLabel)));
+    setRows((rs) => (on ? [...rs.filter((r) => r.label !== travelLabel), { label: travelLabel, amount: -joinTravel, tag: "adj" }] : rs.filter((r) => r.label !== travelLabel)));
   }
   // What is still to be paid to them: every approved salary not paid in full (2026-12-exit-dues.sql), and for a month with no approved payroll yet
   // (usually the month they leave in) an estimate from their attendance and salary up to the last working day (Admin only: it reads payroll).
   // When that month's payroll is approved, the estimate gives way to the slip's exact net, as long as the letter has not been issued.
-  type Due = { pay_month: string; net: number; paid: number; held: boolean };
-  const [dues, setDues] = useState<Due[] | null>(null); const [est, setEst] = useState<{ ym: string; net: number; days: number; to: string }[]>([]); const [estBusy, setEstBusy] = useState(false); const [touched, setTouched] = useState(false);
+  type Due = { line_id?: string; pay_month: string; net: number; paid: number; held: boolean };
+  const [dues, setDues] = useState<Due[] | null>(null); const [est, setEst] = useState<{ ym: string; net: number; days: number; to: string; blank: number; ahead: number }[]>([]); const [estBusy, setEstBusy] = useState(false); const [touched, setTouched] = useState(false);
   const lastDay = exit?.last_day ?? emp.left_on ?? null; const m = lastDay?.slice(0, 7) ?? null;
   useEffect(() => { if (kind !== "settlement") return; let live = true; (async () => {
     const { data, error } = await supabase().rpc("employee_slip_dues", { p_employee: emp.id });
-    const ds: Due[] = error ? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held })) : ((data || []) as Due[]).map((x) => ({ ...x, net: Number(x.net), paid: Number(x.paid) }));   // before the function exists: the last month's slip, as before
+    const ds: Due[] = error ? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ line_id: x.line_id, pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held })) : ((data || []) as Due[]).map((x) => ({ ...x, net: Number(x.net), paid: Number(x.paid) }));   // before the function exists: the last month's slip, as before
     if (live) setDues(ds);
     if (!admin || !m || !emp.project_id) return;
     const months = [addMonth(m, -1), m].filter((ym) => !ds.some((x) => x.pay_month.slice(0, 7) === ym) && (!emp.join_date || emp.join_date.slice(0, 7) <= ym));
@@ -81,21 +81,22 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
       const r = expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], istToday());
       if (!r.line) continue; const rec = r.line.items.filter((i: any) => i.advance_id).reduce((t: number, i) => t + Number(i.amount), 0);   // advance recovery: shown once, as the outstanding advance below
       const to = lastDay && lastDay < monthEnd(ym) ? lastDay : monthEnd(ym);
-      out.push({ ym, net: Math.round(r.line.net + rec), days: r.line.paid_days, to });
+      out.push({ ym, net: Math.round(r.line.net + rec), days: r.line.paid_days, to, blank: r.assumedGap, ahead: r.assumedAhead });
     }
     if (live) { setEst(out); setEstBusy(false); }
   })(); return () => { live = false; }; }, [kind, emp.id, admin, m]);   // eslint-disable-line react-hooks/exhaustive-deps
   const defaultRows = useMemo<SettlementRow[]>(() => {
-    const out: SettlementRow[] = []; const ds = dues ?? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held }));
-    ds.filter((x) => x.net - x.paid > 0.5).forEach((x) => out.push({ label: `Salary for ${monthName(x.pay_month)} (net, as per salary slip${x.paid > 0 ? `, less ₹${Math.round(x.paid).toLocaleString("en-IN")} already paid` : ""}${x.held ? ", on hold" : ""})`, amount: Math.round(x.net - x.paid) }));
-    est.forEach((x) => out.push({ label: `Salary for ${monthName(x.ym)}, up to ${new Date(x.to + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })} (${x.days} paid days; estimated, final figure from the ${monthName(x.ym)} payroll)`, amount: x.net }));
-    if (!out.length && m && !ds.some((x) => x.pay_month.slice(0, 7) === m)) out.push({ label: `Salary for ${monthName(m)} (up to the last working day)`, amount: 0 });
-    if (exit?.exit_type === "terminated" && exit.term_notice === "pay_in_lieu") out.push({ label: "Notice pay: one month's salary in lieu of notice", amount: noticePay(emp) });
-    if (advance > 0) out.push({ label: "Less: advance outstanding", amount: -advance });
+    const out: SettlementRow[] = []; const ds: Due[] = dues ?? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ line_id: x.line_id, pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held }));
+    ds.filter((x) => x.net - x.paid > 0.5).forEach((x) => out.push({ label: `Salary for ${monthName(x.pay_month)} (net, as per salary slip${x.paid > 0 ? `, less ₹${Math.round(x.paid).toLocaleString("en-IN")} already paid` : ""}${x.held ? ", on hold" : ""})`, amount: Math.round(x.net - x.paid), ...(x.line_id ? { tag: `due:${x.line_id}` } : {}) }));
+    // exact when every day up to the last working day is marked in attendance (the payroll will come to the same figure); otherwise an estimate
+    est.forEach((x) => out.push({ label: `Salary for ${monthName(x.ym)}, up to ${new Date(x.to + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })} (${x.days} paid days; ${x.blank || x.ahead ? `estimated, final figure from the ${monthName(x.ym)} payroll` : "as per attendance"})`, amount: x.net, tag: `est:${x.ym}` }));
+    if (!out.length && m && !ds.some((x) => x.pay_month.slice(0, 7) === m)) out.push({ label: `Salary for ${monthName(m)} (up to the last working day)`, amount: 0, tag: `est:${m}` });
+    if (exit?.exit_type === "terminated" && exit.term_notice === "pay_in_lieu") out.push({ label: "Notice pay: one month's salary in lieu of notice", amount: noticePay(emp), tag: "adj" });
+    if (advance > 0) out.push({ label: "Less: advance outstanding", amount: -advance, tag: "advance" });
     // the exit checklist: items not returned / accommodation, with an amount to recover
-    items.filter((i) => i.state === "no" && Number(i.amount) > 0).forEach((i) => out.push({ label: `Less: ${(ITEMS.find((x) => x.key === i.item)?.label ?? i.item).toLowerCase().replace(/^company items returned$/, "company items not returned").replace(/^accommodation vacated$/, "accommodation")}${i.note ? ` (${i.note})` : ""}`, amount: -Number(i.amount) }));
-    if (chargeMeals && mealsAfter && mealsAfter.cost > 0) out.push({ label: mealsLabel(mealsAfter), amount: -mealsAfter.cost });
-    if (chargeTravel && joinTravel > 0) out.push({ label: travelLabel, amount: -joinTravel });
+    items.filter((i) => i.state === "no" && Number(i.amount) > 0).forEach((i) => out.push({ label: `Less: ${(ITEMS.find((x) => x.key === i.item)?.label ?? i.item).toLowerCase().replace(/^company items returned$/, "company items not returned").replace(/^accommodation vacated$/, "accommodation")}${i.note ? ` (${i.note})` : ""}`, amount: -Number(i.amount), tag: "adj" }));
+    if (chargeMeals && mealsAfter && mealsAfter.cost > 0) out.push({ label: mealsLabel(mealsAfter), amount: -mealsAfter.cost, tag: "adj" });
+    if (chargeTravel && joinTravel > 0) out.push({ label: travelLabel, amount: -joinTravel, tag: "adj" });
     return out;
   }, [slips, dues, est, advance, m, items, chargeMeals, mealsAfter, chargeTravel, joinTravel]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the worked-out lines replace the draft's until someone edits them
@@ -112,7 +113,8 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
   const net = settlementNet(rows);
   function redraftNet() { if (kind !== "settlement") return; const dft = draftLetter("settlement", emp, exit, { rows }); const paras = text.split(/\n\s*\n/); paras[paras.length - 1] = dft.paragraphs[dft.paragraphs.length - 1]; setText(paras.join("\n\n")); }
 
-  const block = kind ? letterBlock(kind, exit, items, loginOk, { records, today }) : null;
+  const blankDays = est.reduce((t, x) => t + x.blank, 0);
+  const block = kind ? letterBlock(kind, exit, items, loginOk, { records, today }) ?? (kind === "settlement" && blankDays ? `Attendance has ${blankDays} blank day${blankDays === 1 ? "" : "s"} up to the last working day, so the salary is only an estimate. Fill them in (Attendance) to settle the exact amount now, or wait for the payroll.` : null) : null;
   const body = (preview: boolean, override = false) => JSON.stringify({ employee_id: emp.id, kind, exit_id: exit?.id ?? null, subject, paragraphs: text.split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean), rows: kind === "settlement" ? rows : undefined, disc: kind && ADMIN_LETTERS.includes(kind) ? disc : undefined, with_seal: seal, preview, override });
   async function preview() {
     setBusy("preview"); setErr("");
@@ -121,6 +123,7 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     openViewer({ src: URL.createObjectURL(await r.blob()), kind: "pdf", name: "Letter preview.pdf" });
   }
   async function issue(override = false) {
+    if (!override && kind === "settlement" && blankDays && !confirm(`${block}\n\nIssue it anyway with the estimate?`)) return;
     setBusy("issue"); setErr(""); setOk("");
     const r = await fetch("/api/exit-letters", { method: "POST", headers: { "Content-Type": "application/json" }, body: body(false, override) }); const j = await r.json().catch(() => ({}));
     setBusy("");

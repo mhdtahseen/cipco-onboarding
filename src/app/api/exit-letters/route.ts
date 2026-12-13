@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { serverClient } from "@/lib/supabase/server";
 import { buildExitLetterPdf } from "@/lib/pdf/exitLetters";
 import { todayISO } from "@/lib/format";
-import { ADMIN_LETTERS, EXIT_LETTER, addressLines, isExitLetter, letterBlock, type DiscArgs, type Exit, type ExitItem, type SettlementRow } from "@/lib/offboarding";
+import { ADMIN_LETTERS, EXIT_LETTER, ROW_TAG, addressLines, isExitLetter, letterBlock, type DiscArgs, type Exit, type ExitItem, type SettlementRow } from "@/lib/offboarding";
 import { causeOf, type Discipline } from "@/lib/termination";
 import type { Employee } from "@/lib/types";
 
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
   const subject = String(b.subject || "").trim().slice(0, 140);
   if (!subject || !paragraphs.length) return NextResponse.json({ error: "The letter is empty." }, { status: 400 });
   if (paragraphs.some((p) => /\[(describe|date|state)[^\]]*\]/i.test(p)) && !b.preview) return NextResponse.json({ error: "Replace the text in [square brackets] before issuing." }, { status: 400 });
-  const rows = kind === "settlement" ? (b.rows || []).map((r) => ({ label: String(r.label || "").replace(/\s+/g, " ").trim().slice(0, 300), amount: Math.round((Number(r.amount) || 0) * 100) / 100 })).filter((r) => r.label).slice(0, 15) : null;
+  const rows = kind === "settlement" ? (b.rows || []).map((r) => ({ label: String(r.label || "").replace(/\s+/g, " ").trim().slice(0, 300), amount: Math.round((Number(r.amount) || 0) * 100) / 100, ...(ROW_TAG.test(String(r.tag || "")) ? { tag: String(r.tag) } : {}) })).filter((r) => r.label).slice(0, 15) : null;
   if (kind === "settlement" && !rows?.length) return NextResponse.json({ error: "Add at least one line to the statement." }, { status: 400 });
 
   const iso = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);

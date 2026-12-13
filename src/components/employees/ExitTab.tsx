@@ -11,6 +11,7 @@ import { EXIT_TYPE, ITEMS, LETTER_LABEL, NO_AMOUNT, NO_ITEMS, PAY_ACTION, REHIRE
 import { DOC_TYPES, type Employee, type LetterRow } from "@/lib/types";
 import PromptDialog, { type PromptSpec } from "../PromptDialog";
 import ExitLetters from "./ExitLetters";
+import FnfPayment from "./FnfPayment";
 import { CAUSES, DISCIPLINE_LABEL, NOTICE, causeOf, countLabel, isMisconduct, type Discipline, type TermNotice } from "@/lib/termination";
 import ShareDoc from "./ShareDoc";
 
@@ -174,6 +175,9 @@ export default function ExitTab({ emp, onChange }: { emp: Employee; onChange: (e
 
       {/* letters */}
       {!missing && (current || emp.stage === "onboarded") && <ExitLetters emp={emp} exit={current} items={items} records={records} slips={slips} advance={advance} admin={admin} loginOk={loginOk} onIssued={load} initialKind={startLetter} />}
+
+      {/* the settlement paid, with its proof (Admin) */}
+      {!missing && admin && current && <FnfPayment emp={emp} exit={current} letters={letters} onChange={load} />}
 
       {/* everything issued */}
       <div className="card space-y-4" data-issued>

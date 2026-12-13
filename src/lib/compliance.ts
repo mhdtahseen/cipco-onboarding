@@ -68,6 +68,7 @@ export type Facts = {
   na: Record<string, string>;                 // marked not applicable by hand: item -> reason
   people: number;                             // on the Employees Register
   left: number;                               // left in these months
+  fnfNoProof?: string[];                      // leavers whose full and final payment is recorded without its proof
 };
 export type ItemState = { key: ItemKey; state: "ready" | "missing" | "na"; note: string };
 
@@ -97,7 +98,7 @@ export function itemStates(x: Facts): ItemState[] {
         return miss.length ? { key: k, state: "missing", note: `Add the PT challan for ${miss.map(monthShort).join(", ")}` } : { key: k, state: "ready", note: "" };
       }
       case "bonus": case "bonus_register": return { key: k, state: "na", note: "No bonus paid" };
-      case "left": return { key: k, state: "ready", note: x.left ? `${x.left} left` : "Nobody left: a nil statement" };
+      case "left": return x.fnfNoProof?.length ? { key: k, state: "missing", note: `Add the F&F proof of payment for ${x.fnfNoProof.join(", ")} (their Exit tab)` } : { key: k, state: "ready", note: x.left ? `${x.left} left` : "Nobody left: a nil statement" };
     }
   });
 }

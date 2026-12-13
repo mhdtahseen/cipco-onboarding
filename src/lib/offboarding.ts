@@ -77,7 +77,9 @@ export function letterBlock(kind: ExitLetterKind, x: Exit | null, items: ExitIte
 }
 
 // ── the wording ──
-export type SettlementRow = { label: string; amount: number };   // + payable to them, − recovered from them
+export type SettlementRow = { label: string; amount: number; tag?: string };   // + payable to them, − recovered from them
+// tag (2026-12-fnf-payment.sql): "due:<payroll line>" an approved salary not fully paid, "est:<YYYY-MM>" a month not approved yet, "advance", "adj" anything else
+export const ROW_TAG = /^(due:[0-9a-f-]{36}|est:\d{4}-\d{2}|advance|adj)$/;
 export type ExitLetterDraft = { subject: string; to: "person" | "whom"; paragraphs: string[]; rows?: SettlementRow[]; ack?: boolean | "receipt" };
 /** What the discipline letters are drafted from (the form above the letter) */
 export type DiscArgs = { cause: string; incident_on: string; details: string; reply_by: string; from_on: string; show_cause_id: string };
