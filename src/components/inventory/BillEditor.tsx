@@ -10,6 +10,8 @@ import BillPhoto from "./BillPhoto";
 import ReviewNotes from "./ReviewNotes";
 import ReviewBar from "./ReviewBar";
 import MrrPanel from "./MrrPanel";
+import { AiItems, aiRows, readBill, usageText, type AiLine } from "./BillReader";
+import { looseKey } from "@/lib/billRead";
 import { BLANK_GATEPASS, billSums, dueOfBill, gatepassGaps, ID_TYPES, inr, JSL_LABEL, lineAmount, maskId, maskLast4, PAID_HOW, stageOf, UNITS, type BillEvent, type Gatepass, type InvBill, type InvItem, type Mrr, type MrrLine, type ProjectPerson, type ProjectWo, type PurchaseVendor, type ReviewNote } from "@/lib/inventory";
 
 const BLANK_ITEM = { name: "", qty: "", unit: "", rate: "", gst_pct: "18", hsn: "" };
@@ -80,6 +82,45 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
   const setGate = (p: Partial<Gatepass>) => setG((x) => ({ ...x, ...p }));
   const flash = (t: string) => { setMsg(t); setErr(""); };
 
+  // ---- reading the bill with Gemini (2026-12-gemini-bills.sql): it fills in what is empty and lists the items, and the person checks everything before saving ----
+  const [aiLines, setAiLines] = useState<AiLine[] | null>(null); const [aiBusy, setAiBusy] = useState(false); const [aiInfo, setAiInfo] = useState("");
+  const [aiOn, setAiOn] = useState(false);   // switched on by an Admin (ai_settings); before the migration there is no button
+  useEffect(() => { (async () => { const r = await supabase().from("ai_settings").select("enabled").maybeSingle(); setAiOn(!r.error && !!r.data?.enabled); })(); }, []);
+  const canRead = aiOn && !noBill && !generated && editable;
+  async function readNow(fillHead: boolean) {
+    setErr(""); setMsg(""); setAiInfo(""); setAiBusy(true);
+    const r = await readBill({ projectId, photo, billId: bill?.bill_path ? bill.id : null }); setAiBusy(false);
+    if ("error" in r) return setErr(r.error);
+    const b = r.bill; const filled: string[] = [];
+    // the vendor as already known: by GSTIN on the vendor list or an earlier bill, else by a name that matches ignoring dots and spaces
+    let vendor = b.vendor_name;
+    const byGst = b.vendor_gstin && (pvs.find((v) => (v.gstin ?? "").toUpperCase() === b.vendor_gstin)?.name ?? pastBills.find((x) => (x.vendor_gstin ?? "").toUpperCase() === b.vendor_gstin)?.vendor_name);
+    if (byGst) vendor = byGst; else if (vendor) vendor = vendors.find((v) => looseKey(v) === looseKey(vendor)) ?? vendor;
+    const n = { ...h };
+    if (fillHead) {
+    if (vendor && !h.vendor_name.trim()) { n.vendor_name = vendor; filled.push("vendor"); const v = vendorOf(vendor); if (!payTouched && v) n.pay_status = v.credit ? "to_pay" : "paid"; if (v?.gstin && !n.vendor_gstin) n.vendor_gstin = v.gstin; }
+    if (b.vendor_gstin && !n.vendor_gstin.trim()) { n.vendor_gstin = b.vendor_gstin; filled.push("GSTIN"); }
+    if (b.bill_no && !h.bill_no.trim()) { n.bill_no = b.bill_no; filled.push("bill number"); }
+    if (b.bill_date && (!h.bill_date || (!bill && h.bill_date === istToday()))) { n.bill_date = b.bill_date; filled.push("date"); }
+    if (b.bill_total > 0 && !h.bill_total) { n.bill_total = String(b.bill_total); filled.push("total"); }
+    if (b.other_charges && !h.other_charges) { n.other_charges = String(b.other_charges); filled.push("freight / discount"); }
+    setH(n); }
+    const pastName = (s: string) => names.find((x) => looseKey(x) === looseKey(s)) ?? s;   // the name used on earlier bills, so stock stays under one name
+    setAiLines(b.items.map((i) => ({ ...i, name: pastName(i.name), on: items.length === 0 })));
+    setAiInfo(`Read by Gemini: ${!fillHead ? "the bill's details are as saved" : filled.length ? `filled in the ${filled.join(", ")}` : "nothing new for the details above"}${b.items.length ? `, and found ${b.items.length} item${b.items.length === 1 ? "" : "s"}` : ", and found no items"}. Check them against the photo. ${usageText(r.usage)}`);
+  }
+  async function addAiItems() {
+    if (!bill || !aiLines) return; const a = aiRows(aiLines); if ("error" in a) return setErr(a.error);
+    setBusy(true); setErr(""); const start = Math.max(0, ...items.map((i) => i.line_no));
+    const { error } = await supabase().from("inventory_bill_items").insert(a.rows.map((r, k) => ({ ...r, bill_id: bill.id, line_no: start + k + 1 }))); setBusy(false);
+    if (error) return setErr(error.message);
+    setAiLines(null); flash(`Added ${a.rows.length} item${a.rows.length === 1 ? "" : "s"} ✓ Check them against the bill.`); await onChanged();
+  }
+  function editAiLine(l: AiLine) {   // into the item form, to correct before adding
+    setEditItem(null); setF({ name: l.name, qty: String(l.qty), unit: l.unit, rate: String(l.rate), gst_pct: String(l.gst_pct), hsn: l.hsn }); setAddOpen(true);
+    setAiLines((x) => { const rest = (x ?? []).filter((y) => y !== l); return rest.length ? rest : null; }); nameRef.current?.focus();
+  }
+
   async function uploadPhoto(): Promise<string | null | undefined> {   // undefined = it failed, and the message is already showing
     if (!photo) return bill?.bill_path ?? null;
     const file = await prepareUpload(photo);
@@ -95,6 +136,7 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
     else { if (!h.vendor_name.trim()) return setErr("Enter the vendor's name."); if (!h.bill_no.trim()) return setErr("Enter the bill number."); if (!h.bill_date) return setErr("Choose the bill's date."); if (!(total > 0)) return setErr("Enter the bill's total, as printed.");
       if (creditOn && h.pay_status === "paid" && !h.paid_how) return setErr("Say how it was paid: by the office or in site cash. Or choose To pay.");
       if (creditOn && h.pay_status === "paid" && h.paid_how === "site_cash" && !h.paid_by.trim()) return setErr("Say who paid it in site cash."); }
+    const ai = !bill && aiLines ? aiRows(aiLines) : null; if (ai && "error" in ai) return setErr(ai.error);   // the items Gemini read go in with the new bill
     setBusy(true);
     const bill_path = await uploadPhoto(); if (bill_path === undefined) { setBusy(false); return; }
     const row = noBill ? { vendor_name: h.vendor_name.trim(), vendor_gstin: "", bill_no: "", bill_date: h.bill_date, bill_total: total, other_charges: 0, note: h.note.trim(), bill_path }
@@ -102,9 +144,11 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
           ...(creditOn ? { pay_status: h.pay_status, paid_how: h.pay_status === "paid" ? h.paid_how : "", paid_by: h.pay_status === "paid" && h.paid_how === "site_cash" ? h.paid_by.trim() : "", paid_ref: h.pay_status === "paid" && h.paid_how === "office" ? h.paid_ref.trim() : "", paid_on: h.pay_status === "paid" ? h.paid_on || h.bill_date : null } : {}) };
     const sb = supabase();
     if (bill) { const { error } = await sb.from("inventory_bills").update(row).eq("id", bill.id); setBusy(false); if (error) return setErr(friendly(error)); setPhoto(null); setEditHead(false); flash("Saved ✓"); await onChanged(); return; }
-    const { data, error } = await sb.from("inventory_bills").insert({ ...row, ...(approval ? { kind } : {}), project_id: projectId }).select("id").single(); setBusy(false);
-    if (error) return setErr(friendly(error));
-    await onChanged(); onCreated((data as { id: string }).id);
+    const { data, error } = await sb.from("inventory_bills").insert({ ...row, ...(approval ? { kind } : {}), project_id: projectId }).select("id").single();
+    if (error) { setBusy(false); return setErr(friendly(error)); }
+    const id = (data as { id: string }).id;
+    if (ai && ai.rows.length) { const r = await sb.from("inventory_bill_items").insert(ai.rows.map((x, k) => ({ ...x, bill_id: id, line_no: k + 1 }))); if (r.error) alert(`The bill is saved, but its items could not be added: ${r.error.message}. Add them by hand.`); }
+    setBusy(false); await onChanged(); onCreated(id);
   }
   async function saveItem() {
     if (!bill) return; const qty = Number(f.qty), rate = Number(f.rate), gst = Number(f.gst_pct); setMsg(""); setErr("");
@@ -245,11 +289,12 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
           <div className="flex justify-between font-semibold border-t border-slate-200 pt-1"><span>Items come to</span><span>₹{inr(sums.computed)}</span></div><div className="flex justify-between"><span>Bill says</span><span>₹{inr(Number(h.bill_total || 0))}</span></div>
           <div className={`flex justify-between font-medium ${sums.matches ? "text-green-700" : "text-amber-700"}`}><span>{sums.matches ? (sums.diff === 0 ? "Matches" : "Matches, with round off") : "Difference: an item is missing or wrong"}</span><span className="whitespace-nowrap ml-2">{sums.diff > 0 ? "+" : sums.diff < 0 ? "−" : ""}₹{inr(Math.abs(sums.diff))}</span></div></div>);
 
+  const headOpen = gotBill || (editable && (!bill || editHead || (!noBill && !bill.bill_path)));
   const sec1 = (<>
       {/* 1. the bill */}
       <section className="card !p-3 space-y-3"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><h2 className="text-sm font-semibold">{gotBill ? "1. The bill that came" : noBill ? "1. The entry" : "1. The bill"}</h2><span className="ml-auto flex gap-2">{bill?.bill_path && !editHead && <a className="btn btn-sm" href={`/api/inventory/view?bill=${bill.id}`} target="_blank" rel="noreferrer">{generated ? "View challan" : noBill ? "View photo" : "View bill"}</a>}{editable && bill && (noBill || bill.bill_path) && !editHead && !gotBill && <button className="btn btn-sm" onClick={() => setEditHead(true)}>Edit</button>}{canGotBill && !gotBill && <button className="btn btn-sm btn-primary" onClick={startGotBill}>Got the bill</button>}</span></div>
         {gotBill && bill && <p className="text-sm text-slate-600 rounded-xl bg-blue-50/70 px-3 py-2">Enter the bill that came for this entry. The entry becomes the bill: its items{st === "recorded" ? " and the stock taken in from them" : ""} stay as they are.{st === "recorded" ? <> {Number(bill.bill_total) > 0 ? `The entry's ₹${inr(Number(bill.bill_total))} comes off the expenses and the` : "The"} bill's total goes on in its place, once, when it is recorded: at once if the items add up to it; if not, correct the item rates, then Record.</> : " It then needs to add up to its items like any bill."}</p>}
-        {gotBill || (editable && (!bill || editHead || (!noBill && !bill.bill_path))) ? <>
+        {headOpen ? <>
           {noBill && !gotBill ? <div className="grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2"><label className="lbl">Reason: where did these items come from?</label><textarea className="inp !min-h-20" value={h.note} onChange={(e) => setH({ ...h, note: e.target.value })} placeholder="For example: cash purchase, the shop gave no bill. Or: transferred from the MAN site." /></div>
             <div><label className="lbl">From <span className="font-normal text-slate-400">(supplier or place, optional)</span></label><input className="inp" list="inv-vendors" value={h.vendor_name} onChange={(e) => setH({ ...h, vendor_name: e.target.value })} /><datalist id="inv-vendors">{vendors.map((v) => <option key={v} value={v} />)}</datalist></div>
@@ -275,6 +320,11 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
               </div> : <p className="text-xs text-slate-500">Owed to the vendor, due by {new Date(dueOfBill(h.bill_date || istToday()) + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} (the month end). The office pays it from Purchases → Vendors.{owed !== null && curVendor?.credit_limit != null && owed + Number(h.bill_total || 0) > curVendor.credit_limit ? <b className="block text-amber-700 mt-1">This takes {curVendor.name} to ₹{inr(owed + Number(h.bill_total || 0))}, over its credit limit of ₹{inr(curVendor.credit_limit)}.</b> : null}</p>}
             </fieldset>}
           </div>}
+          {canRead && <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2"><button type="button" className="btn" disabled={aiBusy || busy || (!photo && !bill?.bill_path)} onClick={() => readNow(true)}>{aiBusy ? "Reading the bill…" : "✨ Read the bill"}</button><span className="text-xs text-slate-500 min-w-0 flex-1">{!photo && !bill?.bill_path ? "Attach the photo first: Gemini can then fill in the details and the items." : "Gemini fills in what is still empty and lists the items. Check them before saving."}</span></div>
+            {aiInfo && <p className="text-xs text-violet-800 rounded-lg bg-violet-50 px-3 py-2">{aiInfo}</p>}
+            {!bill && aiLines && aiLines.length > 0 && <AiItems lines={aiLines} setLines={setAiLines} existing={0} busy={busy} onDrop={() => setAiLines(null)} />}
+          </div>}
           <div className="flex flex-wrap gap-2 form-actions"><button className="btn btn-primary" disabled={busy} onClick={gotBill ? saveGotBill : saveHeader}>{busy ? "Saving…" : gotBill ? (st === "recorded" ? "Save the bill and record it" : "Save as a bill") : bill ? (noBill ? "Save entry details" : "Save bill details") : "Save and add items"}</button>{(editHead || gotBill) && <button className="btn" onClick={() => { setEditHead(false); setGotBill(false); setPhoto(null); setH({ vendor_name: bill!.vendor_name, vendor_gstin: bill!.vendor_gstin, bill_no: bill!.bill_no, bill_date: bill!.bill_date, bill_total: String(bill!.bill_total), other_charges: Number(bill!.other_charges) ? String(bill!.other_charges) : "", note: bill!.note ?? "", ...payOf(bill) }); }}>Cancel</button>}{bill?.bill_path && <a className="btn" href={`/api/inventory/view?bill=${bill.id}`} target="_blank" rel="noreferrer">{generated ? "View challan" : noBill ? "View photo" : "View bill"}</a>}</div>
         </> : bill && noBill ? <div className="text-sm space-y-2">
           <div className="grid gap-2 grid-cols-3"><div><div className="text-xs text-slate-400">From</div>{bill.vendor_name || "—"}</div><div><div className="text-xs text-slate-400">Date</div>{new Date(bill.bill_date + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</div>{generated ? <div><div className="text-xs text-slate-400">Challan</div>{bill.bill_no || "—"}</div> : <div><div className="text-xs text-slate-400">Amount paid</div>{Number(bill.bill_total) > 0 ? <b className="tabular-nums">₹{inr(Number(bill.bill_total))}</b> : "None"}</div>}</div>
@@ -289,6 +339,9 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
       {/* 2. items, one at a time */}
       {bill && <section className="card !p-3 space-y-3"><h2 className="text-sm font-semibold">2. Items ({items.length})</h2>
         {reviewing && !addOpen && !editItem && <div><button className="btn btn-sm" onClick={() => setAddOpen(true)}>+ Add a missing item</button></div>}
+        {canRead && !headOpen && !!bill.bill_path && !aiLines && items.length === 0 && <div className="flex flex-wrap items-center gap-2"><button className="btn btn-sm" disabled={aiBusy || busy} onClick={() => readNow(false)}>{aiBusy ? "Reading the bill…" : "✨ Read the items from the bill"}</button><span className="text-xs text-slate-500">Gemini lists them for you to check, or add them one by one below.</span></div>}
+        {aiInfo && !headOpen && <p className="text-xs text-violet-800 rounded-lg bg-violet-50 px-3 py-2">{aiInfo}</p>}
+        {aiLines && aiLines.length > 0 && <AiItems lines={aiLines} setLines={setAiLines} existing={items.length} busy={busy} onAdd={addAiItems} onEdit={lockedLine ? undefined : editAiLine} onDrop={() => { setAiLines(null); setAiInfo(""); }} />}
         {editable && (!reviewing || addOpen || !!editItem) && <form className="rounded-xl border border-slate-200 p-3 space-y-3" onSubmit={(e) => { e.preventDefault(); void saveItem(); }}>
           <div><label className="lbl">{editItem ? "Change this item" : `Item ${items.length + 1}: name${noBill ? "" : ", as on the bill"}`}</label><input ref={nameRef} className="inp" list="inv-names" autoFocus autoCapitalize="characters" disabled={lockedLine} title={lockedLine ? "On the JSL portal: only the price can change" : undefined} value={f.name} onChange={(e) => setItem({ name: e.target.value })} /><datalist id="inv-names">{names.map((n) => <option key={n} value={n} />)}</datalist></div>
           <div className="grid gap-3 grid-cols-2 sm:grid-cols-5">
