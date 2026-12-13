@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { useRole } from "@/lib/roles";
 import { istToday } from "@/lib/attendance";
-import { FIELD_GROUPS, PCC_GROUP } from "@/lib/fields";
+import { FIELD_GROUPS, PCC_GROUP, missingRequired } from "@/lib/fields";
 import { openViewer } from "@/lib/viewer";
 import type { Employee } from "@/lib/types";
 import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
@@ -48,6 +48,9 @@ export default function JoinerCard({ emp, invite, onChanged }: { emp: Employee; 
   const files = Object.entries(i.files ?? {}); const fields = Object.entries(i.submission ?? {}).filter(([, v]) => String(v ?? "").trim());
   const view = (p: string) => `/api/docs/view?path=${encodeURIComponent(p)}`;
   const late = emp.join_date && emp.join_date < istToday();
+  // details payroll and the registers need, neither filled in nor on the record (the form now insists on them; older forms may not have them)
+  const miss = missingRequired((k) => !!String(i.submission?.[k] ?? "").trim() || !!String((emp as any)[k] ?? "").trim()).map((r) => r.label);
+  const docsMissing = ["aadhaar", "bank", "photo"].filter((d) => !(i.files ?? {})[d]).map((d) => DOC[d] ?? d);
   return (
     <section className="card space-y-3 border-sky-300 bg-sky-50/40" data-joiner-review>
       <PromptDialog spec={dlg} />
@@ -57,13 +60,15 @@ export default function JoinerCard({ emp, invite, onChanged }: { emp: Employee; 
         <span className="text-sm text-slate-500">{from} · filled in {dmy(i.submitted_at)} · joins {dmy(emp.join_date)}</span>
       </div>
       {unconfirmed && <p className="text-sm text-amber-800">The site has not confirmed this person joined yet.</p>}
+      {(miss.length > 0 || docsMissing.length > 0) && <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-joiner-missing>
+        <b>Not filled in:</b> {[...miss, ...docsMissing.map((d) => `${d} (document)`)].join(", ")}. <span className="text-amber-800">Payroll and the compliance registers need these. Send it back so they fill them in, or approve now and send a link to complete them from their page.</span></div>}
       <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 text-sm">{fields.map(([k, v]) => <div key={k} className="flex gap-2"><span className="w-44 shrink-0 text-slate-500">{LABEL[k] ?? k}</span><span className="break-words min-w-0">{v}</span></div>)}</div>
       <div className="flex flex-wrap gap-2">{files.length ? files.map(([d, p], n) => <button key={d} type="button" className="btn btn-sm" onClick={() => openViewer(files.map(([dd, pp]) => ({ src: view(pp), name: DOC[dd] ?? dd })), n)}>📄 {DOC[d] ?? d}</button>) : <span className="text-xs text-amber-800">No documents uploaded.</span>}</div>
       {err && <p className="warn" role="alert">{err}</p>}
       {admin ? <div className="flex flex-wrap gap-2">
         {unconfirmed && <button className="btn" disabled={busy} onClick={() => act("joiner_confirm", { p_invite: i.id })}>Confirm joined</button>}
         <button className="btn btn-primary" disabled={busy || unconfirmed} title={unconfirmed ? "Confirm they joined first" : ""}
-          onClick={() => confirm(`Approve ${emp.full_name}? Their details and documents go on their record and they appear on ${emp.project || "the project"}'s attendance from ${dmy(emp.join_date)}.${late ? `\n\n${dmy(emp.join_date)} to yesterday are probably locked already: the site can fill their attendance and meals for those days for 3 days (catch-up).` : ""}`) && act("joiner_approve", { p_invite: i.id })}>{busy ? "Working…" : "Approve"}</button>
+          onClick={() => (!miss.length || confirm(`${emp.full_name}'s form is missing: ${miss.join(", ")}.\n\nApprove anyway? You can send a link to complete them from their page afterwards.`)) && confirm(`Approve ${emp.full_name}? Their details and documents go on their record and they appear on ${emp.project || "the project"}'s attendance from ${dmy(emp.join_date)}.${late ? `\n\n${dmy(emp.join_date)} to yesterday are probably locked already: the site can fill their attendance and meals for those days for 3 days (catch-up).` : ""}`) && act("joiner_approve", { p_invite: i.id })}>{busy ? "Working…" : "Approve"}</button>
         <button className="btn" disabled={busy} onClick={async () => { const n = await ask({ title: "Send back", label: "What should they correct?", hint: "They see this on their link; the site can share it again.", confirmLabel: "Send back", validate: (v) => (v.trim().length < 3 ? "Say what to correct" : null) }); if (n) act("joiner_send_back", { p_invite: i.id, p_note: n.trim() }); }}>Send back</button>
         <button className="btn btn-danger" disabled={busy} onClick={async () => { const n = await ask({ title: "Not approved", label: "Why not?", hint: "Kept on their record. They move to Rejected.", confirmLabel: "Not approved", validate: () => null }); if (n !== null) act("joiner_reject", { p_invite: i.id, p_reason: n }); }}>Not approved</button>
       </div> : <p className="text-xs text-slate-500">Only the Admin approves joiners.</p>}

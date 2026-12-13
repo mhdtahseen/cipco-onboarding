@@ -104,6 +104,7 @@ const en = {
   "submit": "Submit to HR",
   "sending": "Sending…",
   "e.name": "Please enter your full name.",
+  "e.required": "Please fill in: {fields}.",
   "e.tick": "Please tick the confirmation at the bottom.",
   "e.expired": "This link has expired or was already used. Please ask HR for a new one.",
   "e.big": "That file is larger than 5 MB — please send a smaller photo or compressed PDF.",

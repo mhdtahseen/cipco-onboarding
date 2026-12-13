@@ -17,6 +17,7 @@ import ExitTab from "@/components/employees/ExitTab";
 import SalaryTab from "@/components/employees/SalaryTab";
 import JoinerCard, { loadJoinerInvite, type JoinerInvite } from "@/components/employees/JoinerCard";
 import { useRole } from "@/lib/roles";
+import { missingRequired } from "@/lib/fields";
 import { istToday } from "@/lib/attendance";
 import { Icon } from "@/components/NavIcons";
 import { LIST_QS_KEY } from "@/components/employees/EmployeeList";
@@ -89,7 +90,7 @@ function EmployeeScreen() {
           <p className="text-sm text-slate-500">{[emp.designation, emp.department, emp.project, emp.site_location].filter(Boolean).join(" · ") || "No role or project yet"}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <button type="button" className="btn relative" onClick={() => setPanel(true)} aria-haspopup="dialog">Notes &amp; resume{hasNotes && <span aria-label="Has notes" className="ml-1 h-2 w-2 rounded-full bg-amber-500" />}
+          <button type="button" className="btn relative" onClick={() => setPanel(true)} aria-haspopup="dialog">Notes, resume &amp; self-fill{hasNotes && <span aria-label="Has notes" className="ml-1 h-2 w-2 rounded-full bg-amber-500" />}
             {counts.submitted > 0 && <span className="absolute -top-2 -right-2 rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white shadow ring-2 ring-white" title="The candidate filled in their self-fill form. Open to review and apply it.">Form filled</span>}</button>
           {tel ? <a className="btn" href={tel}><Icon name="phone" className="h-4 w-4" />Call</a> : null}
           {wa ? <a className="btn" href={wa} target="_blank" rel="noreferrer"><Icon name="chat" className="h-4 w-4" />WhatsApp</a> : null}
@@ -97,6 +98,11 @@ function EmployeeScreen() {
         </div>
       </div>
       {joiner && <JoinerCard emp={emp} invite={joiner} onChanged={() => { touched.current = true; loadEmp(); setDocsKey((k) => k + 1); }} />}
+      {/* on the rolls with details payroll needs still missing: the self-fill card (in the panel) sends a link to complete them (2026-12-complete-details.sql) */}
+      {onboarded && !left && (!joiner || !!joiner.decided_at) && (() => { const miss = missingRequired((k) => !!String((emp as any)[k] ?? "").trim()); return miss.length ? (
+        <div className="card !py-2.5 flex flex-wrap items-center gap-2 border-amber-200 bg-amber-50/60 text-sm" data-missing-details>
+          <span className="text-amber-900 flex-1 min-w-0">Missing on the record: {miss.map((r) => r.label).join(", ")}.</span>
+          <button type="button" className="btn btn-sm" onClick={() => setPanel(true)}>Send a link to complete details</button></div>) : null; })()}
       <PipelineBar emp={emp} onChange={setEmp} holdOnboard={joiner && !joiner.decided_at ? "This is a new joiner from the site and is not approved yet. Approve them in the card above: that marks them Onboarded and opens their attendance catch-up." : undefined} />
       <div>
         <div className="space-y-4 min-w-0">
@@ -115,7 +121,7 @@ function EmployeeScreen() {
           </div>
         </div>
       </div>
-      <CandidatePanel emp={emp} onChange={setEmp} open={panel} onClose={() => setPanel(false)} showInvite={!onboarded && !rejected && !joiner} onApplied={() => setDocsKey((k) => k + 1)} />
+      <CandidatePanel emp={emp} onChange={setEmp} open={panel} onClose={() => setPanel(false)} showInvite={!rejected && (!joiner || !!joiner.decided_at)} completeLink={onboarded || !!joiner} onApplied={() => setDocsKey((k) => k + 1)} />
     </div>
   );
 }

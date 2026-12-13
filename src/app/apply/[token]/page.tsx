@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 import { MAX_UPLOAD, prepareUpload } from "@/lib/compress";
-import { FIELD_GROUPS, REGISTER_SELF, validate, withPoliceStation, type FieldDef } from "@/lib/fields";
+import { FIELD_GROUPS, REGISTER_SELF, SITE_SOURCES, missingRequired, validate, withPoliceStation, type FieldDef } from "@/lib/fields";
 import { usePoliceLists } from "@/lib/policeStations";
 import ListPick from "@/components/ListPick";
 import { DEFAULT_LANG, LANGS, NON_ENGLISH, en, isLang, loadDict, makeT, stripNonEnglish, type Dict, type LangCode } from "@/lib/apply-i18n";
@@ -54,6 +54,8 @@ export default function ApplyPage() {
     setState(data.status === "applied" ? "applied" : "form");
   })(); }, [token]);
   const warn = validate(v);
+  const siteForm = SITE_SOURCES.includes(String(inv?.source ?? ""));
+  const req = new Set(siteForm ? ["dob", "aadhaar", "current_address", "bank_name", "account_no", "ifsc"] : []);   // marked * (any address will do)
   const groups = inv?.needs_pcc ? withPcc(GROUPS) : GROUPS;
   // State → District → police station: changing the State or District clears what depends on it
   const ps = usePoliceLists(v.state, v.district);
@@ -82,6 +84,13 @@ export default function ApplyPage() {
     if (!v.nationality?.trim()) { setErr(t("w.nationality")); return; }
     const bad = groups.flatMap((g) => g.fields).find((f) => NON_ENGLISH.test(v[f.key] ?? ""));   // an old answer on file in another script
     if (bad) { setErr(t("e.english", { field: labelOf(bad.key, bad.label) })); return; }
+    // a site form must have the details payroll needs (one already on the record counts): 2026-12-complete-details.sql
+    const need = siteForm ? missingRequired((k) => !!String(v[k] ?? "").trim() || onFile.includes(k)) : [];
+    if (need.length) {
+      setErr(t("e.required", { fields: need.map((r) => labelOf(r.keys[0], r.label)).join(", ") }));
+      setTimeout(() => { const el = document.getElementById(need[0].keys[0]); el?.scrollIntoView({ behavior: "smooth", block: "center" }); el?.focus({ preventScroll: true }); }, 60);
+      return;
+    }
     if (!ok) {   // take them to the tick box, which is far below on a phone, and flash it so it is obvious what is missing
       setErr(t("e.tick"));
       // after the error has appeared in the bar (it makes the bar taller), so the scroll lands clear of it; the label's bottom margin keeps it above the Submit bar
@@ -92,8 +101,9 @@ export default function ApplyPage() {
       setNudge(true); setTimeout(() => setNudge(false), 2200); return;
     }
     setBusy("submit");
-    const { data } = await supabase().rpc("invite_submit", { p_token: token, p_data: v });
+    const { data, error } = await supabase().rpc("invite_submit", { p_token: token, p_data: v });
     setBusy("");
+    if (error) { setErr(error.message); return; }
     if (!data) { setErr(t("e.expired")); return; }
     setState("done"); window.scrollTo(0, 0);
   }
@@ -133,7 +143,7 @@ export default function ApplyPage() {
         <div className="grid gap-x-3 gap-y-3.5 grid-cols-2">
           {g.fields.map((f) => (
             <div key={f.key} className={`min-w-0 ${f.wide ? "col-span-2" : HALF.has(f.key) ? "col-span-1" : "col-span-2 sm:col-span-1"}`}>
-              <label className="lbl" htmlFor={f.key}>{labelOf(f.key, f.label)}</label>
+              <label className="lbl" htmlFor={f.key}>{labelOf(f.key, f.label)}{req.has(f.key) && <span className="text-rose-600" aria-label="required"> *</span>}</label>
               {onFile.includes(f.key) && masked[f.key] !== undefined && !changing.has(f.key) && !String(v[f.key] ?? "").trim()
                 ? <div className="flex items-center gap-2"><div id={f.key} className="inp flex items-center justify-between !bg-slate-50 text-slate-600 tracking-wide" aria-label={`${labelOf(f.key, f.label)}, ${t("onFile")}, ${masked[f.key] ? `…${masked[f.key]}` : ""}`}><span>{masked[f.key] ? maskOf(f.key, masked[f.key]) : "••••••••"}</span><span className="text-xs text-green-700 ml-2 shrink-0">✓ {t("onFile")}</span></div><button type="button" className="btn shrink-0" onClick={() => setChanging((x) => new Set(x).add(f.key))}>{t("change")}</button></div>
                 : PICKED.has(f.key) && ps.ready ? <ListPick id={f.key} lang="en" value={v[f.key]} options={f.key === "state" ? ps.states : f.key === "district" ? ps.districts : ps.stations} onChange={(x) => pick(f.key, stripNonEnglish(x))} other={t("ps.other")} back={t("ps.back")} />

@@ -24,7 +24,8 @@ const STATE: Record<Row["state"], { text: string; cls: string }> = {
 const TRADES = ["Rigger", "Fitter", "Welder", "Helper", "Gas cutter", "Grinder", "Electrician", "Crane operator", "Driver", "Supervisor", "Site engineer", "Safety officer", "Storekeeper"];
 const dmy = (iso: string | null) => (iso ? new Date(iso.length === 10 ? iso + "T00:00:00" : iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "");
 const linkOf = (token: string) => `${location.origin}/apply/${token}`;
-const message = (name: string, url: string) => `Hello ${name.split(" ")[0]}, welcome to CIPCO. Please fill in your joining details and upload your Aadhaar, PAN and bank passbook here: ${url}`;
+const message = (name: string, url: string, complete = false) => complete ? `Hello ${name.split(" ")[0]}, some of your details are missing at CIPCO (date of birth, Aadhaar number, address or bank details). Please fill them in here today: ${url}`
+  : `Hello ${name.split(" ")[0]}, welcome to CIPCO. Please fill in your joining details and upload your Aadhaar, PAN and bank passbook here: ${url}`;
 const wa = (phone: string | null, text: string) => `https://wa.me/${phone && /^\d{10}$/.test(phone) ? "91" + phone : ""}?text=${encodeURIComponent(text)}`;
 
 export default function Joiners() {
@@ -33,7 +34,7 @@ export default function Joiners() {
   const [projects, setProjects] = useState<Proj[] | null>(null); const [pid, setPid] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null); const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
   const blank = { name: "", phone: "", email: "", trade: "", join: istToday(), arrived: "" };
-  const [f, setF] = useState(blank); const [share, setShare] = useState<{ name: string; phone: string | null; url: string } | null>(null);
+  const [f, setF] = useState(blank); const [share, setShare] = useState<{ name: string; phone: string | null; url: string; complete?: boolean } | null>(null);
   const sb = () => supabase();
   useEffect(() => { (async () => {   // a supervisor reads only their own projects, so their project is picked for them
     const { data, error } = await sb().from("projects").select("id, name, location").eq("status", "active").order("name");
@@ -55,7 +56,7 @@ export default function Joiners() {
   }
   async function reshare(r: Row) {
     setErr(""); const { data, error } = await sb().rpc("joiner_relink", { p_invite: r.id }); if (error) return setErr(error.message);
-    setShare({ name: r.name, phone: r.phone, url: linkOf(data as string) }); await load(); window.scrollTo({ top: 0, behavior: "smooth" });
+    setShare({ name: r.name, phone: r.phone, url: linkOf(data as string), complete: r.source === "complete" }); await load(); window.scrollTo({ top: 0, behavior: "smooth" });
   }
   async function act(fn: string, args: Record<string, unknown>, done: string) { setErr(""); setMsg(""); setBusy(true); const { error } = await sb().rpc(fn, args); setBusy(false); if (error) { setErr(error.message); return false; } setMsg(done); await load(); return true; }
 
@@ -69,13 +70,13 @@ export default function Joiners() {
       {err && <p className="warn" role="alert">{err}</p>}{msg && <p className="text-sm text-green-700" role="status">{msg}</p>}
 
       {share && <section className="card space-y-2 border-emerald-200 bg-emerald-50/50" data-share>
-        <div className="font-medium">Send {share.name} their link</div>
+        <div className="font-medium">{share.complete ? `Complete ${share.name}'s details: fill it in with them now, or send it to them` : `Send ${share.name} their link`}</div>
         <p className="text-sm text-slate-600">They fill in their details and upload Aadhaar, PAN and bank passbook on their phone. The link works for 7 days. No smartphone? <b>Fill it in now</b> opens the form here, to fill in with them and photograph their documents with this phone.</p>
         <div className="flex flex-wrap gap-2">
-          <a className="btn btn-primary" href={wa(share.phone, message(share.name, share.url))} target="_blank" rel="noreferrer">Share on WhatsApp</a>
+          <a className="btn btn-primary" href={wa(share.phone, message(share.name, share.url, share.complete))} target="_blank" rel="noreferrer">Share on WhatsApp</a>
           <a className="btn" href={share.url} target="_blank" rel="noreferrer" data-fill-now>Fill it in now</a>
-          <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(message(share.name, share.url)); setMsg("Copied ✓ Paste it in any chat."); } catch { /* blocked */ } }}>Copy message</button>
-          {typeof navigator !== "undefined" && "share" in navigator && <button className="btn" onClick={() => navigator.share({ text: message(share.name, share.url) }).catch(() => {})}>Share…</button>}
+          <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(message(share.name, share.url, share.complete)); setMsg("Copied ✓ Paste it in any chat."); } catch { /* blocked */ } }}>Copy message</button>
+          {typeof navigator !== "undefined" && "share" in navigator && <button className="btn" onClick={() => navigator.share({ text: message(share.name, share.url, share.complete) }).catch(() => {})}>Share…</button>}
           <button className="btn" onClick={() => setShare(null)}>Done</button></div>
         <input readOnly className="inp !text-xs" value={share.url} onFocus={(e) => e.target.select()} aria-label="Link" />
       </section>}
@@ -102,15 +103,15 @@ export default function Joiners() {
           <ul className="divide-y divide-slate-100">{rows.map((r) => (
             <li key={r.id} className="py-2.5 space-y-1.5 sm:space-y-0 sm:flex sm:items-center sm:gap-3">
               <div className="min-w-0 sm:flex-1"><div className="font-medium break-words">{r.name}</div>
-                <div className="text-xs text-slate-500">{r.source === "site_link" ? "came through the site link · " : ""}added {dmy(r.created_at)}{r.submitted_at && r.state === "filled" ? ` · filled ${dmy(r.submitted_at)}` : ""}{r.decided_at ? ` · ${dmy(r.decided_at)}` : ""}{r.state === "link_sent" ? ` · link works until ${dmy(r.expires_at)}` : ""}</div>
+                <div className="text-xs text-slate-500">{r.source === "complete" ? <span className="text-amber-800">details to complete (sent by the office) · </span> : r.source === "site_link" ? "came through the site link · " : ""}added {dmy(r.created_at)}{r.submitted_at && r.state === "filled" ? ` · filled ${dmy(r.submitted_at)}` : ""}{r.decided_at ? ` · ${dmy(r.decided_at)}` : ""}{r.state === "link_sent" ? ` · link works until ${dmy(r.expires_at)}` : ""}</div>
                 {r.state === "sent_back" && r.note && <div className="text-xs text-rose-800">“{r.note}”</div>}</div>
-              <div className="flex flex-wrap items-center gap-1.5"><span className={`rounded-full px-2 py-0.5 text-[11px] ${STATE[r.state].cls}`}>{STATE[r.state].text}</span>
+              <div className="flex flex-wrap items-center gap-1.5"><span className={`rounded-full px-2 py-0.5 text-[11px] ${STATE[r.state].cls}`}>{r.source === "complete" && r.state === "approved" ? "Details applied ✓" : STATE[r.state].text}</span>
               {!!r.catchup_blank && r.catchup_until && <><span className="rounded-full px-2 py-0.5 text-[11px] bg-amber-100 text-amber-900" data-catchup-chip>Catch-up: {r.catchup_blank} day{r.catchup_blank === 1 ? "" : "s"} to fill · open until {dmy(r.catchup_until)}</span>
                 {canAdd && r.catchup_first && <a className="btn btn-sm btn-primary" href={`/attendance?d=${r.catchup_first}`}>Fill now →</a>}</>}
               {canAdd && <>
                 {r.needs_confirm && r.state !== "not_approved" && <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => act("joiner_confirm", { p_invite: r.id }, `${r.name}: confirmed as joining ${proj?.name} ✓`)}>Confirm joined</button>}
-                {(r.state === "link_sent" || r.state === "expired" || r.state === "sent_back") && <button className="btn btn-sm" disabled={busy} onClick={() => reshare(r)}>{r.state === "expired" ? "New link" : "Share again"}</button>}
-                {(r.state === "link_sent" || r.state === "expired") && <button className="btn btn-sm" disabled={busy} onClick={() => confirm(`Remove ${r.name}? Use this if they were added by mistake or did not come.`) && act("joiner_cancel", { p_invite: r.id }, `${r.name} removed.`)}>Remove</button>}
+                {(r.state === "link_sent" || r.state === "expired" || r.state === "sent_back") && <button className={`btn btn-sm ${r.source === "complete" ? "btn-primary" : ""}`} disabled={busy} onClick={() => reshare(r)}>{r.source === "complete" && r.state !== "expired" ? "Fill in / send" : r.state === "expired" ? "New link" : "Share again"}</button>}
+                {(r.state === "link_sent" || r.state === "expired") && r.source !== "complete" && <button className="btn btn-sm" disabled={busy} onClick={() => confirm(`Remove ${r.name}? Use this if they were added by mistake or did not come.`) && act("joiner_cancel", { p_invite: r.id }, `${r.name} removed.`)}>Remove</button>}
               </>}</div>
             </li>))}</ul>}
         <p className="text-[11px] text-slate-400">Approved and not-approved joiners leave this list 2 days after the office decides. Approved joiners appear on the attendance sheet from their joining date. If they were approved after joining, their days so far stay open to fill (attendance and meals) for 3 days: the catch-up.</p>

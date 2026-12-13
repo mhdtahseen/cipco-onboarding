@@ -81,3 +81,13 @@ export function validate(e: Record<string, any>): Record<string, string> {
   if (e.arrived_on && e.join_date && e.arrived_on > e.join_date) w.arrived_on = "Arrival should be on or before the joining date";
   return w;
 }
+
+/** What a site self-fill form must have (2026-12-complete-details.sql checks the same): payroll and the registers cannot do without these.
+ *  A detail already on the record counts. Each entry is one requirement; any of its keys will do (an address: current or permanent). */
+export const REQUIRED_SITE: { keys: string[]; label: string }[] = [
+  { keys: ["dob"], label: "Date of birth" }, { keys: ["aadhaar"], label: "Aadhaar number" }, { keys: ["current_address", "permanent_address"], label: "Address" },
+  { keys: ["bank_name"], label: "Bank name" }, { keys: ["account_no"], label: "Bank account number" }, { keys: ["ifsc"], label: "IFSC" },
+];
+export const SITE_SOURCES = ["supervisor", "site_link", "complete"];
+/** The requirements not met: has(key) says whether that detail is filled in (or already on the record) */
+export const missingRequired = (has: (key: string) => boolean) => REQUIRED_SITE.filter((r) => !r.keys.some(has));

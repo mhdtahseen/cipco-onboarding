@@ -10,7 +10,7 @@ import { Icon } from "./NavIcons";
  * Resume, self-fill link and notes in a slide-over, so the form keeps the full page width.
  * It stays mounted while closed (just hidden): notes save when a box loses focus, so unmounting could drop a half-typed note.
  */
-export default function CandidatePanel({ emp, onChange, open, onClose, showInvite, onApplied }: { emp: Employee; onChange: (e: Employee) => void; open: boolean; onClose: () => void; showInvite: boolean; onApplied: () => void }) {
+export default function CandidatePanel({ emp, onChange, open, onClose, showInvite, onApplied, completeLink = false }: { emp: Employee; onChange: (e: Employee) => void; open: boolean; onClose: () => void; showInvite: boolean; onApplied: () => void; completeLink?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   // blur first so a note being typed is saved before the panel is hidden
   const close = () => { (document.activeElement as HTMLElement | null)?.blur?.(); onClose(); };
@@ -27,7 +27,7 @@ export default function CandidatePanel({ emp, onChange, open, onClose, showInvit
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><h2 className="font-semibold text-base flex-1 truncate">{emp.full_name}</h2>
           <button type="button" className="btn btn-sm" onClick={close} aria-label="Close panel"><Icon name="x" className="h-4 w-4" />Close</button></div>
         <ResumeCard emp={emp} />
-        {showInvite && <InviteCard emp={emp} onChange={onChange} onApplied={onApplied} />}
+        {showInvite && <InviteCard emp={emp} onChange={onChange} onApplied={onApplied} complete={completeLink} />}
         <NotesCard emp={emp} onChange={onChange} compact />
       </div>
     </div>

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
-import { FIELD_GROUPS, PCC_GROUP, REGISTER_FIELDS } from "@/lib/fields";
+import { FIELD_GROUPS, PCC_GROUP, REGISTER_FIELDS, missingRequired } from "@/lib/fields";
 import type { Employee } from "@/lib/types";
 
 const LABEL: Record<string, string> = Object.fromEntries([...FIELD_GROUPS.flatMap((g) => g.fields), ...PCC_GROUP.fields, ...REGISTER_FIELDS].map((f) => [f.key, f.label]));
@@ -11,7 +11,9 @@ const fmt = (d: string) => new Date(d).toLocaleDateString("en-IN", { timeZone: "
 const clean = (k: string, x: string) => k === "phone" || k === "alt_phone" || k === "nominee_phone" || k === "emergency_phone" ? (() => { const d = x.replace(/\D/g, ""); return d.length > 10 && d.startsWith("91") ? d.slice(-10) : d; })() : k === "email" ? x.trim().toLowerCase() : k === "aadhaar" || k === "uan" ? x.replace(/\s|-/g, "") : k === "pan" || k === "ifsc" ? x.replace(/\s/g, "").toUpperCase() : x.trim();
 
 // Per-candidate self-fill link: create it, share it, then review what the candidate submitted before it touches the record.
-export default function InviteCard({ emp, onChange, onApplied }: { emp: Employee; onChange: (e: Employee) => void; onApplied?: () => void }) {
+// complete: the person is already on the rolls (onboarded, or a site joiner approved): the link is to complete their details. It also shows on the site's
+// New joiners page, so the Supervisor / Site Engineer can fill it in with them or send it on (2026-12-complete-details.sql).
+export default function InviteCard({ emp, onChange, onApplied, complete = false }: { emp: Employee; onChange: (e: Employee) => void; onApplied?: () => void; complete?: boolean }) {
   const [inv, setInv] = useState<Invite | null>(null); const [loaded, setLoaded] = useState(false); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(""); const [copied, setCopied] = useState(false);
   const [pick, setPick] = useState<Record<string, boolean>>({});
   async function load() {
@@ -23,7 +25,12 @@ export default function InviteCard({ emp, onChange, onApplied }: { emp: Employee
   const url = inv ? `${location.origin}/apply/${inv.token}` : "";
   const expired = inv ? new Date(inv.expires_at) < new Date() : false;
 
-  async function create() { setBusy(true); setMsg(""); const { error } = await supabase().from("form_invites").insert({ employee_id: emp.id }); setBusy(false); if (error) setMsg(error.message + " — has the form_invites SQL migration been run?"); else load(); }
+  async function create() {
+    setBusy(true); setMsg("");
+    const { error } = complete ? await supabase().rpc("complete_details_link", { p_employee: emp.id }) : await supabase().from("form_invites").insert({ employee_id: emp.id });
+    setBusy(false); if (error) setMsg(/complete_details_link/.test(error.message) ? "Run 2026-12-complete-details.sql first." : error.message); else { if (complete) setMsg(`Link ready. It is also on the site's New joiners page${emp.project ? ` (${emp.project})` : ""}, so the Supervisor can fill it in with ${emp.full_name.split(" ")[0]} or send it to them.`); load(); }
+  }
+  const missing = missingRequired((k) => !!String((emp as any)[k] ?? "").trim()).map((r) => r.label);
   async function revoke() { if (!inv || !confirm("Disable this link? The candidate will no longer be able to open it.")) return; await supabase().from("form_invites").update({ status: "revoked" }).eq("id", inv.id); setInv(null); }
   async function apply() {
     if (!inv) return; setBusy(true); setMsg("");
@@ -37,7 +44,7 @@ export default function InviteCard({ emp, onChange, onApplied }: { emp: Employee
     const now = new Date().toISOString();
     const docs = Object.entries(inv.files).map(([doc_type, file_path]) => ({ employee_id: emp.id, doc_type, status: "received", file_path, updated_at: now }));
     if (docs.length) { const { error } = await sb.from("employee_documents").upsert(docs, { onConflict: "employee_id,doc_type" }); if (error) { setBusy(false); setMsg(error.message); return; } }
-    await sb.from("form_invites").update({ status: "applied" }).eq("id", inv.id);
+    await sb.from("form_invites").update({ status: "applied", decided_at: new Date().toISOString() }).eq("id", inv.id);
     setBusy(false); setMsg(`Applied ${Object.keys(patch).length} detail(s) and ${docs.length} document(s) ✓ — see the Details and Documents tabs.`); onApplied?.(); load();
   }
 
@@ -48,7 +55,7 @@ export default function InviteCard({ emp, onChange, onApplied }: { emp: Employee
     <div className="card !py-3 space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <div className="text-sm font-semibold sm:w-20">Self-fill</div>
-        {!inv && <><span className="text-sm text-slate-500">Send the candidate a link to fill their own details and upload documents</span><button className="btn" disabled={busy} onClick={create}>Create link</button></>}
+        {!inv && <><span className="text-sm text-slate-500">{complete ? "Send a link to complete their details and documents" : "Send the candidate a link to fill their own details and upload documents"}</span><button className="btn" disabled={busy} onClick={create}>{complete ? "Send a link to complete details" : "Create link"}</button></>}
         {inv?.status === "sent" && !expired && <>
           <input readOnly className="inp !w-auto flex-1 min-w-48 !text-xs" value={url} onFocus={(e) => e.target.select()} />
           <button className="btn" onClick={async () => { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? "Copied ✓" : "Copy link"}</button>
@@ -57,7 +64,8 @@ export default function InviteCard({ emp, onChange, onApplied }: { emp: Employee
           <span className="text-xs text-slate-400 w-full">Waiting for the candidate · expires {fmt(inv.expires_at)}{Object.keys(inv.files).length ? ` · ${Object.keys(inv.files).length} file(s) uploaded so far` : ""}</span>
         </>}
         {inv?.status === "sent" && expired && <><span className="text-sm text-amber-700">Link expired {fmt(inv.expires_at)}</span><button className="btn" disabled={busy} onClick={async () => { await revoke(); await create(); }}>Create new link</button></>}
-        {inv?.status === "applied" && <><span className="text-sm text-green-700">✓ Candidate's details applied</span><button className="btn" disabled={busy} onClick={create}>Send a new link</button></>}
+        {inv?.status === "applied" && <><span className="text-sm text-green-700">✓ {complete ? "Their" : "Candidate's"} details applied</span><button className="btn" disabled={busy} onClick={create}>{complete ? "Send a link to complete details" : "Send a new link"}</button></>}
+        {complete && missing.length > 0 && (!inv || inv.status === "applied") && <span className="text-xs text-amber-800 w-full">Missing on the record: {missing.join(", ")}.</span>}
         {inv?.status === "submitted" && <span className="text-sm font-medium text-blue-800">Candidate submitted their details{inv.submitted_at ? ` on ${fmt(inv.submitted_at)}` : ""} — review below</span>}
         {msg && <span className="text-sm text-slate-600 w-full">{msg}</span>}
       </div>
