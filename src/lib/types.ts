@@ -57,6 +57,8 @@ export type EmployeeProject = { id: string; employee_id: string; project_id: str
 export type AnnexureSnapshot = { rows: AnnexureRow[]; notes: string[]; name: string; designation: string; department: string };
 
 export type Project = { id: string; name: string; location: string; description: string; status: "active" | "closed"; closed_on: string | null; created_at: string; client_id?: string | null; state_code?: string | null;
+  /** 2026-12-official-letters.sql: the short code in official letter numbers (CIPCO/GEN/<code>/…) */
+  code?: string | null;
   /** 2026-11-tea-settings.sql: the default tea vendor and the rounds served (none = tea off) */
   tea_vendor_id?: string | null; tea_rounds?: ("morning" | "evening")[];
   police_verification?: boolean; unit_name?: string | null; unit_location?: string | null; unit_border_distance?: string | null; unit_sensitive?: string | null; contract_until?: string | null; site_incharge_phone?: string | null };   // PCC form (2026-11-pcc-form.sql)
@@ -64,4 +66,4 @@ export type Department = { id: string; name: string; active: boolean };
 export type ExpenseCategory = { id: string; name: string; active: boolean; sort_order: number };
 export type ProjectExpense = { id: string; project_id: string; category_id: string; expense_date: string; amount: number; description: string; employee_id: string | null; bill_path: string | null; created_at: string; source?: string | null };
 export type DocType = { id: string; name: string; active: boolean; sort_order: number };
-export type ProjectDocument = { id: string; project_id: string; type_id: string | null; title: string; doc_date: string; recipient: string; ref_no: string; notes: string; file_path: string; file_name: string; created_at: string };
+export type ProjectDocument = { id: string; project_id: string; type_id: string | null; title: string; doc_date: string; recipient: string; ref_no: string; notes: string; file_path: string; file_name: string; created_at: string; letter_id?: string | null };

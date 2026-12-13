@@ -43,6 +43,7 @@ export const MODULES: Module[] = [
   { key: "transport", label: "Transport", section: "Operations" },
   { key: "meals", label: "Meals", section: "Operations", tabs: [{ key: "overview", label: "Overview" }, { key: "daily", label: "Daily log" }, { key: "people", label: "People" }, { key: "vendors", label: "Vendors & prices" }, { key: "bills", label: "Bills" }, { key: "payments", label: "Payments" }, { key: "reports", label: "Reports" }] },
   { key: "accommodation", label: "Accommodation", section: "Operations" },
+  { key: "letters", label: "Letters", section: "Operations", note: "Official letters on the letterhead. Create can write and issue; cancelling an issued letter needs Edit." },
   { key: "site_supplies", label: "Site supplies", section: "Operations", note: "Gas cylinders and hired equipment." },
   { key: "inventory", label: "Purchases", section: "Operations", note: "Sending a bill to the JSL portal stays Admin-only." },
   { key: "tools", label: "Inventory", section: "Operations", note: "What the company owns and where it is. Changes need Admin or Operations whatever is set here." },
@@ -67,7 +68,7 @@ export const ALL_KEYS = MODULES.flatMap((m) => [m.key, ...(m.tabs ?? []).map((t)
 // Quotations create/read/update, Payroll and Clients, and view-only for Projects, Expenses and Meals (Overview, Daily log, People, Bills).
 type Row = Record<string, Level>;
 const staff: Row = {
-  employees: "full", joiners: "view", payroll: "edit", attendance: "full", projects: "view", site_supplies: "full", inventory: "full", tools: "full", expenses: "view",
+  employees: "full", joiners: "view", payroll: "edit", attendance: "full", projects: "view", letters: "full", site_supplies: "full", inventory: "full", tools: "full", expenses: "view",
   quotations: "edit", clients: "edit", clauses: "full", mail_templates: "full", quote_library: "full", settings: "full",
   "meals.overview": "view", "meals.daily": "view", "meals.people": "view", "meals.bills": "view",
 };

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase/client";
 import { MAX_UPLOAD, prepareUpload } from "@/lib/compress";
 import { todayISO } from "@/lib/format";
@@ -74,12 +75,12 @@ export default function ProjectDocuments({ project, types, setTypes, docs, reloa
         {shown.map((d) => (
           <div key={d.id} className="rounded-xl border border-slate-200 p-3 flex flex-wrap items-start gap-x-4 gap-y-2">
             <div className="min-w-0 flex-1 basis-64">
-              <div className="font-medium break-words">{d.title}</div>
+              <div className="font-medium break-words">{d.title}{d.letter_id && <span className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-normal bg-blue-50 text-blue-800 align-middle">Letter · {d.ref_no}</span>}</div>
               <div className="text-xs text-slate-500">{typeName(d.type_id)} · {fmt(d.doc_date)}{d.recipient ? ` · ${d.recipient}` : ""}{d.ref_no ? ` · Ref ${d.ref_no}` : ""}</div>
               {d.notes && <div className="text-sm text-slate-600 mt-1">{d.notes}</div>}
               <div className="text-xs text-slate-400 mt-1 truncate">📄 {d.file_name || d.file_path.split("/").pop()?.replace(/^\d+-/, "")}</div>
             </div>
-            <div className="flex gap-2 shrink-0"><a className="btn !py-1" href={`/api/docs/view?path=${encodeURIComponent(d.file_path)}`} target="_blank">Open</a><button className="btn !py-1" onClick={() => edit(d)}>Edit</button><button className="btn btn-danger !py-1" onClick={() => del(d)} aria-label="Delete document">✕</button></div>
+            <div className="flex gap-2 shrink-0"><a className="btn !py-1" href={`/api/docs/view?path=${encodeURIComponent(d.file_path)}`} target="_blank">Open</a>{d.letter_id ? <Link className="btn !py-1" href={`/letters/${d.letter_id}`} title="Issued from Letters: it is changed or cancelled there">In Letters</Link> : <><button className="btn !py-1" onClick={() => edit(d)}>Edit</button><button className="btn btn-danger !py-1" onClick={() => del(d)} aria-label="Delete document">✕</button></>}</div>
           </div>))}
         {!shown.length && <p className="text-center text-sm text-slate-500 py-4">{docs.length ? "Nothing matches the search." : "No documents added for this project yet."}</p>}
       </div>

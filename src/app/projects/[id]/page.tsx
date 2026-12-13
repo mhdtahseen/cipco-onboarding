@@ -9,6 +9,7 @@ import { inr } from "@/lib/quote";
 import { todayISO } from "@/lib/format";
 import { fmtD, useProjectData } from "@/lib/projectData";
 import ProjectDocuments from "@/components/ProjectDocuments";
+import { codeProblem } from "@/lib/officialLetters";
 import SalaryCost from "@/components/SalaryCost";
 import ProjectCommercial from "@/components/ProjectCommercial";
 import ForecastView from "@/components/ForecastView";
@@ -35,7 +36,7 @@ export default function ProjectPage() {
   // Edit, Close and Reopen need Edit on Projects (Permissions page)
   const { admin } = useRole(); const mayEdit = usePerms().can("projects", "edit"); const showForecast = admin && p?.status === "active"; const [fc, setFc] = useState<ForecastInput | null>(null); const [fcErr, setFcErr] = useState("");
   useEffect(() => { if (!showForecast) { setFc(null); return; } let live = true; (async () => { const res = await fetch(`/api/forecast?project=${id}`); if (!live) return; if (!res.ok) { setFcErr(await res.text()); return; } const list = (await res.json()) as ForecastInput[]; if (live) { setFc(list[0] ?? null); setFcErr(""); } })(); return () => { live = false; }; }, [showForecast, id, exps.length]);   // fresh after an expense is added or removed
-  const [tab, setTab] = useState<Tab>("overview"); const [edit, setEdit] = useState(false); const [ed, setEd] = useState({ name: "", location: "", description: "", client_id: "", state_code: "", jsl_portal: false, ...PCC_BLANK }); const [clients, setClients] = useState<Client[]>([]);
+  const [tab, setTab] = useState<Tab>("overview"); const [edit, setEdit] = useState(false); const [ed, setEd] = useState({ name: "", location: "", description: "", client_id: "", state_code: "", code: "", jsl_portal: false, ...PCC_BLANK }); const [clients, setClients] = useState<Client[]>([]);
   useEffect(() => { supabase().from("clients").select("*").eq("active", true).order("name").then(({ data }) => setClients((data || []) as Client[])); }, []);
   const [docOpen, setDocOpen] = useState(0); const [msg, setMsg] = useState("");
   // head-office people linked to this project (2026-11-stationed-at.sql): shown under the onsite team, never part of it
@@ -46,11 +47,12 @@ export default function ProjectPage() {
   if (d.err || !p) return <p className="warn">{d.err || "Project not found"}</p>;
 
   const hasPcc = "police_verification" in p;
-  const hasJsl = "jsl_portal" in p;   // appears once 2026-11-rentals.sql has added the column   // the PCC fields appear once 2026-11-pcc-form.sql has added the columns
+  const hasJsl = "jsl_portal" in p;   const hasCode = "code" in p;   // appears once 2026-12-official-letters.sql has added the column   // appears once 2026-11-rentals.sql has added the column   // the PCC fields appear once 2026-11-pcc-form.sql has added the columns
   async function save() {
     const name = ed.name.trim(); if (!name) { setMsg("Enter a project name."); return; }
-    const { error } = await supabase().from("projects").update({ name, location: ed.location.trim(), description: ed.description.trim(), client_id: ed.client_id || null, state_code: ed.state_code || guessState(ed.location) || null, ...(hasPcc ? { police_verification: ed.police_verification, unit_name: ed.unit_name.trim() || null, unit_location: ed.unit_location.trim() || null, unit_border_distance: ed.unit_border_distance.trim() || null, unit_sensitive: ed.unit_sensitive || null, contract_until: ed.contract_until || null, site_incharge_phone: ed.site_incharge_phone.trim() || null } : {}), ...(hasJsl ? { jsl_portal: ed.jsl_portal } : {}) }).eq("id", p!.id);
-    if (error) { setMsg(/duplicate|unique/i.test(error.message) ? "A project with that name already exists." : error.message); return; }
+    const code = ed.code.trim().toUpperCase(); const bad = codeProblem(code); if (hasCode && bad) { setMsg(bad); return; }
+    const { error } = await supabase().from("projects").update({ name, location: ed.location.trim(), description: ed.description.trim(), client_id: ed.client_id || null, state_code: ed.state_code || guessState(ed.location) || null, ...(hasPcc ? { police_verification: ed.police_verification, unit_name: ed.unit_name.trim() || null, unit_location: ed.unit_location.trim() || null, unit_border_distance: ed.unit_border_distance.trim() || null, unit_sensitive: ed.unit_sensitive || null, contract_until: ed.contract_until || null, site_incharge_phone: ed.site_incharge_phone.trim() || null } : {}), ...(hasJsl ? { jsl_portal: ed.jsl_portal } : {}), ...(hasCode ? { code: code || null } : {}) }).eq("id", p!.id);
+    if (error) { setMsg(/projects_code_uq/.test(error.message) ? "Another project already uses that code." : /duplicate|unique/i.test(error.message) ? "A project with that name already exists." : error.message); return; }
     if (name !== p!.name) await supabase().from("employees").update({ project: name }).eq("project_id", p!.id);   // keep people's project text in step with a rename
     swrDrop("projects", "clients", "invoices", "workorders"); setEdit(false); setMsg(""); d.loadProject();
   }
@@ -71,11 +73,12 @@ export default function ProjectPage() {
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-xl font-bold">{p.name}</h1>
         <span className={`text-xs rounded-full px-2 py-0.5 ${p.status === "active" ? "bg-green-50 text-green-800" : "bg-slate-100 text-slate-600"}`}>{p.status === "active" ? "Active" : `Closed ${fmtD(p.closed_on)}`}</span>
-        <div className="flex gap-2 sm:ml-auto"><Link className="btn btn-primary" href={`/projects/${id}/report`}>Report</Link>{mayEdit && <button className="btn" onClick={() => { setEd({ name: p.name, location: p.location, description: p.description, client_id: p.client_id ?? "", state_code: p.state_code ?? "", police_verification: !!p.police_verification, unit_name: p.unit_name ?? "", unit_location: p.unit_location ?? "", unit_border_distance: p.unit_border_distance ?? "", unit_sensitive: p.unit_sensitive ?? "", contract_until: p.contract_until ?? "", site_incharge_phone: p.site_incharge_phone ?? "", jsl_portal: !!(p as { jsl_portal?: boolean }).jsl_portal }); setEdit(!edit); }}>Edit</button>}
+        <div className="flex gap-2 sm:ml-auto"><Link className="btn btn-primary" href={`/projects/${id}/report`}>Report</Link>{mayEdit && <button className="btn" onClick={() => { setEd({ name: p.name, location: p.location, description: p.description, client_id: p.client_id ?? "", state_code: p.state_code ?? "", code: p.code ?? "", police_verification: !!p.police_verification, unit_name: p.unit_name ?? "", unit_location: p.unit_location ?? "", unit_border_distance: p.unit_border_distance ?? "", unit_sensitive: p.unit_sensitive ?? "", contract_until: p.contract_until ?? "", site_incharge_phone: p.site_incharge_phone ?? "", jsl_portal: !!(p as { jsl_portal?: boolean }).jsl_portal }); setEdit(!edit); }}>Edit</button>}
           {mayEdit && (p.status === "active" ? <button className="btn" onClick={() => setStatus("closed")}>Close project</button> : <button className="btn" onClick={() => setStatus("active")}>Reopen</button>)}</div>
       </div>
       {edit ? (
         <div className="card space-y-3"><div className="grid gap-3 sm:grid-cols-2"><div><label className="lbl">Project name</label><input className="inp" value={ed.name} onChange={(e) => setEd({ ...ed, name: e.target.value })} /></div><div><label className="lbl">Location</label><input className="inp" value={ed.location} onChange={(e) => setEd({ ...ed, location: e.target.value })} /></div>
+          {hasCode && <div><label className="lbl">Project code <span className="font-normal text-slate-400">(in letter numbers: CIPCO/GEN/{ed.code.trim().toUpperCase() || "CODE"}/…)</span></label><input className="inp uppercase" maxLength={12} value={ed.code} onChange={(e) => setEd({ ...ed, code: e.target.value.toUpperCase().replace(/\s+/g, "") })} placeholder="e.g. JSL" /></div>}
           <div><label className="lbl">Client</label><select className="inp" value={ed.client_id} onChange={(e) => setEd({ ...ed, client_id: e.target.value })}><option value="">Not linked yet</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
           <div><label className="lbl">State of the site <span className="font-normal text-slate-400">(decides CGST + SGST or IGST on invoices)</span></label><select className="inp" value={ed.state_code || guessState(ed.location)} onChange={(e) => setEd({ ...ed, state_code: e.target.value })}><option value="">Choose…</option>{STATE_OPTIONS.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</select></div>
           <div className="sm:col-span-2"><label className="lbl">Description</label><textarea className="inp" rows={2} value={ed.description} onChange={(e) => setEd({ ...ed, description: e.target.value })} /></div></div>
