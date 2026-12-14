@@ -4,7 +4,7 @@ import { JSL_UNITS } from "./units";
 export type BillStatus = "draft" | "submitted" | "returned" | "recorded";
 export type NoteField = "" | "vendor" | "gstin" | "bill_no" | "date" | "total" | "other_charges" | "photo" | "reason" | "amount";
 export type ReviewNote = { id: string; bill_id: string; item_id: string | null; item_name: string; field: NoteField; note: string; state: "open" | "done"; created_at: string; resolved_at: string | null };
-export type BillEvent = { id: string; bill_id: string; kind: "submitted" | "returned" | "approved" | "recorded" | "reopened" | "voided"; note: string; created_at: string };
+export type BillEvent = { id: string; bill_id: string; kind: "submitted" | "returned" | "approved" | "recorded" | "reopened" | "voided" | "rejected"; note: string; created_at: string };
 export type JslStatus = "none" | "authorized" | "sending" | "submitting" | "submitted" | "failed" | "needs_check";
 export type InvBill = { id: string; project_id: string; vendor_name: string; vendor_gstin: string; bill_no: string; bill_date: string; bill_total: number; other_charges: number; bill_path: string | null; note: string; status: BillStatus; kind: "bill" | "no_bill" | "gas" | "rental"; source: string | null; submitted_by: string | null; submitted_at: string | null; jsl_status: JslStatus; jsl_wanted: boolean; jsl_authorized_at: string | null; jsl_ref: string | null; jsl_error: string | null; jsl_submitted_at: string | null; created_at: string; voided_at: string | null; void_reason: string | null;
   /** 2026-11-purchases-credit.sql: the vendor on the list, and whether the bill is paid (missing before it is run = paid) */

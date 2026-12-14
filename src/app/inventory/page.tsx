@@ -112,7 +112,7 @@ function InventoryScreen() {
   const cols = "md:grid md:grid-cols-[minmax(0,1fr)_110px_56px_240px_120px] md:items-center md:gap-4";
   const seg = (active: boolean) => `tab whitespace-nowrap ${active ? "tab-on" : ""}`;
 
-  if (openId && pid) return <div className="space-y-4 mob"><BillEditor key={openId} projectId={pid} bill={openBill} newKind={newKind} approval={approval} items={items.filter((i) => openBill && i.bill_id === openBill.id)} pastBills={bills} pastItems={items} onClose={() => setOpenId(null)} onChanged={load} onCreated={(id) => setOpenId(id)} /></div>;
+  if (openId && pid) return <div className="space-y-4 mob"><BillEditor key={openId} projectId={pid} bill={openBill} newKind={newKind} approval={approval} items={items.filter((i) => openBill && i.bill_id === openBill.id)} pastBills={bills} pastItems={items} onClose={() => setOpenId(null)} onChanged={load} onCreated={(id) => setOpenId(id)} onOpen={(id) => setOpenId(id)} /></div>;
 
   return (
     <div className="space-y-4 mob">
