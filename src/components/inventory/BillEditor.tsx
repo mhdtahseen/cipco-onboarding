@@ -86,7 +86,7 @@ export default function BillEditor({ projectId, bill, newKind = "bill", approval
   const [aiLines, setAiLines] = useState<AiLine[] | null>(null); const [aiBusy, setAiBusy] = useState(false); const [aiInfo, setAiInfo] = useState("");
   const [aiOn, setAiOn] = useState(false);   // switched on by an Admin (ai_settings); before the migration there is no button
   useEffect(() => { (async () => { const r = await supabase().from("ai_settings").select("enabled").maybeSingle(); setAiOn(!r.error && !!r.data?.enabled); })(); }, []);
-  const canRead = aiOn && !noBill && !generated && editable;
+  const canRead = admin && aiOn && !noBill && !generated && editable;   // Admin only, for now
   async function readNow(fillHead: boolean) {
     setErr(""); setMsg(""); setAiInfo(""); setAiBusy(true);
     const r = await readBill({ projectId, photo, billId: bill?.bill_path ? bill.id : null }); setAiBusy(false);

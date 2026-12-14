@@ -15,6 +15,7 @@ export async function POST(req: NextRequest) {
   const key = process.env.GEMINI_CIPCO_KEY; if (!key) return say("Reading bills is not set up on the server (GEMINI_CIPCO_KEY).", 503);
   const sb = await serverClient();
   const { data: u } = await sb.auth.getUser(); if (!u.user) return say("Unauthorized", 401);
+  const { data: admin } = await sb.rpc("is_admin"); if (!admin) return say("Only an Admin can read bills with Gemini.", 403);
   const form = await req.formData();
   const file = form.get("file"); const projectId = String(form.get("projectId") || ""); const billId = String(form.get("bill") || "");
   if (!/^[0-9a-f-]{36}$/i.test(projectId) || (billId && !/^[0-9a-f-]{36}$/i.test(billId))) return say("Bad request", 400);
