@@ -3,9 +3,11 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { isHeadOffice, type Employee } from "@/lib/types";
 import { validate } from "@/lib/fields";
+import { useRole } from "@/lib/roles";
+import PccShare from "@/components/PccShare";
 
 export default function FormsTab({ emp }: { emp: Employee }) {
-  const [seal, setSeal] = useState(true); const [pan, setPan] = useState(false);
+  const [seal, setSeal] = useState(true); const [pan, setPan] = useState(false); const { staff } = useRole();
   // a head-office person's gate passes: the joining kit and police verification form are made for one of the projects they need a gate pass for
   const ho = isHeadOffice(emp); const [gp, setGp] = useState<{ id: string; name: string }[]>([]); const [proj, setProj] = useState("");
   useEffect(() => { if (!ho) return; supabase().from("employee_projects").select("project_id, projects(name)").eq("employee_id", emp.id).eq("gate_pass", true)
@@ -36,6 +38,7 @@ export default function FormsTab({ emp }: { emp: Employee }) {
       </div>
       {esicMissing.length > 0 && <p className="text-xs text-slate-500">ESIC details: {esicMissing.map((m) => m.replace(/_/g, " ")).join(", ")} not filled in yet (shown as "not given" in the PDF).</p>}
       <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={pan} onChange={(e) => setPan(e.target.checked)} /> Police verification form: also print the PAN (attach a copy of the PAN card). Aadhaar is always printed.</label>
+      {staff && (!ho || proj) && <PccShare employeeId={emp.id} project={ho ? proj : ""} pan={pan} />}
       <p className="text-xs text-slate-500">Need it by hand? <a className="text-blue-700 underline" href="/api/forms/pcc-blank" target="_blank">Blank police verification form</a></p>
     </div>
   );

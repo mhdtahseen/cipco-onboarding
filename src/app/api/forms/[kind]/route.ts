@@ -4,6 +4,7 @@ import { blankPccForm, buildKit, fillForm11, fillGratuity, fillJoiningForm, fill
 import { buildEsicPack } from "@/lib/pdf/esic";
 import { PHOTO_LINK_DAYS, signPhoto } from "@/lib/photoLink";
 import { r2Get } from "@/lib/r2";
+import { pccExtras } from "@/lib/pccBuild";
 import type { Employee } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -30,18 +31,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ kind
     return new NextResponse(Buffer.from(await buildEsicPack(emp, files, photo)), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${encodeURIComponent(fname)}"` } });
   }
   let photo: Uint8Array | null = null;   // passport photo from the Documents tab, if one has been uploaded
-  if (kind === "joining" || kind === "kit" || kind === "pcc") {
+  // the person's project decides the unit details on the police verification form, and whether the kit includes it (pccBuild.ts)
+  let proj: any = null;
+  if (kind === "kit" || kind === "pcc") ({ photo, proj } = await pccExtras(sb, emp, req.nextUrl.searchParams.get("project")));
+  else if (kind === "joining") {
     const { data: d } = await sb.from("employee_documents").select("file_path").eq("employee_id", emp.id).eq("doc_type", "photo").maybeSingle();
     if (d?.file_path) photo = await r2Get(d.file_path);
-  }
-  // the person's project decides the unit details on the police verification form, and whether the kit includes it
-  // a head-office person has no site posting: ?project= names one of the projects they need a gate pass for (2026-11-stationed-at.sql)
-  let proj: any = null; let pid = emp.project_id ?? null;
-  const asked = req.nextUrl.searchParams.get("project");
-  if (asked && /^[0-9a-f-]{36}$/.test(asked) && asked !== pid) { const { data: l } = await sb.from("employee_projects").select("id").eq("employee_id", emp.id).eq("project_id", asked).eq("gate_pass", true).maybeSingle(); if (l) pid = asked; }
-  if ((kind === "pcc" || kind === "kit") && pid) {
-    const { data: pr } = await sb.from("projects").select("*").eq("id", pid).maybeSingle();
-    if (pr?.client_id) { const { data: c } = await sb.from("clients").select("name").eq("id", pr.client_id).maybeSingle(); proj = { ...pr, client_name: c?.name ?? null }; } else proj = pr;
   }
   const pcc = kind === "pcc" || (kind === "kit" && proj?.police_verification) ? await fillPccForm(emp, proj, photo, req.nextUrl.searchParams.get("pan") === "1") : null;
   const bytes = kind === "joining" ? await fillJoiningForm(emp, seal, photo) : kind === "form11" ? await fillForm11(emp, seal) : kind === "gratuity" ? await fillGratuity(emp, seal) : kind === "pcc" ? pcc! : await buildKit(emp, seal, photo, pcc);
