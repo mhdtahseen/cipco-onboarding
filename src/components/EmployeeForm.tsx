@@ -1,4 +1,5 @@
 "use client";
+import { fixIfsc } from "@/lib/idRead";
 import { useEffect, useRef, useState } from "react";
 import { swrDrop } from "@/lib/swr";
 import Link from "next/link";
@@ -96,7 +97,7 @@ export default function EmployeeForm({ initial, onSaved }: { initial: Record<str
     [...FIELD_GROUPS, ...(!isNew && "pay_mode" in (initial as object) ? [payGroup] : []), ...(!isNew && "native_police_station" in (initial as object) ? [PCC_GROUP] : []), ...(hasReg ? [{ fields: REGISTER_FIELDS }] : []), ...(hasArr ? [{ fields: [ARRIVAL_FIELD] }] : [])].flatMap((g) => g.fields).forEach((f) => { const x = v[f.key]; clean[f.key] = x === "" || x === undefined ? null : f.type === "number" && x !== null ? Number(x) : x; });
     if ("pay_mode" in clean && !clean.pay_mode) clean.pay_mode = "bank";
     if (clean.aadhaar) clean.aadhaar = String(clean.aadhaar).replace(/\s/g, "");
-    if (clean.pan) clean.pan = String(clean.pan).toUpperCase(); if (clean.ifsc) clean.ifsc = String(clean.ifsc).toUpperCase();
+    if (clean.pan) clean.pan = String(clean.pan).toUpperCase(); if (clean.ifsc) clean.ifsc = fixIfsc(String(clean.ifsc), String(clean.bank_name ?? ""));   // the 5th character is always 0; India Post has two codes (lib/idRead.ts)
     if (v.project_id !== undefined) clean.project_id = v.project_id;   // only once the projects migration exists
     if (!isNew && "stationed_at" in (initial as object)) { clean.stationed_at = v.stationed_at || "site"; if (clean.stationed_at === "head_office") clean.project_id = null; }
     if (isNew) { clean.salary = {}; clean.monthly_ctc = null; }   // the salary is set and revised in the Salary tab (salary_revise), never from this form

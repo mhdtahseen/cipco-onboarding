@@ -31,7 +31,7 @@ export default function AiUsage() {
   const tile = (label: string, value: string, sub: string) => <div className="rounded-xl border border-slate-200 p-3"><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold tabular-nums">{value}</div><div className="text-xs text-slate-500 tabular-nums">{sub}</div></div>;
   return (
     <div className="space-y-4">
-      <p className="text-sm text-slate-500">The “✨ Read the bill” button on bill entry sends the bill's photo to Google Gemini ({GEMINI_MODEL}, free tier), which fills in the details and items for the person to check. The cap below stops it before Google's free limits; nothing is charged while the Google project has no billing account. Free-tier data may be used by Google, so only bills are sent, never employee documents.</p>
+      <p className="text-sm text-slate-500">The “✨ Read the bill” button on bill entry, and “✨ Fill in from documents” on an employee's page (Aadhaar, PAN and bank proof, one call per person), send the photos to Google Gemini ({GEMINI_MODEL}, free tier), which fills in the details for the person to check. Both share the daily cap. The cap below stops it before Google's free limits; nothing is charged while the Google project has no billing account. Free-tier data may be used by Google, so only bills are sent, never employee documents.</p>
       {err && <p className="warn">{err}</p>}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         {tile("Today", `${tdy.length} / ${cap || 0}`, `bills read · ${sum(tdy, "total_tokens").toLocaleString("en-IN")} tokens`)}

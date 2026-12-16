@@ -16,6 +16,8 @@ import { ActivityTab, PayTab } from "@/components/EmployeeWorkTabs";
 import ExitTab from "@/components/employees/ExitTab";
 import SalaryTab from "@/components/employees/SalaryTab";
 import JoinerCard, { loadJoinerInvite, type JoinerInvite } from "@/components/employees/JoinerCard";
+import ReadDocs from "@/components/employees/ReadDocs";
+import { usePerms } from "@/lib/perms";
 import { useRole } from "@/lib/roles";
 import { missingRequired } from "@/lib/fields";
 import { istToday } from "@/lib/attendance";
@@ -41,7 +43,7 @@ function EmployeeScreen() {
   const { id } = useParams<{ id: string }>(); const isNew = id === "new"; const back = useBackHref();
   const router = useRouter(); const path = usePathname(); const sp = useSearchParams();
   const [emp, setEmp0] = useState<Employee | null>(null); const [docsKey, setDocsKey] = useState(0); const [panel, setPanel] = useState(false); const [err, setErr] = useState(""); const [missing, setMissing] = useState(false);
-  const [counts, setCounts] = useState<{ docs: number; letters: number; exits: number; submitted: number; have: string[] }>({ docs: 0, letters: 0, exits: 0, submitted: 0, have: [] }); const { staff } = useRole();
+  const [counts, setCounts] = useState<{ docs: number; letters: number; exits: number; submitted: number; have: string[] }>({ docs: 0, letters: 0, exits: 0, submitted: 0, have: [] }); const { staff } = useRole(); const perms = usePerms(); const [readDocs, setReadDocs] = useState(false);
   // The employee list is remembered between visits. It is only thrown away if something it shows (a name, stage, project, document count) was changed here.
   const touched = useRef(false); const firstDocs = useRef<number | null>(null);
   const setEmp = useCallback((e: Employee) => { touched.current = true; setEmp0(e); }, []);
@@ -74,6 +76,7 @@ function EmployeeScreen() {
 
   const onboarded = emp.stage === "onboarded" && emp.outcome !== "rejected"; const rejected = emp.outcome === "rejected";
   const left = !!emp.left_on && emp.left_on < istToday();   // their last working day has passed: they are in the Offboarded list
+  const mayFill = perms.can("employees", "edit") && !rejected && !left;   // "Fill in from documents" (Gemini reads the Aadhaar, PAN and bank proof)
   const tabs = TABS.filter((t) => (t.slug === "exit" ? staff && (onboarded || !!emp.left_on || counts.exits > 0) : !("onboarded" in t) || onboarded));
   const slug = (tabs.find((t) => t.slug === sp.get("tab"))?.slug ?? "details") as Slug;
   const goTab = (s: Slug) => { const n = new URLSearchParams(sp.toString()); if (s === "details") n.delete("tab"); else n.set("tab", s); const q = n.toString(); router.replace(q ? `${path}?${q}` : path, { scroll: false }); };
@@ -103,6 +106,8 @@ function EmployeeScreen() {
         <div className="card !py-2.5 flex flex-wrap items-center gap-2 border-amber-200 bg-amber-50/60 text-sm" data-missing-details>
           <span className="text-amber-900 flex-1 min-w-0">Missing on the record: {miss.map((r) => r.label).join(", ")}.</span>
           <button type="button" className="btn btn-sm" onClick={() => setPanel(true)}>Send a link to complete details</button></div>) : null; })()}
+      {mayFill && <div className="flex justify-end -mb-2"><button type="button" className="btn btn-sm" onClick={() => setReadDocs(true)} title="Gemini reads the Aadhaar, PAN and bank photos; you check before saving">✨ Fill in from documents</button></div>}
+      {readDocs && <ReadDocs emp={emp} onClose={() => setReadDocs(false)} onApplied={(e) => { setEmp(e); setDocsKey((k) => k + 1); loadCounts(); }} />}
       <PipelineBar emp={emp} onChange={setEmp} holdOnboard={joiner && !joiner.decided_at ? "This is a new joiner from the site and is not approved yet. Approve them in the card above: that marks them Onboarded and opens their attendance catch-up." : undefined} />
       <div>
         <div className="space-y-4 min-w-0">
