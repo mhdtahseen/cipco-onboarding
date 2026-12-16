@@ -11,6 +11,7 @@ import { istToday, rateFor, type MealRate } from "@/lib/attendance";
 import { sharesOf, type JLine } from "@/lib/mobilisation";
 
 type Slip = { line_id: string; pay_month: string; project: string | null; net: number; held: boolean };
+const EX_GRATIA = "Ex-gratia payment";
 const KINDS: ExitLetterKind[] = ["relieving", "experience", "recommendation", "settlement", "absconding_notice"];
 const plusDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("sv-SE"); };
 const monthName = (iso: string) => new Date(iso.slice(0, 7) + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" });
@@ -78,16 +79,25 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     if (!months.length) return; setEstBusy(true); const out: typeof est = [];
     for (const ym of months) {
       const { d } = await fetchPayroll(emp.project_id, ym); const e = d?.emps.find((x) => x.id === emp.id); if (!d || !e) continue;
-      const r = expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], istToday());
+      const r = expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at && !(a as { exit_id?: string | null }).exit_id) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], istToday());
       if (!r.line) continue; const rec = r.line.items.filter((i: any) => i.advance_id).reduce((t: number, i) => t + Number(i.amount), 0);   // advance recovery: shown once, as the outstanding advance below
       const to = lastDay && lastDay < monthEnd(ym) ? lastDay : monthEnd(ym);
       out.push({ ym, net: Math.round(r.line.net + rec), days: r.line.paid_days, to, blank: r.assumedGap, ahead: r.assumedAhead });
     }
     if (live) { setEst(out); setEstBusy(false); }
   })(); return () => { live = false; }; }, [kind, emp.id, admin, m]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // the lines an earlier settlement letter put in the payroll (2026-12-fnf-payroll.sql). Once that month is approved they are part of its salary slip,
+  // so they are not listed again: the salary line says it includes them.
+  type InPay = { label: string; amount: number; kind: string; pay_month: string };
+  const [inPay, setInPay] = useState<InPay[]>([]);
+  useEffect(() => { if (kind !== "settlement" || !exit?.id || !admin) { setInPay([]); return; } let live = true;
+    supabase().from("payroll_adjustments").select("label, amount, kind, pay_month").eq("exit_id", exit.id).is("voided_at", null)
+      .then(({ data, error }) => { if (live && !error) setInPay(((data || []) as InPay[]).map((x) => ({ ...x, amount: Number(x.amount) }))); });
+    return () => { live = false; }; }, [kind, exit?.id, admin]);
   const defaultRows = useMemo<SettlementRow[]>(() => {
     const out: SettlementRow[] = []; const ds: Due[] = dues ?? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ line_id: x.line_id, pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held }));
-    ds.filter((x) => x.net - x.paid > 0.5).forEach((x) => out.push({ label: `Salary for ${monthName(x.pay_month)} (net, as per salary slip${x.paid > 0 ? `, less ₹${Math.round(x.paid).toLocaleString("en-IN")} already paid` : ""}${x.held ? ", on hold" : ""})`, amount: Math.round(x.net - x.paid), ...(x.line_id ? { tag: `due:${x.line_id}` } : {}) }));
+    const incl = (pm: string) => inPay.filter((a) => a.pay_month.slice(0, 7) === pm.slice(0, 7));
+    ds.filter((x) => x.net - x.paid > 0.5).forEach((x) => { const inc = incl(x.pay_month); out.push({ label: `Salary for ${monthName(x.pay_month)} (net, as per salary slip${inc.length ? `, including ${inc.map((a) => `${a.kind === "deduction" ? "less " : ""}${a.label.replace(/\s*\(.*$/, "")} ₹${Math.round(a.amount).toLocaleString("en-IN")}`).join(", ")}` : ""}${x.paid > 0 ? `, less ₹${Math.round(x.paid).toLocaleString("en-IN")} already paid` : ""}${x.held ? ", on hold" : ""})`, amount: Math.round(x.net - x.paid), ...(x.line_id ? { tag: `due:${x.line_id}` } : {}) }); });
     // exact when every day up to the last working day is marked in attendance (the payroll will come to the same figure); otherwise an estimate
     est.forEach((x) => out.push({ label: `Salary for ${monthName(x.ym)}, up to ${new Date(x.to + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })} (${x.days} paid days; ${x.blank || x.ahead ? `estimated, final figure from the ${monthName(x.ym)} payroll` : "as per attendance"})`, amount: x.net, tag: `est:${x.ym}` }));
     if (!out.length && m && !ds.some((x) => x.pay_month.slice(0, 7) === m)) out.push({ label: `Salary for ${monthName(m)} (up to the last working day)`, amount: 0, tag: `est:${m}` });
@@ -97,8 +107,10 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     items.filter((i) => i.state === "no" && Number(i.amount) > 0).forEach((i) => out.push({ label: `Less: ${(ITEMS.find((x) => x.key === i.item)?.label ?? i.item).toLowerCase().replace(/^company items returned$/, "company items not returned").replace(/^accommodation vacated$/, "accommodation")}${i.note ? ` (${i.note})` : ""}`, amount: -Number(i.amount), tag: "adj" }));
     if (chargeMeals && mealsAfter && mealsAfter.cost > 0) out.push({ label: mealsLabel(mealsAfter), amount: -mealsAfter.cost, tag: "adj" });
     if (chargeTravel && joinTravel > 0) out.push({ label: travelLabel, amount: -joinTravel, tag: "adj" });
-    return out;
-  }, [slips, dues, est, advance, m, items, chargeMeals, mealsAfter, chargeTravel, joinTravel]);   // eslint-disable-line react-hooks/exhaustive-deps
+    const approvedIn = new Set(ds.map((x) => x.pay_month.slice(0, 7)));
+    const done = new Set(inPay.filter((a) => approvedIn.has(a.pay_month.slice(0, 7))).map((a) => a.label.trim()));
+    return out.filter((r) => r.tag !== "adj" || !done.has(r.label.replace(/^\s*Less:\s*/i, "").trim()));
+  }, [slips, dues, est, advance, m, items, chargeMeals, mealsAfter, chargeTravel, joinTravel, inPay]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the worked-out lines replace the draft's until someone edits them
   useEffect(() => { if (kind !== "settlement" || touched || dues === null) return; setRows(defaultRows); const dft = draftLetter("settlement", emp, exit, { rows: defaultRows, notice, settled }); setText(dft.paragraphs.join("\n\n")); }, [defaultRows]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -111,7 +123,16 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
   }, [kind, notice, disc, records, exit]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the settlement's closing sentence follows the total
   const net = settlementNet(rows);
-  function redraftNet() { if (kind !== "settlement") return; const dft = draftLetter("settlement", emp, exit, { rows }); const paras = text.split(/\n\s*\n/); paras[paras.length - 1] = dft.paragraphs[dft.paragraphs.length - 1]; setText(paras.join("\n\n")); }
+  function redraftNet(rs: SettlementRow[] = rows) { if (kind !== "settlement") return; const dft = draftLetter("settlement", emp, exit, { rows: rs }); const paras = text.split(/\n\s*\n/); paras[paras.length - 1] = dft.paragraphs[dft.paragraphs.length - 1]; setText(paras.join("\n\n")); }
+  // an ex-gratia payment: a one-time goodwill amount, at the company's discretion and not a statutory bonus, with the reason on the letter.
+  // Paid like any other extra line: an earning on the last month's payroll (no PF, ESI or PT on it). One per settlement: adding again replaces it.
+  const [xg, setXg] = useState<{ amount: string; reason: string } | null>(null);
+  function addExGratia() {
+    const amt = Math.round(Number((xg?.amount ?? "").replace(/[^\d.]/g, "")) || 0), why = (xg?.reason ?? "").trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
+    if (amt <= 0 || !why) return;
+    const rs = [...rows.filter((r) => !r.label.startsWith(EX_GRATIA)), { label: `${EX_GRATIA} (one-time, at the company's discretion; not a statutory bonus): ${why}`, amount: amt, tag: "adj" }];
+    setTouched(true); setRows(rs); redraftNet(rs); setXg(null);
+  }
 
   const blankDays = est.reduce((t, x) => t + x.blank, 0);
   const block = kind ? letterBlock(kind, exit, items, loginOk, { records, today }) ?? (kind === "settlement" && blankDays ? `Attendance has ${blankDays} blank day${blankDays === 1 ? "" : "s"} up to the last working day, so the salary is only an estimate. Fill them in (Attendance) to settle the exact amount now, or wait for the payroll.` : null) : null;
@@ -129,7 +150,8 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     setBusy("");
     if (r.status === 409 && j.needOverride) { if (confirm(`${j.error}\n\nIssue it anyway as an Admin override? The override is recorded on the letter.`)) issue(true); return; }
     if (!r.ok) { setErr(j.error || "Could not issue the letter."); return; }
-    setOk(`${EXIT_LETTER[kind!].label} issued · ${j.ref_no}`); if (j.warning) setErr(j.warning); openViewer({ src: `/api/letters/${j.id}/pdf` }); onIssued();
+    const added = /^added:(\d+):(\d{4}-\d{2})$/.exec(String(j.payroll || ""));
+    setOk(`${EXIT_LETTER[kind!].label} issued · ${j.ref_no}${kind === "settlement" ? (added ? `. ${Number(added[1]) ? `${added[1]} line${added[1] === "1" ? "" : "s"} (ex-gratia, notice pay, recoveries) added to the ${monthName(added[2])} payroll. ` : ""}It is paid with that payroll: once their salary is paid in Payroll → Pay, the settlement is marked paid.` : "") : ""}`); if (j.warning) setErr(j.warning); openViewer({ src: `/api/letters/${j.id}/pdf` }); onIssued();
   }
 
   return (
@@ -173,13 +195,23 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
             <span className="flex-1 min-w-0">Meals after the last working day: {mealsAfter.count} ({mealsAfter.days.map((d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })).join(", ")}) · ₹{mealsAfter.cost.toLocaleString("en-IN")}{mealsAfter.unpriced ? ` (+${mealsAfter.unpriced} with no price set)` : ""}. <span className="text-slate-500">{chargeMeals ? "Charged in this settlement." : "The company bears them. Tick to charge them in this settlement."}</span></span></label>}
           {joinTravel > 0 && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"><input type="checkbox" checked={chargeTravel} onChange={(e) => toggleTravel(e.target.checked)} />
             <span className="flex-1 min-w-0">They are leaving within a month of joining. Their joining travel cost ₹{joinTravel.toLocaleString("en-IN")} (Expenses → Mobilisation). <span className="text-slate-500">{chargeTravel ? "Recovered in this settlement." : "The company bears it. Tick to recover it in this settlement."}</span></span></label>}
+          {(() => { const ap = new Set((dues ?? []).map((x) => x.pay_month.slice(0, 7))); const open = inPay.filter((x) => !ap.has(x.pay_month.slice(0, 7))); return open.length > 0 && <div className="text-xs rounded-lg bg-slate-50 text-slate-600 px-2.5 py-1.5">Already in the {monthName(open[0].pay_month)} payroll from the letter issued earlier: {open.map((x) => `${x.kind === "deduction" ? "less " : ""}${x.label.replace(/\s*\(.*$/, "")} ₹${Math.round(x.amount).toLocaleString("en-IN")}`).join(", ")}. Issuing this letter replaces them with the lines below, so add the ex-gratia again if it should stay.</div>; })()}
           {est.length > 0 && <div className="text-xs rounded-lg bg-amber-50 text-amber-900 px-2.5 py-1.5">The salary up to the last working day is an estimate from attendance. Issue this after that month&apos;s payroll is approved to show the exact amount.</div>}
           {rows.map((r, i) => <div key={i} className="flex items-start gap-2" onChange={() => setTouched(true)}>
             <textarea className="inp flex-1 resize-none leading-snug" aria-label="Particulars" rows={Math.min(4, Math.max(1, Math.ceil(r.label.length / 60)))} value={r.label} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value.replace(/\s*\n\s*/g, " ") } : x)))} />
-            <input className="inp !w-32 text-right" aria-label="Amount" inputMode="decimal" value={String(r.amount)} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amount: Number(e.target.value.replace(/[^\d.-]/g, "")) || 0 } : x)))} onBlur={redraftNet} />
+            <input className="inp !w-32 text-right" aria-label="Amount" inputMode="decimal" value={String(r.amount)} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amount: Number(e.target.value.replace(/[^\d.-]/g, "")) || 0 } : x)))} onBlur={() => redraftNet()} />
             <button type="button" className="text-xs text-red-700 underline" onClick={() => { setTouched(true); setRows(rows.filter((_, j) => j !== i)); }}>remove</button></div>)}
           <div className="flex flex-wrap items-center gap-3"><button type="button" className="btn btn-sm" onClick={() => { setTouched(true); setRows([...rows, { label: "", amount: 0 }]); }}>+ Add line</button>
+            <button type="button" className="btn btn-sm" onClick={() => setXg(xg ? null : { amount: "", reason: "" })}>+ Ex-gratia payment</button>
             <span className="text-sm">Net: <b className={net < 0 ? "text-rose-700" : ""}>{net < 0 ? "(-) " : ""}{rupees(net)}</b> {net < 0 ? "recoverable from them" : "payable to them"}</span></div>
+          {xg && <div className="rounded-lg border border-slate-200 p-2.5 space-y-2 text-sm">
+            <div className="text-xs text-slate-500">A one-time goodwill payment at the company&apos;s discretion. It is not a statutory bonus and does not replace one they may be owed. On the letter as &quot;{EX_GRATIA} (one-time, at the company&apos;s discretion; not a statutory bonus): <i>reason</i>&quot;; paid on their last month&apos;s payroll with no PF, ESI or PT.</div>
+            <div className="flex flex-wrap items-start gap-2">
+              <input className="inp !w-32 text-right" aria-label="Ex-gratia amount" placeholder="Amount ₹" inputMode="decimal" value={xg.amount} onChange={(e) => setXg({ ...xg, amount: e.target.value })} />
+              <input className="inp flex-1 min-w-[14rem]" aria-label="Reason" placeholder="Reason, e.g. in appreciation of their service at the site" maxLength={110} value={xg.reason} onChange={(e) => setXg({ ...xg, reason: e.target.value })} />
+              <button type="button" className="btn btn-sm btn-primary" disabled={!(Number(xg.amount.replace(/[^\d.]/g, "")) > 0) || !xg.reason.trim()} onClick={addExGratia}>{rows.some((r) => r.label.startsWith(EX_GRATIA)) ? "Replace line" : "Add line"}</button>
+              <button type="button" className="btn btn-sm" onClick={() => setXg(null)}>Cancel</button>
+            </div></div>}
         </div>}
         <label className="block text-xs text-slate-500">Subject<input className="inp mt-1" value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
         <label className="block text-xs text-slate-500">Letter text (a blank line starts a new paragraph; edit freely)<textarea className="inp mt-1 text-sm" rows={Math.min(16, Math.max(6, text.split("\n").length + 2))} value={text} onChange={(e) => setText(e.target.value)} /></label>

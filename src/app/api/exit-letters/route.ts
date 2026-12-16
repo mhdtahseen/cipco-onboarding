@@ -65,6 +65,13 @@ export async function POST(req: NextRequest) {
         p_details: disc.details, p_reply_by: disc.reply_by, p_from_on: disc.from_on, p_show_cause: kind === "suspension" ? disc.show_cause_id : null, p_letter: row.id });
       if (de) return NextResponse.json({ ...row, warning: `The letter is issued (${row.ref_no}), but it was not added to their discipline record: ${de.message}` });
     }
+    // the settlement's other lines (ex-gratia, notice pay, recoveries) go into their last month's payroll, so it is paid with the regular payroll (2026-12-fnf-payroll.sql)
+    if (kind === "settlement") {
+      const { data: sync, error: se } = await sb.rpc("fnf_sync_payroll", { p_letter: row.id });
+      if (se) return NextResponse.json({ ...row, warning: /fnf_sync_payroll|schema cache/i.test(se.message) ? "Issued. Run 2026-12-fnf-payroll.sql so its lines go into the payroll." : `Issued, but its lines were not put in the payroll: ${se.message}` });
+      const extra = (rows || []).some((r) => r.amount && (!r.tag || r.tag === "adj"));
+      return NextResponse.json({ ...row, payroll: String(sync || ""), ...(sync === "approved" && extra ? { warning: "Their last month's payroll is already approved, so the other lines (ex-gratia, notice pay, recoveries) could not go into it. Reopen that payroll and issue the letter again, or record the payment below." } : {}) });
+    }
     return NextResponse.json(row);
   } catch (err: unknown) { return NextResponse.json({ error: err instanceof Error ? err.message : "Could not make the letter." }, { status: 500 }); }
 }
