@@ -131,10 +131,14 @@ export async function fillPccForm(e: Employee, proj: (Project & { client_name?: 
 /** The blank form, for filling by hand. */
 export const blankPccForm = () => readAsset("templates", "pcc_form.pdf");
 
-export async function buildKit(e: Employee, withSeal: boolean, photo?: Uint8Array | null, pcc?: Uint8Array | null): Promise<Uint8Array> {
-  const out = await PDFDocument.create();
-  for (const bytes of [await fillJoiningForm(e, withSeal, photo), await fillForm11(e, withSeal), await fillGratuity(e, withSeal), ...(pcc ? [pcc] : [])]) {
+/** The joining kit: the joining form, PF Form 11 and Gratuity Form F, then the Aadhaar and the bank passbook as uploaded on the Documents tab
+ *  (a missing or unreadable file gets a page that says so). The police verification form is not in it: it is printed on its own, back to back, two copies. */
+export async function buildKit(e: Employee, withSeal: boolean, photo: Uint8Array | null, docs: { label: string; bytes: Uint8Array | null }[]): Promise<Uint8Array> {
+  const out = await newDoc(); const f = await embedFonts(out);
+  for (const bytes of [await fillJoiningForm(e, withSeal, photo), await fillForm11(e, withSeal), await fillGratuity(e, withSeal)]) {
     const src = await PDFDocument.load(bytes); const pages = await out.copyPages(src, src.getPageIndices()); pages.forEach((pg) => out.addPage(pg));
   }
+  const { appendFile } = await import("./attach");
+  for (const d of docs) await appendFile(out, f, d.label, d.bytes);
   return out.save();
 }

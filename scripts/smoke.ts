@@ -42,6 +42,6 @@ const clauses = [
   await fs.writeFile(out + "/joining.pdf", await fillJoiningForm(e, true));
   await fs.writeFile(out + "/form11.pdf", await fillForm11(e, true));
   await fs.writeFile(out + "/gratuity.pdf", await fillGratuity(e, true));
-  await fs.writeFile(out + "/kit.pdf", await buildKit(e, true));
+  await fs.writeFile(out + "/kit.pdf", await buildKit(e, true, null, [{ label: "Aadhaar card", bytes: null }, { label: "Bank passbook / cancelled cheque", bytes: null }]));
   console.log("ok");
 })().catch((x) => { console.error(x); process.exit(1); });

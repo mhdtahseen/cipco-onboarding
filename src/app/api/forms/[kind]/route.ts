@@ -33,13 +33,20 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ kind
   let photo: Uint8Array | null = null;   // passport photo from the Documents tab, if one has been uploaded
   // the person's project decides the unit details on the police verification form, and whether the kit includes it (pccBuild.ts)
   let proj: any = null;
-  if (kind === "kit" || kind === "pcc") ({ photo, proj } = await pccExtras(sb, emp, req.nextUrl.searchParams.get("project")));
-  else if (kind === "joining") {
+  if (kind === "pcc") ({ photo, proj } = await pccExtras(sb, emp, req.nextUrl.searchParams.get("project")));
+  else if (kind === "joining" || kind === "kit") {
     const { data: d } = await sb.from("employee_documents").select("file_path").eq("employee_id", emp.id).eq("doc_type", "photo").maybeSingle();
     if (d?.file_path) photo = await r2Get(d.file_path);
   }
-  const pcc = kind === "pcc" || (kind === "kit" && proj?.police_verification) ? await fillPccForm(emp, proj, photo, req.nextUrl.searchParams.get("pan") === "1") : null;
-  const bytes = kind === "joining" ? await fillJoiningForm(emp, seal, photo) : kind === "form11" ? await fillForm11(emp, seal) : kind === "gratuity" ? await fillGratuity(emp, seal) : kind === "pcc" ? pcc! : await buildKit(emp, seal, photo, pcc);
+  const pcc = kind === "pcc" ? await fillPccForm(emp, proj, photo, req.nextUrl.searchParams.get("pan") === "1") : null;
+  // the kit: the three forms, then the Aadhaar and the bank passbook (Documents tab); the police verification form is printed separately
+  let docs: { label: string; bytes: Uint8Array | null }[] = [];
+  if (kind === "kit") {
+    const want = [{ key: "aadhaar", label: "Aadhaar card" }, { key: "bank", label: "Bank passbook / cancelled cheque" }];
+    const { data: dd } = await sb.from("employee_documents").select("doc_type, file_path").eq("employee_id", emp.id).in("doc_type", want.map((w) => w.key));
+    docs = await Promise.all(want.map(async (w) => { const fp = (dd || []).find((d: any) => d.doc_type === w.key)?.file_path; return { label: w.label, bytes: fp ? await r2Get(fp) : null }; }));
+  }
+  const bytes = kind === "joining" ? await fillJoiningForm(emp, seal, photo) : kind === "form11" ? await fillForm11(emp, seal) : kind === "gratuity" ? await fillGratuity(emp, seal) : kind === "pcc" ? pcc! : await buildKit(emp, seal, photo, docs);
   const fname = `${names[kind]} - ${emp.full_name}.pdf`;
   return new NextResponse(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${encodeURIComponent(fname)}"` } });
 }

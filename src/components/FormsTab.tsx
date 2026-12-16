@@ -8,7 +8,7 @@ import PccShare from "@/components/PccShare";
 
 export default function FormsTab({ emp }: { emp: Employee }) {
   const [seal, setSeal] = useState(true); const [pan, setPan] = useState(false); const { staff } = useRole();
-  // a head-office person's gate passes: the joining kit and police verification form are made for one of the projects they need a gate pass for
+  // a head-office person's gate passes: the police verification form is made for one of the projects they need a gate pass for
   const ho = isHeadOffice(emp); const [gp, setGp] = useState<{ id: string; name: string }[]>([]); const [proj, setProj] = useState("");
   useEffect(() => { if (!ho) return; supabase().from("employee_projects").select("project_id, projects(name)").eq("employee_id", emp.id).eq("gate_pass", true)
     .then(({ data }) => { const l = ((data || []) as any[]).map((x) => ({ id: x.project_id, name: x.projects?.name ?? "Project" })); setGp(l); setProj((c) => c || l[0]?.id || ""); }); }, [ho, emp.id]);
@@ -20,7 +20,7 @@ export default function FormsTab({ emp }: { emp: Employee }) {
     { k: "form11", t: "PF Form 11", d: "EPFO declaration form (1 page)" },
     { k: "gratuity", t: "Gratuity nomination – Form F", d: "Nomination, statement and employer certificate (2 pages)" },
     { k: "pcc", t: "Police verification form (Gujarat)", d: "Labor Identification and Verification Form, filled (2 pages)" },
-    { k: "kit", t: "Complete joining kit", d: "The first three in one PDF, plus the police verification form when the project needs it" },
+    { k: "kit", t: "Complete joining kit", d: "The first three in one PDF, then the Aadhaar and the bank passbook (from the Documents tab). Print the police verification form separately." },
     ...(ho ? [] : [{ k: "esic", t: "ESIC details for the card", d: "Copyable details and the passport photo (tap to download, link works 7 days), then the Aadhaar, PAN and passbook from the Documents tab" }]),
   ];
   const esicMissing = ho ? [] : (["phone", "join_date", "aadhaar", "pan", "bank_name", "account_no", "ifsc"] as const).filter((k) => !(emp as any)[k]);
