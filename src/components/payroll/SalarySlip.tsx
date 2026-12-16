@@ -41,6 +41,7 @@ export default function SalarySlip({ projectName, payMonth, line, draft }: { pro
       <div className="flex items-baseline justify-between gap-2"><h3 className="font-bold">SALARY SLIP</h3><span className="font-bold text-[#1e4fa3]">{monthLabel(payMonth)}</span></div>
       <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 rounded-lg bg-slate-50 p-3 text-sm">{info.map(([k, v]) => <div key={k} className="flex gap-2"><dt className="w-28 shrink-0 text-xs text-slate-500 pt-0.5">{k}</dt><dd className="font-semibold min-w-0 break-words">{v}</dd></div>)}</dl>
       <div className={`grid grid-cols-3 gap-2 border-b border-slate-200 pb-3 ${att.length === 6 ? "sm:grid-cols-6" : "sm:grid-cols-5"}`}>{att.map(([k, v]) => <div key={k}><div className="text-[10px] sm:text-[11px] text-slate-500">{k}</div><div className="text-base font-bold tabular-nums">{v}</div></div>)}</div>
+      {sn.final_for && sn.window && <p className="text-xs italic text-slate-500">Final pay: {dmy(sn.window.from)} to {dmy(sn.window.to)} (left after the 20th, so paid in this month&apos;s payroll)</p>}
       {sn.arrears && <p className="text-xs italic text-slate-500">Arrears: {dmy(sn.arrears.from)} to {dmy(sn.arrears.to)} ({sn.arrears.days} days)</p>}
       <div className="flex flex-col sm:flex-row gap-4">{col("Earnings", earn, line.gross, "Gross earnings")}{(ded.length > 0 || line.kind !== "daily") && col("Deductions", ded, line.deductions, "Total deductions")}</div>
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">

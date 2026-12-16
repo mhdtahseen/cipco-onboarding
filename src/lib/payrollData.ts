@@ -19,7 +19,7 @@ export type PayData = { emps: PayEmp[]; att: Record<string, Record<string, DaySt
 // A plain function so a screen can load several projects (Expected salary, all projects); usePayroll wraps it for one.
 export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayData | null; err: string }> {
     const sb = supabase(); let err = ""; const setErr = (m: string) => { err ||= m; };
-    const from = monthStart(addMonth(ym, -1)), to = monthEnd(ym);
+    const from = monthStart(addMonth(ym, -2)), to = monthEnd(ym);   // two months back: a final run after leaving late can carry joining arrears from the month before that
     const [emp, runQ, advQ, adjQ, statQ, recQ] = await Promise.all([
       sb.from("employees").select("*").eq("project_id", pid).neq("outcome", "rejected").eq("stage", "onboarded"),   // only people who have been onboarded are paid
       sb.from("payroll_runs").select("*").eq("project_id", pid).eq("pay_month", monthStart(ym)).maybeSingle(),

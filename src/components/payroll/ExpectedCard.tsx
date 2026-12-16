@@ -91,7 +91,7 @@ export default function ExpectedCard({ today, focus, only = false, where = "payr
           {!counted.length && !view.some((v) => v.approved && v.d.lines.length) && <p className="p-4 text-center text-sm text-slate-500">Nobody to pay for {monthName(ym)}.</p>}</div>
         <p className="text-[11px] text-slate-500">Blue = days taken as present. Funds = net pay + PF and ESI (both shares) + Professional Tax; fines and advance recoveries stay with the company. Gross {rs(money.gross)} · cost to company {rs(money.ctc)}. It changes as attendance is marked: absences marked later lower it.</p>
         {left.length > 0 && <p className="text-[11px] text-rose-800">Not counted (no salary set): {left.map((x) => x.e.full_name).join(", ")}.</p>}
-        {next.length > 0 && <p className="text-[11px] text-slate-500">Joined after the 20th, so paid next month: {next.map((x) => `${x.e.full_name} (${dshort(x.e.join_date!)})`).join(", ")}.</p>}
+        {next.length > 0 && <p className="text-[11px] text-slate-500">Joined or left after the 20th, so paid next month: {next.map((x) => { const lv = !!x.e.left_on && x.e.left_on.slice(0, 7) === ym; return `${x.e.full_name} (${lv ? "left" : "joined"} ${dshort(lv ? x.e.left_on! : x.e.join_date!)})`; }).join(", ")}.</p>}
         {err && <p className="text-[11px] text-amber-800">{err}</p>}
       </div>}
     </section>

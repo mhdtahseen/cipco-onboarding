@@ -35,7 +35,8 @@ async function slipPage(page: PDFPage, doc: Awaited<ReturnType<typeof newDoc>>, 
   // attendance
   const att = s.line.kind === "daily" ? [["Days worked", num(Number(c.present ?? 0) + Number(c.half ?? 0) * 0.5)], ["Present", num(c.present ?? 0)], ["Half-days", num(c.half ?? 0)], ["Absent", num(c.absent ?? 0)], ["Weekly offs", num(c.off ?? 0)]] : [["Days in month", num(s.line.days_in_month)], ["Paid days", num(s.line.paid_days)], ["LOP days", num(s.line.lop_days)], ["Present", num(c.present ?? 0)], ["Half-days", num(c.half ?? 0)], ["Weekly offs", num(c.off ?? 0)]];
   const cw = (W - 2 * M) / att.length; att.forEach(([k, v], i) => { const x = M + i * cw; page.drawText(k, { x: x + 6, y, size: 7.5, font: f.reg, color: mute }); page.drawText(v, { x: x + 6, y: y - 13, size: 11, font: f.bold, color: ink }); });
-  y -= 24; if (sn.arrears) { text(`Arrears: ${dmy(sn.arrears.from)} to ${dmy(sn.arrears.to)} (${sn.arrears.days} days)`, M + 6, 8, f.ital, mute); y -= 12; }
+  y -= 24; if (sn.final_for && sn.window) { text(`Final pay: ${dmy(sn.window.from)} to ${dmy(sn.window.to)} (left after the 20th, so paid in this month's payroll)`, M + 6, 8, f.ital, mute); y -= 12; }
+  if (sn.arrears) { text(`Arrears: ${dmy(sn.arrears.from)} to ${dmy(sn.arrears.to)} (${sn.arrears.days} days)`, M + 6, 8, f.ital, mute); y -= 12; }
   rule(y); y -= 18;
   // earnings | deductions
   const earn = s.line.items.filter((i) => i.kind === "earning"), ded = s.line.items.filter((i) => i.kind === "deduction"); const showDed = ded.length > 0 || s.line.kind !== "daily";   // a daily-wage slip with nothing deducted has no Deductions column

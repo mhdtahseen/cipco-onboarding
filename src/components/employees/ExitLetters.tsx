@@ -6,7 +6,7 @@ import { CAUSES, causeOf, countLabel, isMisconduct, noticePay, type Discipline }
 import type { Employee } from "@/lib/types";
 import { supabase } from "@/lib/supabase/client";
 import { fetchPayroll, owedFrom } from "@/lib/payrollData";
-import { addMonth, expectedLine, monthEnd, type Adjustment } from "@/lib/payroll";
+import { addMonth, expectedLine, finalRunOf, monthEnd, type Adjustment } from "@/lib/payroll";
 import { istToday, rateFor, type MealRate } from "@/lib/attendance";
 import { sharesOf, type JLine } from "@/lib/mobilisation";
 
@@ -68,24 +68,26 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
   // (usually the month they leave in) an estimate from their attendance and salary up to the last working day (Admin only: it reads payroll).
   // When that month's payroll is approved, the estimate gives way to the slip's exact net, as long as the letter has not been issued.
   type Due = { line_id?: string; pay_month: string; net: number; paid: number; held: boolean };
-  const [dues, setDues] = useState<Due[] | null>(null); const [est, setEst] = useState<{ ym: string; net: number; days: number; to: string; blank: number; ahead: number }[]>([]); const [estBusy, setEstBusy] = useState(false); const [touched, setTouched] = useState(false);
+  const [dues, setDues] = useState<Due[] | null>(null); const [est, setEst] = useState<{ ym: string; wm: string; net: number; days: number; to: string; blank: number; ahead: number }[]>([]); const [estBusy, setEstBusy] = useState(false); const [touched, setTouched] = useState(false);
   const lastDay = exit?.last_day ?? emp.left_on ?? null; const m = lastDay?.slice(0, 7) ?? null;
+  const fr = lastDay ? finalRunOf(lastDay) : null;   // the payroll that pays their last days: the next month's when they leave after the 20th
   useEffect(() => { if (kind !== "settlement") return; let live = true; (async () => {
     const { data, error } = await supabase().rpc("employee_slip_dues", { p_employee: emp.id });
     const ds: Due[] = error ? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ line_id: x.line_id, pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held })) : ((data || []) as Due[]).map((x) => ({ ...x, net: Number(x.net), paid: Number(x.paid) }));   // before the function exists: the last month's slip, as before
     if (live) setDues(ds);
     if (!admin || !m || !emp.project_id) return;
-    const months = [addMonth(m, -1), m].filter((ym) => !ds.some((x) => x.pay_month.slice(0, 7) === ym) && (!emp.join_date || emp.join_date.slice(0, 7) <= ym));
+    const months = [...new Set([addMonth(m, -1), m, fr ?? m])].filter((ym) => !ds.some((x) => x.pay_month.slice(0, 7) === ym) && (!emp.join_date || emp.join_date.slice(0, 7) <= ym));
     if (!months.length) return; setEstBusy(true); const out: typeof est = [];
     for (const ym of months) {
       const { d } = await fetchPayroll(emp.project_id, ym); const e = d?.emps.find((x) => x.id === emp.id); if (!d || !e) continue;
       const r = expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at && !(a as { exit_id?: string | null }).exit_id) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], istToday());
       if (!r.line) continue; const rec = r.line.items.filter((i: any) => i.advance_id).reduce((t: number, i) => t + Number(i.amount), 0);   // advance recovery: shown once, as the outstanding advance below
-      const to = lastDay && lastDay < monthEnd(ym) ? lastDay : monthEnd(ym);
-      out.push({ ym, net: Math.round(r.line.net + rec), days: r.line.paid_days, to, blank: r.assumedGap, ahead: r.assumedAhead });
+      const wm = ym !== m && lastDay && lastDay < `${ym}-01` ? m : ym;   // a final run pays the month before
+      const to = lastDay && lastDay < monthEnd(wm) ? lastDay : monthEnd(wm);
+      out.push({ ym, wm, net: Math.round(r.line.net + rec), days: r.line.paid_days, to, blank: r.assumedGap, ahead: r.assumedAhead });
     }
     if (live) { setEst(out); setEstBusy(false); }
-  })(); return () => { live = false; }; }, [kind, emp.id, admin, m]);   // eslint-disable-line react-hooks/exhaustive-deps
+  })(); return () => { live = false; }; }, [kind, emp.id, admin, m, fr]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the lines an earlier settlement letter put in the payroll (2026-12-fnf-payroll.sql). Once that month is approved they are part of its salary slip,
   // so they are not listed again: the salary line says it includes them.
   type InPay = { label: string; amount: number; kind: string; pay_month: string };
@@ -97,10 +99,10 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
   const defaultRows = useMemo<SettlementRow[]>(() => {
     const out: SettlementRow[] = []; const ds: Due[] = dues ?? slips.filter((x) => x.pay_month.slice(0, 7) === m).map((x) => ({ line_id: x.line_id, pay_month: x.pay_month, net: Number(x.net), paid: 0, held: x.held }));
     const incl = (pm: string) => inPay.filter((a) => a.pay_month.slice(0, 7) === pm.slice(0, 7));
-    ds.filter((x) => x.net - x.paid > 0.5).forEach((x) => { const inc = incl(x.pay_month); out.push({ label: `Salary for ${monthName(x.pay_month)} (net, as per salary slip${inc.length ? `, including ${inc.map((a) => `${a.kind === "deduction" ? "less " : ""}${a.label.replace(/\s*\(.*$/, "")} ₹${Math.round(a.amount).toLocaleString("en-IN")}`).join(", ")}` : ""}${x.paid > 0 ? `, less ₹${Math.round(x.paid).toLocaleString("en-IN")} already paid` : ""}${x.held ? ", on hold" : ""})`, amount: Math.round(x.net - x.paid), ...(x.line_id ? { tag: `due:${x.line_id}` } : {}) }); });
+    ds.filter((x) => x.net - x.paid > 0.5).forEach((x) => { const inc = incl(x.pay_month); out.push({ label: `${fr && m && fr !== m && x.pay_month.slice(0, 7) === fr ? `Salary for ${monthName(m)}, paid with the ${monthName(fr)} payroll` : `Salary for ${monthName(x.pay_month)}`} (net, as per salary slip${inc.length ? `, including ${inc.map((a) => `${a.kind === "deduction" ? "less " : ""}${a.label.replace(/\s*\(.*$/, "")} ₹${Math.round(a.amount).toLocaleString("en-IN")}`).join(", ")}` : ""}${x.paid > 0 ? `, less ₹${Math.round(x.paid).toLocaleString("en-IN")} already paid` : ""}${x.held ? ", on hold" : ""})`, amount: Math.round(x.net - x.paid), ...(x.line_id ? { tag: `due:${x.line_id}` } : {}) }); });
     // exact when every day up to the last working day is marked in attendance (the payroll will come to the same figure); otherwise an estimate
-    est.forEach((x) => out.push({ label: `Salary for ${monthName(x.ym)}, up to ${new Date(x.to + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })} (${x.days} paid days; ${x.blank || x.ahead ? `estimated, final figure from the ${monthName(x.ym)} payroll` : "as per attendance"})`, amount: x.net, tag: `est:${x.ym}` }));
-    if (!out.length && m && !ds.some((x) => x.pay_month.slice(0, 7) === m)) out.push({ label: `Salary for ${monthName(m)} (up to the last working day)`, amount: 0, tag: `est:${m}` });
+    est.forEach((x) => out.push({ label: `Salary for ${monthName(x.wm)}, up to ${new Date(x.to + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })} (${x.days} paid days; ${x.blank || x.ahead ? `estimated, final figure from the ${monthName(x.ym)} payroll` : x.wm !== x.ym ? `as per attendance, paid with the ${monthName(x.ym)} payroll` : "as per attendance"})`, amount: x.net, tag: `est:${x.ym}` }));
+    const fm = fr ?? m; if (!out.length && fm && !ds.some((x) => x.pay_month.slice(0, 7) === fm)) out.push({ label: `Salary for ${monthName(m!)} (up to the last working day${fm !== m ? `, paid with the ${monthName(fm)} payroll` : ""})`, amount: 0, tag: `est:${fm}` });
     if (exit?.exit_type === "terminated" && exit.term_notice === "pay_in_lieu") out.push({ label: "Notice pay: one month's salary in lieu of notice", amount: noticePay(emp), tag: "adj" });
     if (advance > 0) out.push({ label: "Less: advance outstanding", amount: -advance, tag: "advance" });
     // the exit checklist: items not returned / accommodation, with an amount to recover
@@ -110,7 +112,7 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     const approvedIn = new Set(ds.map((x) => x.pay_month.slice(0, 7)));
     const done = new Set(inPay.filter((a) => approvedIn.has(a.pay_month.slice(0, 7))).map((a) => a.label.trim()));
     return out.filter((r) => r.tag !== "adj" || !done.has(r.label.replace(/^\s*Less:\s*/i, "").trim()));
-  }, [slips, dues, est, advance, m, items, chargeMeals, mealsAfter, chargeTravel, joinTravel, inPay]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [slips, dues, est, advance, m, fr, items, chargeMeals, mealsAfter, chargeTravel, joinTravel, inPay]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the worked-out lines replace the draft's until someone edits them
   useEffect(() => { if (kind !== "settlement" || touched || dues === null) return; setRows(defaultRows); const dft = draftLetter("settlement", emp, exit, { rows: defaultRows, notice, settled }); setText(dft.paragraphs.join("\n\n")); }, [defaultRows]);   // eslint-disable-line react-hooks/exhaustive-deps
 
