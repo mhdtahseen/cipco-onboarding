@@ -12,7 +12,7 @@ export const FIELD_GROUPS: { title: string; fields: FieldDef[] }[] = [
   { title: "Personal", fields: [
     { key: "dob", label: "Date of birth", type: "date" }, { key: "gender", label: "Gender", type: "select", options: ["Male", "Female", "Other"] },
     { key: "marital_status", label: "Marital status", type: "select", options: ["Single", "Married", "Widow", "Widower", "Divorced"] },
-    { key: "religion", label: "Religion" }, { key: "blood_group", label: "Blood group" },
+    { key: "religion", label: "Religion (optional)" }, { key: "blood_group", label: "Blood group" },
     { key: "email", label: "Email" }, { key: "phone", label: "Contact number" }, { key: "alt_phone", label: "Alt number" },
   ] },
   { title: "Family", fields: [

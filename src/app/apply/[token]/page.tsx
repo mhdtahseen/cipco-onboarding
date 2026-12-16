@@ -14,8 +14,9 @@ import { PageLoader } from "@/components/Loader";
 // The page can be shown in any language in LANGS, but every answer is typed in English: the wording changes, the saved values never do.
 const GROUPS = [
   { title: "Your name", tk: "s.name", fields: FIELD_GROUPS[0].fields.filter((f) => f.key === "full_name") },
-  // Personal also asks the Employee Register (Form IV) details the person knows: nationality, education, identification mark
-  ...FIELD_GROUPS.slice(1).map((g) => ({ ...g, fields: g.title === "Personal" ? [...g.fields, ...REGISTER_SELF] : g.fields, tk: `s.${({ Personal: "personal", Family: "family", Address: "address", "Statutory & bank": "statutory", "Nominee & emergency contact": "nominee" } as Record<string, string>)[g.title] ?? "personal"}` })),
+  // Personal also asks the Employee Register (Form IV) details the person knows: nationality, education, identification mark. Religion is not asked
+  // (the office can fill it on the employee's record, optional).
+  ...FIELD_GROUPS.slice(1).map((g) => ({ ...g, fields: g.title === "Personal" ? [...g.fields.filter((f) => f.key !== "religion"), ...REGISTER_SELF] : g.fields, tk: `s.${({ Personal: "personal", Family: "family", Address: "address", "Statutory & bank": "statutory", "Nominee & emergency contact": "nominee" } as Record<string, string>)[g.title] ?? "personal"}` })),
 ];
 // A project that needs police verification (the Gujarat PCC form) also asks for the police station of the permanent address, right after PIN
 // (State → District → City → PIN → police station). invite_get says so (needs_pcc); before 2026-11-invite-police-station.sql is run it never does.
@@ -24,7 +25,7 @@ const withPcc = (gs: typeof GROUPS) => gs.map((g) => g.tk !== "s.address" ? g : 
 const PICKED = new Set(["state", "district", "native_police_station"]);   // picked from the police-station lists when they are loaded
 const UPLOADS = [{ key: "aadhaar", hint: true }, { key: "pan" }, { key: "bank" }, { key: "photo", hint: true }, { key: "uan", hint: true }, { key: "resume" }];
 // On a phone, short fields share a row two at a time; everything else takes the full width. Tablets and up use two columns throughout.
-const HALF = new Set(["father_spouse_type", "dob", "gender", "marital_status", "religion", "blood_group", "city", "district", "state", "pin", "nominee_relation", "nominee_age_dob"]);
+const HALF = new Set(["father_spouse_type", "dob", "gender", "marital_status", "blood_group", "city", "district", "state", "pin", "nominee_relation", "nominee_age_dob"]);
 const AUTO: Record<string, string> = { email: "email", phone: "tel", alt_phone: "tel", full_name: "name", permanent_address: "street-address", city: "address-level2", state: "address-level1", pin: "postal-code" };
 const MAXLEN: Record<string, number> = { phone: 10, alt_phone: 10, nominee_phone: 10, emergency_phone: 10, pin: 6, aadhaar: 14, pan: 10, ifsc: 11, uan: 14 };
 const LANG_KEY = "cipco_apply_lang";
