@@ -33,6 +33,12 @@ export default function FnfPayment({ emp, exit, letters, onChange }: { emp: Empl
   }, [exit.id]);
   useEffect(() => { load(); }, [load]);
   const live = (list || []).find((s) => !s.voided_at) ?? null;
+  // the letter's leave encashment against the balance on the last working day now (attendance changed after the letter was issued?)
+  const encDays = (() => { const r = letter ? rowsOf(letter).find((x) => x.label.startsWith("Leave encashment (")) : undefined; const m = r && /^Leave encashment \(([\d.]+) day/.exec(r.label); return m ? Number(m[1]) : null; })();
+  const [balNow, setBalNow] = useState<number | null>(null);
+  useEffect(() => { if (encDays === null || !exit.last_day) { setBalNow(null); return; } let on = true;
+    supabase().rpc("leave_balances", { p_employees: [emp.id], p_on: exit.last_day }).then(({ data, error }) => { if (on && !error) { const r = ((data || []) as { balance: number }[])[0]; setBalNow(r ? Number(r.balance) : null); } });
+    return () => { on = false; }; }, [encDays, emp.id, exit.last_day]);
   const net = letter ? settlementNet(rowsOf(letter)) : 0;
   const project = exit.project_id || emp.project_id;
 
@@ -75,6 +81,7 @@ export default function FnfPayment({ emp, exit, letters, onChange }: { emp: Empl
       <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold mr-auto">Full and final payment</h3>
         {live && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">Paid {live.via_payroll ? "with the payroll " : ""}{fmtShort(live.paid_on, true)}</span>}</div>
 
+      {!live && encDays !== null && balNow !== null && Math.abs(balNow - encDays) > 0.01 && <p className="text-sm rounded-xl bg-amber-50 text-amber-900 px-3 py-2" data-leave-changed>Their leave balance on the last working day is now {balNow} day{balNow === 1 ? "" : "s"}, but the letter pays {encDays}. Attendance changed after it was issued: issue the settlement letter again.</p>}
       {live ? <>
         <div className="grid gap-3 sm:grid-cols-3 text-sm">
           <div><div className="lbl">Paid</div><b>{rupees(Number(live.amount))}</b> · {live.via_payroll ? "with the payroll" : MODES[live.mode] ?? live.mode}{live.reference ? <div className="text-xs text-slate-500">Ref. {live.reference}</div> : null}</div>

@@ -1,6 +1,7 @@
 // Leave in payroll (2026-12-leave.sql works out how much of each absent / half day leave covers; payroll pays that part).
 // Run with `npx tsx tests/payroll/leave.test.ts`, or `npm test`.
 import { computeLine, eachDay, type DayStatus, type PayEmp } from "../../src/lib/payroll";
+import { leaveEncRow } from "../../src/lib/offboarding";
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else fail++; console.log(c ? "PASS" : "FAIL", m); };
@@ -26,6 +27,12 @@ ok(over.paid_days === full.paid_days, "leave never pays more than the missing ha
 const daily = { ...base, salary: { basis: "daily", amount: 800 } } as unknown as PayEmp;
 const d0 = computeLine(daily, "2026-12", two, [], [], []).line!;
 ok(d0.gross === computeLine(daily, "2026-12", two, [], [], [], [], {}, null).line!.gross && d0.snapshot.leave_balance == null, "daily wage: no leave, nothing changes");
+
+// leave encashment in the F&F: unused days × monthly gross ÷ 30
+const enc = leaveEncRow(2.5, 35000);
+ok(!!enc && enc.amount === 2917 && enc.tag === "adj" && enc.label.startsWith("Leave encashment (2.5 days × ₹1,166.67"), `encashment: 2.5 days of ₹35,000 → ₹2,917 (${enc?.label})`);
+ok(leaveEncRow(0, 35000) === null && leaveEncRow(-1, 35000) === null && leaveEncRow(1, 0) === null, "no line for a zero or negative balance, or no salary");
+ok(leaveEncRow(1, 30000)!.label.includes("1 day ×") && leaveEncRow(1, 30000)!.amount === 1000, "1 day of ₹30,000 → ₹1,000");
 
 console.log(`${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

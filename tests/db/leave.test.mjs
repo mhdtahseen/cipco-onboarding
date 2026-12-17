@@ -81,4 +81,10 @@ await as("supervisor", "00000000-0000-0000-0000-000000000051");
 ok(!(await one(`select 1 x from leave_balances(array[${A}]::uuid[], '2026-12-31')`)), "a supervisor not on the project sees nothing");
 await db.exec(`insert into user_projects values ('00000000-0000-0000-0000-000000000051', ${P})`);
 ok(!!(await one(`select 1 x from leave_balances(array[${A}]::uuid[], '2026-12-31')`)), "on the project: sees the balance");
+// moving the start to 1 Jan 2027 (2026-12-leave-start.sql): December earns nothing and its absences are LOP; January starts from 0 + 1.5
+await as("admin"); await db.exec(`delete from leave_months; delete from leave_adjustments`);
+await t.run("2026-12-leave-start");
+ok(await bal(A, "2026-12-31") === 0 && JSON.stringify(await day(A, "2026-12-09")) === "[0,0]", "after the move: nothing in December");
+ok(await bal(A, "2027-01-01") === 1.5 && await bal(J2, "2027-01-01") === 1.5, "1 Jan 2027: everyone 1.5, December joiners included");
+ok(await bal(X, "2027-01-08") === 0.5, "leaving on 8 Jan: only the exit-month 0.5");
 t.done();

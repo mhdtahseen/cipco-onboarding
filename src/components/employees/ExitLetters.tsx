@@ -1,12 +1,13 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openViewer } from "@/lib/viewer";
-import { ADMIN_LETTERS, EXIT_LETTER, ITEMS, draftLetter, letterBlock, rupees, settlementNet, type DiscArgs, type Exit, type ExitItem, type ExitLetterKind, type NoticeArgs, type SettlementRow } from "@/lib/offboarding";
+import { ADMIN_LETTERS, EXIT_LETTER, ITEMS, LEAVE_ENC, leaveEncRow, draftLetter, letterBlock, rupees, settlementNet, type DiscArgs, type Exit, type ExitItem, type ExitLetterKind, type NoticeArgs, type SettlementRow } from "@/lib/offboarding";
 import { CAUSES, causeOf, countLabel, isMisconduct, noticePay, type Discipline } from "@/lib/termination";
 import type { Employee } from "@/lib/types";
 import { supabase } from "@/lib/supabase/client";
 import { fetchPayroll, owedFrom } from "@/lib/payrollData";
-import { addMonth, expectedLine, finalRunOf, monthEnd, type Adjustment } from "@/lib/payroll";
+import { addMonth, cfgOn, expectedLine, finalRunOf, monthEnd, type Adjustment } from "@/lib/payroll";
+import { calcSalary, DEFAULT_CFG } from "@/lib/salary";
 import { istToday, rateFor, type MealRate } from "@/lib/attendance";
 import { sharesOf, type JLine } from "@/lib/mobilisation";
 
@@ -64,6 +65,25 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     setChargeTravel(on); if (!touched || !joinTravel) return;
     setRows((rs) => (on ? [...rs.filter((r) => r.label !== travelLabel), { label: travelLabel, amount: -joinTravel, tag: "adj" }] : rs.filter((r) => r.label !== travelLabel)));
   }
+  // Leave encashment: their leave balance on the last working day, paid at the monthly gross in force that day ÷ 30. Filled in for a resignation,
+  // the end of a contract and a termination; not for someone who absconded or whose salary is forfeited. An Admin can add or remove it either way.
+  const [leaveEnc, setLeaveEnc] = useState<{ days: number; gross: number } | null>(null);
+  const encDefault = !!exit && exit.exit_type !== "absconded" && exit.pay_action !== "forfeit";
+  const [payLeave, setPayLeave] = useState(encDefault); useEffect(() => { setPayLeave(encDefault); }, [encDefault]);
+  const encLastDay = exit?.last_day ?? emp.left_on ?? null;
+  useEffect(() => { if (kind !== "settlement" || !encLastDay) { setLeaveEnc(null); return; } let live = true; (async () => {
+    const sb = supabase(); const [b, h] = await Promise.all([sb.rpc("leave_balances", { p_employees: [emp.id], p_on: encLastDay }), sb.from("salary_history").select("effective_from, salary, superseded_at").eq("employee_id", emp.id)]);
+    if (!live) return; const r = ((b.error ? [] : b.data) || [])[0] as { balance: number; eligible: boolean } | undefined;
+    if (!r || !r.eligible || Number(r.balance) <= 0) { setLeaveEnc(null); return; }
+    const revs = ((h.data || []) as { effective_from: string; salary: any; superseded_at: string | null }[]).filter((x) => !x.superseded_at).map((x) => ({ effective_from: x.effective_from, salary: x.salary }));
+    const cfg = cfgOn(emp as any, revs, encLastDay); const gross = calcSalary({ ...DEFAULT_CFG, ...(cfg || {}) }, emp.gender)?.monthly.gross ?? 0;
+    setLeaveEnc(gross > 0 ? { days: Number(r.balance), gross } : null);
+  })(); return () => { live = false; }; }, [kind, emp.id, encLastDay]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const encRow = (x: { days: number; gross: number }) => leaveEncRow(x.days, x.gross);
+  function toggleLeave(on: boolean) {
+    setPayLeave(on); if (!touched || !leaveEnc) return;
+    const rest = rows.filter((r) => !r.label.startsWith(LEAVE_ENC)); const er = encRow(leaveEnc); const nx = on && er ? [...rest, er] : rest; setRows(nx); redraftNet(nx);
+  }
   // What is still to be paid to them: every approved salary not paid in full (2026-12-exit-dues.sql), and for a month with no approved payroll yet
   // (usually the month they leave in) an estimate from their attendance and salary up to the last working day (Admin only: it reads payroll).
   // When that month's payroll is approved, the estimate gives way to the slip's exact net, as long as the letter has not been issued.
@@ -109,10 +129,11 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     items.filter((i) => i.state === "no" && Number(i.amount) > 0).forEach((i) => out.push({ label: `Less: ${(ITEMS.find((x) => x.key === i.item)?.label ?? i.item).toLowerCase().replace(/^company items returned$/, "company items not returned").replace(/^accommodation vacated$/, "accommodation")}${i.note ? ` (${i.note})` : ""}`, amount: -Number(i.amount), tag: "adj" }));
     if (chargeMeals && mealsAfter && mealsAfter.cost > 0) out.push({ label: mealsLabel(mealsAfter), amount: -mealsAfter.cost, tag: "adj" });
     if (chargeTravel && joinTravel > 0) out.push({ label: travelLabel, amount: -joinTravel, tag: "adj" });
+    const er = payLeave && leaveEnc ? encRow(leaveEnc) : null; if (er) out.push(er);
     const approvedIn = new Set(ds.map((x) => x.pay_month.slice(0, 7)));
     const done = new Set(inPay.filter((a) => approvedIn.has(a.pay_month.slice(0, 7))).map((a) => a.label.trim()));
     return out.filter((r) => r.tag !== "adj" || !done.has(r.label.replace(/^\s*Less:\s*/i, "").trim()));
-  }, [slips, dues, est, advance, m, fr, items, chargeMeals, mealsAfter, chargeTravel, joinTravel, inPay]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [slips, dues, est, advance, m, fr, items, chargeMeals, mealsAfter, chargeTravel, joinTravel, inPay, payLeave, leaveEnc]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the worked-out lines replace the draft's until someone edits them
   useEffect(() => { if (kind !== "settlement" || touched || dues === null) return; setRows(defaultRows); const dft = draftLetter("settlement", emp, exit, { rows: defaultRows, notice, settled }); setText(dft.paragraphs.join("\n\n")); }, [defaultRows]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -195,6 +216,8 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
           {estBusy && <div className="text-xs text-slate-500">Working out the salary up to the last working day…</div>}
           {mealsAfter && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"><input type="checkbox" checked={chargeMeals} onChange={(e) => toggleCharge(e.target.checked)} />
             <span className="flex-1 min-w-0">Meals after the last working day: {mealsAfter.count} ({mealsAfter.days.map((d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })).join(", ")}) · ₹{mealsAfter.cost.toLocaleString("en-IN")}{mealsAfter.unpriced ? ` (+${mealsAfter.unpriced} with no price set)` : ""}. <span className="text-slate-500">{chargeMeals ? "Charged in this settlement." : "The company bears them. Tick to charge them in this settlement."}</span></span></label>}
+          {leaveEnc && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5" data-leave-enc><input type="checkbox" checked={payLeave} disabled={!admin} onChange={(e) => toggleLeave(e.target.checked)} />
+            <span className="flex-1 min-w-0">Unused leave on the last working day: {encRow(leaveEnc)?.label.replace(`${LEAVE_ENC} `, "")} (monthly gross ÷ 30) = ₹{(encRow(leaveEnc)?.amount ?? 0).toLocaleString("en-IN")}. <span className="text-slate-500">{payLeave ? "Paid in this settlement." : encDefault ? "Not paid." : `Not filled in (${exit?.exit_type === "absconded" ? "absconded" : "salary forfeited"}).`} {admin ? "Tick or untick to decide." : "Only an Admin can change this."}</span></span></label>}
           {joinTravel > 0 && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"><input type="checkbox" checked={chargeTravel} onChange={(e) => toggleTravel(e.target.checked)} />
             <span className="flex-1 min-w-0">They are leaving within a month of joining. Their joining travel cost ₹{joinTravel.toLocaleString("en-IN")} (Expenses → Mobilisation). <span className="text-slate-500">{chargeTravel ? "Recovered in this settlement." : "The company bears it. Tick to recover it in this settlement."}</span></span></label>}
           {(() => { const ap = new Set((dues ?? []).map((x) => x.pay_month.slice(0, 7))); const open = inPay.filter((x) => !ap.has(x.pay_month.slice(0, 7))); return open.length > 0 && <div className="text-xs rounded-lg bg-slate-50 text-slate-600 px-2.5 py-1.5">Already in the {monthName(open[0].pay_month)} payroll from the letter issued earlier: {open.map((x) => `${x.kind === "deduction" ? "less " : ""}${x.label.replace(/\s*\(.*$/, "")} ₹${Math.round(x.amount).toLocaleString("en-IN")}`).join(", ")}. Issuing this letter replaces them with the lines below, so add the ex-gratia again if it should stay.</div>; })()}

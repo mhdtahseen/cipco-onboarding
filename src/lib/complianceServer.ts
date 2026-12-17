@@ -19,7 +19,8 @@ export type PackData = {
   pack: Pack; months: string[]; windowFrom: string | null; windowTo: string | null;
   runs: { id: string; pay_month: string; status: string }[]; lines: PLine[];
   people: Employee[];                                    // the Employees Register, in order: Sr. No. = index + 1
-  holidays?: string[];   // holiday dates on this project in the window (2026-12-holidays.sql): an unmarked day shows H
+  holidays?: string[];
+  leave?: Record<string, number>;   // "<employee>|<date>": how much of an absent day leave paid (2026-12-leave.sql): L, or ½L   // holiday dates on this project in the window (2026-12-holidays.sql): an unmarked day shows H
   attendance: { employee_id: string; work_date: string; status: string | null; breakfast_vendor_id?: string | null; lunch_vendor_id?: string | null; dinner_vendor_id?: string | null }[];
   leavers: Leaver[]; exitOf: Record<string, { lastDay: string; reason: string }>;
   advances: { id: string; employee_id: string; amount: number; given_on: string; instalment: number; note: string }[];
@@ -107,6 +108,10 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   for (const c of chunks(ids)) { const { data } = await sb.from("employees").select("*").in("id", c); people.push(...((data || []) as Employee[])); }
   people.sort((a, b) => String(a.join_date || "9999").localeCompare(String(b.join_date || "9999")) || String(a.emp_no || "").localeCompare(String(b.emp_no || ""), undefined, { numeric: true }) || a.full_name.localeCompare(b.full_name));
 
+  // leave: the absent days leave paid show L / ½L on the register (empty before 2026-12-leave.sql)
+  const leave: Record<string, number> = {};
+  if (windowFrom && windowTo) for (const c of chunks(ids)) { const { data, error } = await sb.rpc("leave_days", { p_employees: c, p_from: windowFrom, p_to: windowTo });
+    if (!error) ((data || []) as { employee_id: string; on_date: string; covered: number }[]).forEach((r) => { if (Number(r.covered) > 0) leave[`${r.employee_id}|${r.on_date}`] = Number(r.covered); }); }
   // who left in these months: their exit (or the last working day on their record), with the full and final settlement letter when one was issued
   const exits: Exit[] = [];
   for (const c of chunks(ids)) { const { data } = await sb.from("employee_exits").select("*").in("employee_id", c).neq("status", "cancelled"); exits.push(...((data || []) as Exit[])); }
@@ -150,7 +155,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
     if (rids.length) onRolls = new Set((await all<any>((a, b) => sb.from("payroll_lines").select("employee_id").in("run_id", rids).order("id").range(a, b))).map((l) => l.employee_id)).size;
   }
   return {
-    invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leavers, exitOf, advances, recoveries, payments,
+    invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leave, leavers, exitOf, advances, recoveries, payments,
     statutory: ((st || []) as any[]).map((s) => ({ ...s, pay_month: String(s.pay_month), amount: n(s.amount) })), files: (filesRes.data || []) as PackFile[],
     pfRegistered: (company.pfStatus || "").trim() === PF_REGISTERED, onRolls, ptCompanyMonths,
   };

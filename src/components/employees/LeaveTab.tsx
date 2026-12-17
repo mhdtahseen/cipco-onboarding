@@ -5,7 +5,7 @@ import { useRole } from "@/lib/roles";
 import { istToday } from "@/lib/attendance";
 import type { Employee } from "@/lib/types";
 
-// An employee's leave (2026-12-leave.sql): the balance and every credit, use, LOP, adjustment and lapse since 1 Dec 2026. Leave is worked out from
+// An employee's leave (2026-12-leave.sql): the balance and every credit, use, LOP, adjustment and lapse since leave began (leave_policy.start_date). Leave is worked out from
 // attendance: an absence uses it automatically (L, or ½L + ½ LOP), half a day at a time. An Admin can adjust the balance with a reason, and turn one
 // leave day into LOP to keep the balance (e.g. an unauthorised absence). Months whose payroll is approved are frozen ("frozen" in the list).
 type Ev = { on_date: string; kind: "open" | "lapse" | "credit" | "adjust" | "used" | "lop" | "close"; days: number | null; balance: number | null; note: string | null };
@@ -28,6 +28,15 @@ export default function LeaveTab({ emp }: { emp: Employee }) {
     setAdjs(((a.data || []) as Adj[]).map((x) => ({ ...x, days: Number(x.days) })));
   }, [emp.id]);
   useEffect(() => { load(); }, [load]);
+  // when leave began (leave_policy, 2026-12-leave-start.sql: 1 Jan 2027)
+  const [start, setStart] = useState("2027-01-01");
+  useEffect(() => { supabase().from("leave_policy").select("start_date").eq("id", 1).maybeSingle().then(({ data }) => { if (data?.start_date) setStart(String(data.start_date)); }); }, []);
+  // after leaving: the leave paid in the full and final settlement (the latest settlement letter's "Leave encashment" line)
+  const [enc, setEnc] = useState<{ days: number; amount: number; ref: string } | null>(null);
+  useEffect(() => { let on = true; supabase().from("letters").select("ref_no, vars, created_at").eq("employee_id", emp.id).eq("kind", "settlement").order("created_at", { ascending: false }).limit(1)
+    .then(({ data }) => { if (!on) return; const l = (data || [])[0] as { ref_no: string; vars: { rows?: string } } | undefined; let rs: { label: string; amount: number }[] = []; try { rs = l?.vars?.rows ? JSON.parse(l.vars.rows) : []; } catch { rs = []; }
+      const r = rs.find((x) => x.label.startsWith("Leave encashment (")); const m = r && /^Leave encashment \(([\d.]+) day/.exec(r.label); setEnc(m && l ? { days: Number(m[1]), amount: Number(r!.amount), ref: l.ref_no } : null); });
+    return () => { on = false; }; }, [emp.id]);
 
   async function adjust() {
     setErr(""); setOk(""); const days = Number(form.days); if (!days || days * 2 !== Math.round(days * 2)) { setErr("Enter half days, e.g. 1, 0.5 or -1."); return; }
@@ -53,13 +62,14 @@ export default function LeaveTab({ emp }: { emp: Employee }) {
     <div className="space-y-4" data-leave>
       <div className="card grid gap-3 sm:grid-cols-3 text-sm">
         <div><div className="lbl">Balance today</div><div className="text-2xl font-semibold">{bal ? n(bal.balance) || "0" : "–"} <span className="text-sm font-normal text-slate-500">days</span></div></div>
-        <div><div className="lbl">Taken since 1 Dec 2026</div><div className="text-2xl font-semibold">{n(taken) || "0"}</div></div>
+        <div><div className="lbl">Taken since {d(start)}</div><div className="text-2xl font-semibold">{n(taken) || "0"}</div></div>
         <div className="text-xs text-slate-500">{bal && !bal.eligible ? "Daily-wage workers do not earn leave: an absence is unpaid as before." : "1.5 days a month (less in the joining and leaving months). An absence uses leave automatically; with none left it is LOP. Above 30 days lapses on 1 January; unused leave is paid on leaving."}</div>
       </div>
+      {enc && <p className="card text-sm" data-leave-encashed>Encashed <b>{n(enc.days)} day{enc.days === 1 ? "" : "s"}</b> (₹{enc.amount.toLocaleString("en-IN")}) in the full and final settlement {enc.ref}.</p>}
       {admin && bal?.eligible !== false && <div className="card space-y-2">
         <h3 className="font-semibold">Adjust the balance</h3>
         <div className="grid gap-2 sm:grid-cols-[auto_8rem_1fr_auto] items-end">
-          <label className="block text-xs text-slate-500">Date<input type="date" className="inp mt-1" value={form.on_date} min="2026-12-01" onChange={(e) => setForm({ ...form, on_date: e.target.value })} /></label>
+          <label className="block text-xs text-slate-500">Date<input type="date" className="inp mt-1" value={form.on_date} min={start} onChange={(e) => setForm({ ...form, on_date: e.target.value })} /></label>
           <label className="block text-xs text-slate-500">Days (+ / −)<input className="inp mt-1" inputMode="decimal" placeholder="e.g. 1 or -0.5" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value })} /></label>
           <label className="block text-xs text-slate-500">Reason<input className="inp mt-1" maxLength={200} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
           <button type="button" className="btn btn-primary" disabled={busy === "adj"} onClick={adjust}>{busy === "adj" ? "Saving…" : "Adjust"}</button>
@@ -79,7 +89,7 @@ export default function LeaveTab({ emp }: { emp: Employee }) {
                 {admin && !frozen(ym) && x.kind === "lop" && x.note === "LOP, balance kept" && <button type="button" className="text-xs text-blue-700 underline" disabled={busy === x.on_date} onClick={() => keep(x.on_date, false)}>Use leave again</button>}
               </li>)}</ul>}
           </div>); })}
-      {!months.length && <p className="card text-sm text-slate-500">No leave yet: it starts on 1 Dec 2026 (or the joining date).</p>}
+      {!months.length && <p className="card text-sm text-slate-500">No leave yet: it starts on {d(start)} (or the joining date).</p>}
       {ok && <p className="text-sm text-emerald-800 bg-emerald-50 rounded-xl px-3 py-2">{ok}</p>}
       {err && <p className="text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2">{err}</p>}
     </div>

@@ -88,6 +88,13 @@ export type NoticeArgs = { notice_no: 1 | 2; absent_since: string; report_by: st
 const d = (iso: string | null | undefined) => (iso ? fmtDateLong(iso) : "");
 export function pronouns(e: Pick<Employee, "gender">) { const f = e.gender === "Female"; return { he: f ? "she" : "he", He: f ? "She" : "He", him: f ? "her" : "him", his: f ? "her" : "his", His: f ? "Her" : "His" }; }
 export const rupees = (n: number) => `₹${Math.abs(Math.round(n)).toLocaleString("en-IN")}/-`;
+/** Leave encashment in the full and final settlement (2026-12-leave.sql): the unused days on the last working day × monthly gross ÷ 30 (half days allowed). */
+export const LEAVE_ENC = "Leave encashment";
+export function leaveEncRow(days: number, monthlyGross: number): SettlementRow | null {
+  const d = Math.floor(days * 2) / 2; if (!(d > 0) || !(monthlyGross > 0)) return null;
+  const rate = Math.round((monthlyGross / 30) * 100) / 100;
+  return { label: `${LEAVE_ENC} (${d} day${d === 1 ? "" : "s"} × ₹${rate.toLocaleString("en-IN", { maximumFractionDigits: 2 })})`, amount: Math.round(d * rate), tag: "adj" };
+}
 export const settlementNet = (rows: SettlementRow[]) => Math.round(rows.reduce((s, r) => s + (Number(r.amount) || 0), 0));
 
 /** The default draft of a letter. Everything in it can be edited on screen before it is issued. */
