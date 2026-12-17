@@ -24,6 +24,8 @@ create function public.perm_rank_of(r text, m text) returns int language sql as 
 create function public.notif_audience(p_who text, p_module text default null, p_project uuid default null, p_min int default 1) returns setof uuid language sql as $$
   select ur.user_id from user_roles ur where case p_who when 'admins' then ur.role = 'admin'
     when 'module' then public.perm_rank_of(ur.role, p_module) >= p_min and (ur.role not in ('supervisor','site_engineer') or p_project is null or exists (select 1 from user_projects up where up.user_id = ur.user_id and up.project_id = p_project)) else false end $$;
+create table app_settings (key text primary key, value text not null default '', updated_at timestamptz default now());
+create function public.notif_role_rank(r text, m text) returns int language sql as $$ select public.perm_rank_of(r, m) $$;
 create function public.notif_union(a uuid[], b uuid[]) returns uuid[] language sql as $$ select array(select distinct x from unnest(coalesce(a, '{}') || coalesce(b, '{}')) x where x is not null) $$;
 create function public.notif_proj(p uuid) returns text language sql as $$ select name from projects where id = p $$;
 create function public.notif_day(d date) returns text language sql as $$ select to_char(d, 'FMDD Mon') $$;
@@ -136,4 +138,15 @@ ok((await one(at("19:05", "2026-12-22"))).n === 2, "a missed run at 7 pm sends o
 ok((await all(`select kind from progress_notices where work_date = '2026-12-22'`)).every((r) => r.kind === "late"), "… and records only 'late'");
 await db.exec(`delete from user_projects where user_id = '${ENG2}'`);
 ok((await one(at("17:35", "2026-12-23"))).n === 1, "a project with no Site Engineer gets no reminders");
+// hidden from the site (2026-12-progress-hidden.sql): no access for Site Engineers and Supervisors, no reminders, and running 2026-12-progress.sql again keeps it hidden
+await db.exec(`delete from progress_notices; delete from sent`);
+await t.run("2026-12-progress-hidden");
+const hid = Object.fromEntries((await all(`select role, level from role_permissions where module = 'sites'`)).map((r) => [r.role, r.level]));
+ok(hid.site_engineer === "none" && hid.supervisor === "none" && hid.staff === "edit" && hid.viewer === "view", "hidden from Site Engineers and Supervisors only");
+await db.exec(`insert into user_projects values ('${ENG2}', ${Q})`);
+ok((await one(at("17:35", "2026-12-28"))).n === 0 && (await one(at("19:05", "2026-12-28"))).n === 0, "hidden: no reminders and no late notice");
+await t.run("2026-12-progress");
+ok((await one(`select level from role_permissions where role = 'site_engineer' and module = 'sites'`)).level === "none", "running the first migration again keeps it hidden");
+await db.exec(`update role_permissions set level = 'create' where role = 'site_engineer' and module = 'sites'`);
+ok((await one(at("17:35", "2026-12-29"))).n === 2, "shown again (Permissions): the reminders come back on their own");
 t.done();

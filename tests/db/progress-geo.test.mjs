@@ -23,6 +23,8 @@ create function public.perm_rank_of(r text, m text) returns int language sql as 
 create function public.notif_audience(p_who text, p_module text default null, p_project uuid default null, p_min int default 1) returns setof uuid language sql as $$
   select ur.user_id from user_roles ur where case p_who when 'admins' then ur.role = 'admin'
     when 'module' then public.perm_rank_of(ur.role, p_module) >= p_min and (ur.role not in ('supervisor','site_engineer') or p_project is null or exists (select 1 from user_projects up where up.user_id = ur.user_id and up.project_id = p_project)) else false end $$;
+create table app_settings (key text primary key, value text not null default '', updated_at timestamptz default now());
+create function public.notif_role_rank(r text, m text) returns int language sql as $$ select public.perm_rank_of(r, m) $$;
 create function public.notif_union(a uuid[], b uuid[]) returns uuid[] language sql as $$ select array(select distinct x from unnest(coalesce(a, '{}') || coalesce(b, '{}')) x where x is not null) $$;
 create function public.notif_proj(p uuid) returns text language sql as $$ select name from projects where id = p $$;
 create function public.notif_day(d date) returns text language sql as $$ select to_char(d, 'FMDD Mon') $$;

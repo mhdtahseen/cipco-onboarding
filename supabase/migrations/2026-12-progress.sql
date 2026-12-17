@@ -292,4 +292,6 @@ revoke all on function public.progress_reminders(timestamptz) from public, anon,
 -- Site Engineers fill (Create), Supervisors see (View), Operations review (Edit); Viewer stays View. The Admin can change these on the Permissions page.
 insert into public.role_permissions (role, module, level) values ('site_engineer', 'sites', 'create'), ('supervisor', 'sites', 'view'), ('staff', 'sites', 'edit'), ('viewer', 'sites', 'view')
 on conflict (role, module) do update set level = excluded.level, updated_at = now()
-where (public.role_permissions.role, public.role_permissions.level) in (('site_engineer', 'none'), ('supervisor', 'none'), ('staff', 'view'));   -- only from the old defaults: a level the Admin chose is kept
+where (public.role_permissions.role, public.role_permissions.level) in (('site_engineer', 'none'), ('supervisor', 'none'), ('staff', 'view'))   -- only from the old defaults: a level the Admin chose is kept
+  and not exists (select 1 from public.app_settings where key = 'progress_perms_seeded');   -- and only the first time (2026-12-progress-hidden.sql)
+insert into public.app_settings (key, value) values ('progress_perms_seeded', to_char(now(), 'YYYY-MM-DD')) on conflict (key) do nothing;
