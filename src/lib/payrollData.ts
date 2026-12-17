@@ -2,7 +2,7 @@
 import { showCompanyPt } from "./companyPt";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "./supabase/client";
-import { addMonth, monthEnd, monthStart, revisionArrears, type Adjustment, type DayStatus, type OwedAdvance, type PastLine, type PayEmp, type RevArrear, type Revision } from "./payroll";
+import { addMonth, monthEnd, monthStart, revisionArrears, type LeaveCover, type Adjustment, type DayStatus, type OwedAdvance, type PastLine, type PayEmp, type RevArrear, type Revision } from "./payroll";
 
 export type Run = { id: string; project_id: string; pay_month: string; status: "draft" | "approved"; note: string; approved_by: string | null; approved_at: string | null };
 export type Line = { id: string; run_id: string; employee_id: string; project_id: string; kind: "salaried" | "daily"; days_in_month: number; paid_days: number; lop_days: number; gross: number; deductions: number; net: number; pf_emp: number; pf_er: number; pf_admin: number; esi_emp: number; esi_er: number; pt: number; er_total: number; pay_mode: string; items: { kind: "earning" | "deduction"; label: string; amount: number; advance_id?: string; note?: string }[]; snapshot: Record<string, any>; held: boolean; hold_reason: string };
@@ -12,7 +12,7 @@ export type AdvanceRow = { id: string; employee_id: string; project_id: string; 
 export type StatPay = { id: string; project_id: string; pay_month: string; kind: "pf" | "esi" | "pt" | "tds" | "other"; amount: number; paid_on: string; challan_no: string; note: string; voided_at: string | null; proof_path?: string | null };
 const num = <T extends Record<string, any>>(o: T, keys: string[]): T => { const c: Record<string, any> = { ...o }; keys.forEach((k) => { if (c[k] !== null && c[k] !== undefined) c[k] = Number(c[k]); }); return c as T; };
 
-export type PayData = { emps: PayEmp[]; att: Record<string, Record<string, DayStatus>>; revs: Record<string, Revision[]>; revArr: Record<string, RevArrear[]>; adjs: AdjRow[]; advances: AdvanceRow[]; recovered: Record<string, number>; run: Run | null; lines: Line[]; payments: Payment[]; stat: StatPay[]; names: Record<string, string>; ptCompany: number };
+export type PayData = { emps: PayEmp[]; att: Record<string, Record<string, DayStatus>>; leave: Record<string, LeaveCover>; leaveBal: Record<string, number>; revs: Record<string, Revision[]>; revArr: Record<string, RevArrear[]>; adjs: AdjRow[]; advances: AdvanceRow[]; recovered: Record<string, number>; run: Run | null; lines: Line[]; payments: Payment[]; stat: StatPay[]; names: Record<string, string>; ptCompany: number };
 
 // Everything the payroll screens need for one project and month: the people, their attendance (this month and the previous month's tail),
 // salary history, adjustments, advances, the saved run with its lines and payments, and statutory remittances.
@@ -45,6 +45,18 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     type Hist = { employee_id: string; effective_from: string; salary: any; created_at: string; superseded_at?: string | null };
     const hist: Hist[] = [];
     if (ids.length) { const { data } = await sb.from("salary_history").select("*").in("employee_id", ids); hist.push(...((data || []) as Hist[])); hist.filter((r) => !r.superseded_at).forEach((r) => (revs[r.employee_id] ??= []).push({ effective_from: r.effective_from, salary: r.salary })); }
+    // holidays (2026-12-holidays.sql): a day with no work mark that is a holiday, and not the person's weekly off, counts as "holiday" (paid)
+    { const hq = await sb.from("holidays").select("on_date, name, project_id").gte("on_date", monthStart(addMonth(ym, -8))).lte("on_date", to).or(`project_id.is.null,project_id.eq.${pid}`);
+      const hd = [...new Set(((hq.error ? [] : hq.data) || []).map((h: { on_date: string }) => h.on_date))];
+      const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+      if (hd.length) emps.forEach((e) => { const m = (att[e.id] ??= {}); hd.forEach((d) => { if (!m[d] && e.week_off !== DOW[new Date(d + "T00:00:00").getDay()]) m[d] = "holiday"; }); }); }
+    // leave (2026-12-leave.sql): the part of each absent / half day that leave covers, and each person's balance at the month end (empty before it is run)
+    const leave: Record<string, LeaveCover> = {}; const leaveBal: Record<string, number> = {};
+    if (ids.length) {
+      const [lq, bq] = await Promise.all([sb.rpc("leave_days", { p_employees: ids, p_from: monthStart(addMonth(ym, -7)), p_to: to }), sb.rpc("leave_balances", { p_employees: ids, p_on: to })]);
+      ((lq.error ? [] : lq.data) || []).forEach((r: { employee_id: string; on_date: string; covered: number }) => { if (Number(r.covered) > 0) (leave[r.employee_id] ??= {})[r.on_date] = Number(r.covered); });
+      ((bq.error ? [] : bq.data) || []).forEach((r: { employee_id: string; balance: number; eligible: boolean }) => { if (r.eligible) leaveBal[r.employee_id] = Number(r.balance); });
+    }
     // revision arrears: approved months (up to 6 back) in which this person's salary history changed after the month was approved
     const revArr: Record<string, RevArrear[]> = {};
     const past = await sb.from("payroll_runs").select("id, pay_month, approved_at").eq("project_id", pid).eq("status", "approved").gte("pay_month", monthStart(addMonth(ym, -6))).lt("pay_month", monthStart(ym));
@@ -67,7 +79,7 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
           if (error) { setErr(error.message); break; } ((data || []) as typeof rows).forEach((r) => { if (r.status) (att[r.employee_id] ??= {})[r.work_date] = r.status; }); if (!data || data.length < 1000) break;
         }
         const empOf = new Map(emps.map((e) => [e.id, e]));
-        for (const eid of who) { const e = empOf.get(eid); if (!e) continue; const a = revisionArrears(e, att[eid] ?? {}, revs[eid] ?? [], byEmp[eid], want[eid]); if (a.length) revArr[eid] = a; }
+        for (const eid of who) { const e = empOf.get(eid); if (!e) continue; const a = revisionArrears(e, att[eid] ?? {}, revs[eid] ?? [], byEmp[eid], want[eid], leave[eid]); if (a.length) revArr[eid] = a; }
       }
     }
     const run = (runQ.data as Run | null) ?? null; let lines: Line[] = [], payments: Payment[] = [];
@@ -78,12 +90,7 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     // lines approved before the person was numbered show today's number (display only; the approved line is unchanged)
     { const noOf = new Map(emps.map((e) => [e.id, e.emp_no])); lines = lines.map((l) => (!l.snapshot?.emp_no && noOf.get(l.employee_id) ? { ...l, snapshot: { ...l.snapshot, emp_no: noOf.get(l.employee_id) } } : l)); }
     if (ptRows.length) lines = lines.map((l) => showCompanyPt(l, ptRows.filter((r) => r.employee_id === l.employee_id).reduce((s, r) => s + Number(r.amount), 0)));
-    // holidays (2026-12-holidays.sql): a day with no work mark that is a holiday, and not the person's weekly off, counts as "holiday" (paid)
-    { const hq = await sb.from("holidays").select("on_date, name, project_id").gte("on_date", monthStart(addMonth(ym, -8))).lte("on_date", to).or(`project_id.is.null,project_id.eq.${pid}`);
-      const hd = [...new Set(((hq.error ? [] : hq.data) || []).map((h: { on_date: string }) => h.on_date))];
-      const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-      if (hd.length) emps.forEach((e) => { const m = (att[e.id] ??= {}); hd.forEach((d) => { if (!m[d] && e.week_off !== DOW[new Date(d + "T00:00:00").getDay()]) m[d] = "holiday"; }); }); }
-    return { d: { emps, att, revs, revArr, adjs: ((adjQ.data || []) as AdjRow[]).map((x) => num(x, ["amount", "days"])), advances: ((advQ.data || []) as AdvanceRow[]).map((x) => num(x, ["amount", "instalment"])), recovered, run, lines, payments, stat: ((statQ.data || []) as StatPay[]).map((x) => num(x, ["amount"])), names, ptCompany }, err };
+    return { d: { emps, att, leave, leaveBal, revs, revArr, adjs: ((adjQ.data || []) as AdjRow[]).map((x) => num(x, ["amount", "days"])), advances: ((advQ.data || []) as AdvanceRow[]).map((x) => num(x, ["amount", "instalment"])), recovered, run, lines, payments, stat: ((statQ.data || []) as StatPay[]).map((x) => num(x, ["amount"])), names, ptCompany }, err };
 }
 
 /** What is still owed on each live advance of a person (the recovery in an approved run is already counted). */

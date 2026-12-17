@@ -52,8 +52,26 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
   const untilLabel = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" }) : "");
   const catchTag = (id: string) => caughtUp(id) ? <span className="shrink-0 rounded-full bg-amber-100 text-amber-900 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide" data-catchup>Catch-up · until {untilLabel(catchup[id])}</span> : null;
   const sb = () => supabase();
+  const leaveKey = Object.values(rows).filter((r) => r.status === "absent" || r.status === "half").map((r) => `${r.employee_id}:${r.status}`).sort().join(",");
+  useEffect(() => { let live = true; const ids = leaveKey ? [...new Set(leaveKey.split(",").map((k) => k.split(":")[0]))] : [];
+    if (!ids.length) { setLeaveNow({}); return; }
+    const t = setTimeout(async () => {
+      const [d, b] = await Promise.all([supabase().rpc("leave_days", { p_employees: ids, p_from: date, p_to: date }), supabase().rpc("leave_balances", { p_employees: ids, p_on: date })]);
+      if (!live || d.error || b.error) return; const m: Record<string, LeaveNow> = {};
+      ((b.data || []) as { employee_id: string; balance: number; eligible: boolean }[]).forEach((x) => { m[x.employee_id] = { cov: 0, lop: 0, bal: Number(x.balance), elig: !!x.eligible }; });
+      ((d.data || []) as { employee_id: string; covered: number; lop: number }[]).forEach((x) => { const v = (m[x.employee_id] ??= { cov: 0, lop: 0, bal: 0, elig: true }); v.cov = Number(x.covered); v.lop = Number(x.lop); });
+      setLeaveNow(m);
+    }, 400);
+    return () => { live = false; clearTimeout(t); }; }, [leaveKey, date]);
+  const lf = (n: number) => (n === 0.5 ? "½" : String(n).replace(/\.5$/, "½"));
+  const leaveNote = (id: string, st: Status | null) => { const v = leaveNow[id]; if (!v || !v.elig || (st !== "absent" && st !== "half")) return "";
+    if (st === "half") return v.cov > 0 ? ` · other half on leave · ${lf(v.bal)} left` : ` · other half LOP (no leave left)`;
+    return v.cov >= 1 ? ` · L (leave) · ${lf(v.bal)} left` : v.cov > 0 ? ` · ½L + ½ LOP · no leave left` : ` · LOP (no leave left)`; };
   // a holiday on this date for this project (2026-12-holidays.sql): nobody needs marking, H shows; Present / Half-day only for those who worked
   const [hol, setHol] = useState<string | null>(null);
+  // leave (2026-12-leave.sql): for absent and half-day rows, how much leave covers that day and what is left after it (salaried staff only)
+  type LeaveNow = { cov: number; lop: number; bal: number; elig: boolean };
+  const [leaveNow, setLeaveNow] = useState<Record<string, LeaveNow>>({});
   useEffect(() => { let live = true; setHol(null); supabase().rpc("holiday_on", { p_project: projectId, p_date: date }).then(({ data, error }) => { if (live && !error) setHol((data as string | null) ?? null); }); return () => { live = false; }; }, [projectId, date]);
 
   type Snap = { list: Person[]; m: Record<string, AttRow>; runs: Run[]; day: DayRow | null };
@@ -262,7 +280,7 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
         {shown.map((p) => { const r = rows[p.employee_id]; const st = effectiveStatus(p, date, r, hol); const virtualOff = !r && st === "off"; const showMeals = true; return (
           <div key={p.employee_id} data-person className={`rounded-2xl bg-white border p-3.5 space-y-3 ${caughtUp(p.employee_id) ? "border-amber-400 ring-1 ring-amber-200" : "border-slate-200/80"}`}>
             <div className="flex items-center gap-2.5 min-w-0"><span className={`h-2 w-2 shrink-0 rounded-full ${st || offDuty(p) ? "bg-transparent" : "bg-amber-400"}`} title={st || offDuty(p) ? undefined : "Not marked yet"} />
-              <div className="min-w-0"><div className="text-[15px] font-medium text-slate-900 truncate">{p.full_name}</div>{catchTag(p.employee_id)}<div className="text-xs text-slate-400 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : st === "holiday" ? ` · holiday: ${hol}` : r?.status && hol && (r.status === "present" || r.status === "half") ? " · worked on the holiday" : ""}</div></div>
+              <div className="min-w-0"><div className="text-[15px] font-medium text-slate-900 truncate">{p.full_name}</div>{catchTag(p.employee_id)}<div className="text-xs text-slate-400 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : st === "holiday" ? ` · holiday: ${hol}` : r?.status && hol && (r.status === "present" || r.status === "half") ? " · worked on the holiday" : ""}{leaveNote(p.employee_id, st)}</div></div>
               {(stamp(r) || clearBtn(p)) && <div className="ml-auto text-right text-[11px] leading-tight text-slate-400 shrink-0" data-stamp>{stamp(r)}{clearBtn(p) && <div>{clearBtn(p)}</div>}</div>}</div>
             {offDuty(p) ? <div className="rounded-xl bg-slate-100 px-3 py-3 text-[13px] text-slate-600" data-meals-only>{dutyNote(p)}</div>
             : <div role="group" aria-label={`Work – ${p.full_name}`} className="grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 p-1">
@@ -336,7 +354,7 @@ export default function AttendanceSheet({ projectId, role, vendors, vehicles, na
             {shown.map((p) => { const r = rows[p.employee_id]; const st = effectiveStatus(p, date, r, hol); const virtualOff = !r && st === "off"; return (
               <tr key={p.employee_id} className={caughtUp(p.employee_id) ? "bg-amber-50/60" : "hover:bg-slate-50/70"}>
                 <td className="pl-4 pr-2 py-1.5"><div className="flex items-center gap-2.5 min-w-0"><span className={`h-2 w-2 shrink-0 rounded-full ${st || offDuty(p) ? "bg-transparent" : "bg-amber-400"}`} title={st || offDuty(p) ? undefined : "Not marked yet"} />
-                  <div className="min-w-0"><div className="font-medium truncate flex items-center gap-2">{p.full_name}{catchTag(p.employee_id)}</div><div className="text-xs text-slate-500 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : st === "holiday" ? ` · holiday: ${hol}` : r?.status && hol && (r.status === "present" || r.status === "half") ? " · worked on the holiday" : ""}</div></div></div></td>
+                  <div className="min-w-0"><div className="font-medium truncate flex items-center gap-2">{p.full_name}{catchTag(p.employee_id)}</div><div className="text-xs text-slate-500 truncate">{[p.emp_no, p.designation].filter(Boolean).join(" · ") || "—"}{virtualOff ? " · weekly off" : st === "holiday" ? ` · holiday: ${hol}` : r?.status && hol && (r.status === "present" || r.status === "half") ? " · worked on the holiday" : ""}{leaveNote(p.employee_id, st)}</div></div></div></td>
                 <td className="px-2 py-1.5">{offDuty(p) ? <span className="text-xs text-slate-500" data-meals-only>{dutyNote(p)}</span> : <div role="group" aria-label={`Work – ${p.full_name}`} className="inline-flex rounded-lg border border-slate-300 overflow-hidden divide-x divide-slate-300 bg-white">
                   {WORK.map((w) => <button key={w.s} type="button" disabled={rowLocked(p.employee_id) || (!!hol && w.s === "absent")} title={hol && w.s === "absent" ? `Holiday (${hol}): not marked absent` : undefined} onClick={() => save(p, { status: w.s })} aria-pressed={st === w.s} className={`h-8 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${st === w.s ? TINT[w.s] : "text-slate-600 hover:bg-slate-50"}`}>{w.label}</button>)}</div>}</td>
                 {MEALS.map((m) => { const cur = r?.[m.col] ?? null; const list = shownVendors(cur); const many = list.length > 3; return (

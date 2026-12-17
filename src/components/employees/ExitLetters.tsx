@@ -80,7 +80,7 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     if (!months.length) return; setEstBusy(true); const out: typeof est = [];
     for (const ym of months) {
       const { d } = await fetchPayroll(emp.project_id, ym); const e = d?.emps.find((x) => x.id === emp.id); if (!d || !e) continue;
-      const r = expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at && !(a as { exit_id?: string | null }).exit_id) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], istToday());
+      const r = expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at && !(a as { exit_id?: string | null }).exit_id) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], istToday(), d.leave?.[e.id] ?? {});
       if (!r.line) continue; const rec = r.line.items.filter((i: any) => i.advance_id).reduce((t: number, i) => t + Number(i.amount), 0);   // advance recovery: shown once, as the outstanding advance below
       const wm = ym !== m && lastDay && lastDay < `${ym}-01` ? m : ym;   // a final run pays the month before
       const to = lastDay && lastDay < monthEnd(wm) ? lastDay : monthEnd(wm);

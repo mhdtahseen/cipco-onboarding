@@ -36,7 +36,7 @@ export function useExpectedSalary(today: string, enabled = true): SalarySets {
 export function salaryView(sets: { p: Proj; d: PayData }[], ym: string, today: string) {
   return sets.map(({ p, d }) => {
     const approved = d.run?.status === "approved";
-    const rows: Row[] = approved ? [] : d.emps.map((e) => ({ pid: p.id, e, r: expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], today) }));
+    const rows: Row[] = approved ? [] : d.emps.map((e) => ({ pid: p.id, e, r: expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], today, d.leave?.[e.id] ?? {}) }));
     const lines = approved ? d.lines : rows.filter((x) => x.r.line).map((x) => x.r.line!);
     return { p, d, approved, rows, money: fundsNeeded(lines) };
   });

@@ -34,7 +34,7 @@ export default function RunTab({ P, pid, ym, today, projectName }: { P: P; pid: 
     return approved ? (f.allocated > 0 ? `F&F paid ₹${inr(f.pending_amount)} on ${day}: this salary is marked paid from it` : `F&F paid ₹${inr(f.pending_amount)} on ${day}: not matched to this salary, check the Pay tab`) : `F&F paid ₹${inr(f.pending_amount)} on ${day}: marked paid on approval`; };
 
   // the fresh calculation for everyone on the project
-  const results = useMemo(() => d.emps.map((e) => ({ e, r: computeLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], approved ? [] : P.owedFor(e.id), d.revArr[e.id] ?? []) })), [d, ym, approved]);
+  const results = useMemo(() => d.emps.map((e) => ({ e, r: computeLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], approved ? [] : P.owedFor(e.id), d.revArr[e.id] ?? [], d.leave?.[e.id] ?? {}, d.leaveBal?.[e.id] ?? null) })), [d, ym, approved]);
   const inRun = results.filter((x) => x.r.treatment === "in_run"); const next = results.filter((x) => x.r.treatment === "next_run"); const noDate = results.filter((x) => x.r.treatment === "no_joining_date");
   const blockers = results.flatMap((x) => x.r.blockers); const warnings = inRun.flatMap((x) => x.r.warnings);
   const fresh = inRun.filter((x) => x.r.line);
