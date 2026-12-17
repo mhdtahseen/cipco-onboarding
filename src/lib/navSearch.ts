@@ -9,7 +9,7 @@ export const NAV_WORDS: Record<string, string> = {
   "/employees": "staff workers people team onboarding joining candidate documents aadhaar pan bank esic pf uan hire offer letter exit offboarding",
   "/payroll": "salary wages pay slip payslip esic pf deductions advance month bonus",
   "/projects": "sites jobs work client project report forecast",
-  "/sites": "today live site status who is where",
+  "/progress": "daily progress report dpr work done site engineer hold-ups photos weekly summary sites today",
   "/transport": "vehicle bus taxi travel trips car driver fuel",
   "/meals": "food canteen mess lunch tiffin catering",
   "/accommodation": "rooms rent landlord housing stay quarters lodging water",

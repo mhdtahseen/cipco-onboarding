@@ -39,7 +39,28 @@ inventory and currency) is in git history before this change.
 - [ ] **Expiry tracking per person**: gate pass, police verification, medical fitness (Form 32 / 33), welder / height-work / crane operator certificates, with reminders before they lapse
 - [ ] **Gate pass lifecycle** per person per site: requested → number → valid until → renewed → returned (one record; feeds the exit checklist and the letter templates)
 - [ ] **Safety (HSE)**: PPE issue register (reuse the inventory issue / return), toolbox talks, safety induction records, incident and near-miss log with photos
-- [ ] **Daily progress report** per project: work done, constraints, photos; feeds client updates and running bills (check first how invoices measure quantities today)
+- [x] **Daily progress report** (Progress page, replaced Sites today): built 2026-12-18, migration `2026-12-progress.sql` run. Site Engineer fills (work-order lines by quantity / % today / text, extra work not billed, hold-ups, 1–5 photos compressed on the phone, tomorrow's plan), office reviews or sends back, reminders 5:30 / 6:30, late after 7:00 pm, WhatsApp share, weekly summary
+
+## Progress report: later (to judge competence, not only discipline)
+
+What it shows today: whether the report comes in on time and whether the site is active. To judge whether the team and the Site Engineer are performing:
+
+- [ ] **Photo proof**: read the time and location from each photo before compressing (they are dropped now); flag photos not taken that day or not at the site; optionally camera only (no gallery)
+- [ ] **Plan against actual**: the next day's report shows yesterday's "tomorrow's plan" and asks done / partly / not done with a reason
+- [ ] **Targets and productivity**: weekly target per work-order item; output per person-day; make quantity in the item's unit the default (% and free text cannot be added up)
+- [ ] **Reported against certified**: per item, the total reported versus what the client certified on the bills (over-reporting or rejected work)
+- [ ] **People per line**: how many of the day's crew were on each work line (idle labour shows)
+- [ ] **Hold-up responsibility**: client side / our side on each hold-up
+- [ ] **Quality and safety**: rework, client rejections, inspections, incidents, toolbox talks (with the PPE / HSE work)
+- [ ] **Review with a judgement**: a weekly rating (good / needs attention) and comment, building a track record for appraisals; monthly summary
+- [ ] "Add another" button to enter several work lines quickly
+- [ ] Later ideas: fill a bill's quantities from progress, a client link to acknowledge reports
+
+Risks to keep in mind:
+- [ ] Not yet tried in a browser on a phone (pages, camera, compression on a real photo)
+- [ ] Operations (Edit) can also fill reports, not only review; restrict if wanted
+- [ ] Reminders reach the Site Engineer only if he is assigned to the project in Users
+- [ ] One report per project per day: two Site Engineers or two shifts on one project share it
 - [ ] **Petty cash at site**: cash handed to supervisors, their spending against it, balance per person
 
 ## Engineering

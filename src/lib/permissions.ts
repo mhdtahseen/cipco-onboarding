@@ -39,7 +39,7 @@ export const MODULES: Module[] = [
   { key: "payroll", label: "Payroll", section: "People", tabs: [{ key: "run", label: "Run" }, { key: "pay", label: "Pay" }, { key: "slips", label: "Salary slips" }, { key: "statutory", label: "PF / ESI" }, { key: "advances", label: "Advances" }, { key: "overtime", label: "Overtime" }], note: "Approving, reopening and paying out a payroll run stay Admin-only whatever the level." },
   { key: "attendance", label: "Attendance", section: "People" },
   { key: "projects", label: "Projects", section: "Operations", note: "Project expenses are under Expenses." },
-  { key: "sites", label: "Sites today", section: "Operations" },
+  { key: "sites", label: "Progress", section: "Operations", note: "The daily progress report. Create fills it (Site Engineers, on their projects); Edit also reviews it and sends it back." },
   { key: "transport", label: "Transport", section: "Operations" },
   { key: "meals", label: "Meals", section: "Operations", tabs: [{ key: "overview", label: "Overview" }, { key: "daily", label: "Daily log" }, { key: "people", label: "People" }, { key: "vendors", label: "Vendors & prices" }, { key: "bills", label: "Bills" }, { key: "payments", label: "Payments" }, { key: "reports", label: "Reports" }] },
   { key: "accommodation", label: "Accommodation", section: "Operations" },
@@ -73,9 +73,9 @@ const staff: Row = {
   quotations: "edit", clients: "edit", clauses: "full", mail_templates: "full", quote_library: "full", settings: "full",
   "meals.overview": "view", "meals.daily": "view", "meals.people": "view", "meals.bills": "view",
 };
-const siteRole: Row = { attendance: "edit", inventory: "edit", site_supplies: "edit", joiners: "create", ppe: "edit" };
+const siteRole: Row = { sites: "view", attendance: "edit", inventory: "edit", site_supplies: "edit", joiners: "create", ppe: "edit" };
 const viewer: Row = Object.fromEntries(MODULES.map((m) => [m.key, "view" as Level]));
-export const DEFAULTS: Record<RoleKey, Row> = { staff, site_engineer: siteRole, supervisor: siteRole, viewer };
+export const DEFAULTS: Record<RoleKey, Row> = { staff: { ...staff, sites: "edit" }, site_engineer: { ...siteRole, sites: "create" }, supervisor: siteRole, viewer };   // sites = Progress (2026-12-progress.sql)
 
 export type Matrix = Record<string, Level>;   // one role's rows, keyed "module" or "module.tab"; a missing key means none
 export const normRole = (r: string | null | undefined): string => (r === "attendance" ? "supervisor" : r ?? "none");

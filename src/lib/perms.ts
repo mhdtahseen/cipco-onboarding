@@ -43,6 +43,12 @@ export function usePerms() {
   };
 }
 
+/** A screen whose rules live in the database (which decides row by row who may change what) raises the browser's write guard for the people allowed to work on it:
+ *  null leaves the module's level as it is. Used by Progress, where a Site Engineer at Create must still edit and remove lines of his own draft. */
+export function useLevelOverride(l: Level | null) {
+  useEffect(() => { if (!l) return; override = l; apply(); return () => { override = null; apply(); }; }, [l]);
+}
+
 /** A screen with tabs calls this with the tab on show: the save and delete controls and the write guard follow that tab's level, not the whole module's. */
 export function useTabLevel(module: string, tab: string): Level {
   const p = usePerms(); const l = p.level(module, tab);

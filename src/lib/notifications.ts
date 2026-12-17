@@ -1,7 +1,8 @@
 // Notifications (2026-12-notifications.sql): the categories a person sees and can switch, shared by the bell, the Notifications page and the server.
-export type NotifCategory = "people" | "attendance" | "payroll" | "purchases" | "site_supplies" | "transport" | "expenses" | "invoices" | "company";
+export type NotifCategory = "people" | "progress" | "attendance" | "payroll" | "purchases" | "site_supplies" | "transport" | "expenses" | "invoices" | "company";
 export const NOTIF_CATEGORIES: { key: NotifCategory; label: string; about: string; icon: string }[] = [
   { key: "people", label: "People", about: "New joiners filling in their form, approvals, people joining your site, exits and F&F", icon: "users" },
+  { key: "progress", label: "Progress", about: "The daily progress report: due by 7:00 pm, late, ready to review, sent back", icon: "check" },
   { key: "attendance", label: "Attendance", about: "Days to fill, catch-ups for new people, a day opened for you to edit", icon: "check" },
   { key: "payroll", label: "Payroll", about: "A month's payroll approved, advances given", icon: "wallet" },
   { key: "purchases", label: "Purchases", about: "Bills to review, sent back or approved, and the JSL portal", icon: "cart" },
@@ -17,7 +18,8 @@ export type Notif = { id: string; category: string; title: string; body: string;
 /** The category of a phone notification sent by the server, from the screen it opens (src/lib/push.ts records each one as a notification too). */
 export function categoryOfUrl(url: string): NotifCategory {
   const p = url.split("?")[0];
-  if (p.startsWith("/attendance") || p.startsWith("/sites")) return "attendance";
+  if (p.startsWith("/progress") || p.startsWith("/sites")) return "progress";
+  if (p.startsWith("/attendance")) return "attendance";
   if (p.startsWith("/site-supplies")) return "site_supplies";
   if (p.startsWith("/transport") || p.startsWith("/vendor")) return "transport";
   if (p.startsWith("/inventory")) return "purchases";
