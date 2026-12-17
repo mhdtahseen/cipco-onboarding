@@ -20,8 +20,8 @@ export default function SalarySlip({ projectName, payMonth, line, draft }: { pro
   const earn = line.items.filter((i) => i.kind === "earning"), ded = line.items.filter((i) => i.kind === "deduction");
   const info: [string, string][] = [["Employee", sn.name ?? ""], ["Employee no.", sn.emp_no ?? "—"], ["Designation", sn.designation ?? "—"], ["Department", sn.department ?? "—"], ["Project", projectName], ["Date of joining", dmy(sn.join_date)], ["PAN", sn.pan ?? "—"], ["UAN", sn.uan ?? "—"], ["Paid by", paidBy(sn)], ["Pay month", monthLabel(payMonth)]];
   const att: [string, string][] = line.kind === "daily"
-    ? [["Days worked", num(Number(c.present ?? 0) + Number(c.half ?? 0) * 0.5)], ["Present", num(c.present ?? 0)], ["Half-days", num(c.half ?? 0)], ["Absent", num(c.absent ?? 0)], ["Weekly offs", num(c.off ?? 0)]]
-    : [["Days in month", num(line.days_in_month)], ["Paid days", num(line.paid_days)], ["LOP days", num(line.lop_days)], ["Present", num(c.present ?? 0)], ["Half-days", num(c.half ?? 0)], ["Weekly offs", num(c.off ?? 0)]];
+    ? [["Days worked", num(Number(c.present ?? 0) + Number(c.half ?? 0) * 0.5)], ["Present", num(c.present ?? 0)], ["Half-days", num(c.half ?? 0)], ["Absent", num(c.absent ?? 0)], ["Weekly offs", num(c.off ?? 0)], ...(Number(c.holiday ?? 0) ? [["Holidays", num(c.holiday)] as [string, string]] : [])]
+    : [["Days in month", num(line.days_in_month)], ["Paid days", num(line.paid_days)], ["LOP days", num(line.lop_days)], ["Present", num(c.present ?? 0)], ["Half-days", num(c.half ?? 0)], ["Weekly offs", num(c.off ?? 0)], ...(Number(c.holiday ?? 0) ? [["Holidays", num(c.holiday)] as [string, string]] : [])];
   const col = (title: string, items: typeof earn, total: number, label: string) => (
     <div className="flex-1 min-w-0">
       <div className="flex justify-between bg-[#1e4fa3] text-white text-xs font-semibold px-2.5 py-1.5 rounded-t"><span>{title}</span><span>Amount</span></div>

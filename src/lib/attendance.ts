@@ -1,10 +1,14 @@
-export type Status = "present" | "absent" | "half" | "off";
+export type Status = "present" | "absent" | "half" | "off" | "holiday";   // holiday: never saved, worked out from the holiday list like the weekly off (2026-12-holidays.sql)
 export type Meal = "breakfast" | "lunch" | "dinner";
 export const MEALS: { key: Meal; label: string; col: "breakfast_vendor_id" | "lunch_vendor_id" | "dinner_vendor_id" }[] = [
   { key: "breakfast", label: "Breakfast", col: "breakfast_vendor_id" }, { key: "lunch", label: "Lunch", col: "lunch_vendor_id" }, { key: "dinner", label: "Dinner", col: "dinner_vendor_id" },
 ];
-export const STATUS_LABEL: Record<Status, string> = { present: "Present", absent: "Absent", half: "Half-day", off: "Weekly off" };
-export const STATUS_SHORT: Record<Status, string> = { present: "P", absent: "A", half: "½", off: "W" };
+export const STATUS_LABEL: Record<Status, string> = { present: "Present", absent: "Absent", half: "Half-day", off: "Weekly off", holiday: "Holiday" };
+export const STATUS_SHORT: Record<Status, string> = { present: "P", absent: "A", half: "½", off: "W", holiday: "H" };
+/** A holiday (Attendance → Holidays): for every project when project_id is null */
+export type Holiday = { id: string; on_date: string; name: string; project_id: string | null };
+/** The holidays that apply to one project, by date (a project's own holiday wins over a company-wide one of the same date) */
+export const holidayDates = (list: Holiday[], projectId: string | null) => { const m: Record<string, string> = {}; [...list].sort((a, b) => (a.project_id ? 1 : 0) - (b.project_id ? 1 : 0)).forEach((h) => { if (!h.project_id || h.project_id === projectId) m[h.on_date] = h.name; }); return m; };
 
 export type Vendor = { id: string; project_id: string | null; name: string; active: boolean; sort_order: number };
 export type MealRate = { id: string; vendor_id: string; meal: Meal | "tea"; price: number; effective_from: string };
@@ -35,8 +39,9 @@ export const isFuture = (iso: string) => iso > istToday();
 export const isWeeklyOff = (p: Person, iso: string) => !!p.week_off && dayName(iso) === p.week_off;
 /** On site but not on duty: after arriving and before joining, or after the last working day before leaving the site. Meals only, no work status. */
 export const mealsOnly = (p: Person, iso: string) => (!!p.join_date && iso < p.join_date) || (!!p.duty_to && iso > p.duty_to);
-/** What the sheet shows for a person with no saved row: weekly off on their off day, otherwise nothing marked yet (and never a status on a meals-only day). */
-export const effectiveStatus = (p: Person, iso: string, row?: AttRow): Status | null => (mealsOnly(p, iso) ? null : row?.status ?? (isWeeklyOff(p, iso) ? "off" : null));
+/** What the sheet shows for a person with no work mark: weekly off on their off day, H on a holiday (the weekly off wins), otherwise nothing marked yet
+ *  (and never a status on a meals-only day). `holiday`: the holiday's name on that date for the project, if any. */
+export const effectiveStatus = (p: Person, iso: string, row?: AttRow, holiday?: string | null): Status | null => (mealsOnly(p, iso) ? null : row?.status ?? (isWeeklyOff(p, iso) ? "off" : holiday ? "holiday" : null));
 
 export const rateFor = (rates: MealRate[], vendorId: string | null, meal: Meal | "tea", iso: string): number | null => {
   if (!vendorId) return null;

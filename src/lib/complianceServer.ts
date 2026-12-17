@@ -19,6 +19,7 @@ export type PackData = {
   pack: Pack; months: string[]; windowFrom: string | null; windowTo: string | null;
   runs: { id: string; pay_month: string; status: string }[]; lines: PLine[];
   people: Employee[];                                    // the Employees Register, in order: Sr. No. = index + 1
+  holidays?: string[];   // holiday dates on this project in the window (2026-12-holidays.sql): an unmarked day shows H
   attendance: { employee_id: string; work_date: string; status: string | null; breakfast_vendor_id?: string | null; lunch_vendor_id?: string | null; dinner_vendor_id?: string | null }[];
   leavers: Leaver[]; exitOf: Record<string, { lastDay: string; reason: string }>;
   advances: { id: string; employee_id: string; amount: number; given_on: string; instalment: number; note: string }[];
@@ -96,6 +97,8 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   { const { data: pc } = approved.length ? await sb.from("payroll_pt_company").select("employee_id, pay_month, amount").eq("project_id", pid).in("pay_month", approved.map((r) => r.pay_month)) : { data: [] };
     const pcs = (pc || []) as { employee_id: string; pay_month: string; amount: number }[];
     lines.forEach((l, i) => { const a = pcs.filter((x) => x.employee_id === l.employee_id && String(x.pay_month) === l.pay_month).reduce((s, x) => s + Number(x.amount), 0); if (a) lines[i] = showCompanyPt(l, a); }); }
+  const hq = windowFrom && windowTo ? await sb.from("holidays").select("on_date").gte("on_date", windowFrom).lte("on_date", windowTo).or(`project_id.is.null,project_id.eq.${pid}`) : null;
+  const holidays = [...new Set(((hq && !hq.error ? hq.data : []) || []).map((h: { on_date: string }) => h.on_date))];
   const attendance = windowFrom && windowTo ? await all<any>((a, b) => sb.from("attendance").select("employee_id,work_date,status,breakfast_vendor_id,lunch_vendor_id,dinner_vendor_id").eq("project_id", pid).gte("work_date", windowFrom).lte("work_date", windowTo).order("work_date").order("employee_id").range(a, b)) : [];
 
   // the register: everyone paid in these months or marked on the project's attendance
@@ -147,7 +150,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
     if (rids.length) onRolls = new Set((await all<any>((a, b) => sb.from("payroll_lines").select("employee_id").in("run_id", rids).order("id").range(a, b))).map((l) => l.employee_id)).size;
   }
   return {
-    invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, leavers, exitOf, advances, recoveries, payments,
+    invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leavers, exitOf, advances, recoveries, payments,
     statutory: ((st || []) as any[]).map((s) => ({ ...s, pay_month: String(s.pay_month), amount: n(s.amount) })), files: (filesRes.data || []) as PackFile[],
     pfRegistered: (company.pfStatus || "").trim() === PF_REGISTERED, onRolls, ptCompanyMonths,
   };

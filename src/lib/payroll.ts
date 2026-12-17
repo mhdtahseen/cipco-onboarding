@@ -8,7 +8,7 @@ import { DEFAULT_CFG, ESI_CEILING, PF_WAGE_CEILING, calcSalary, ptSlab, type Sal
 export const JOIN_CUTOFF_DAY = 20, CREDIT_FROM = 1, CREDIT_TO = 4;
 const PF_EE = 0.12, PF_ER = 0.12, ADMIN_EDLI = 0.01, ESI_EE = 0.0075, ESI_ER = 0.0325;
 
-export type DayStatus = "present" | "half" | "absent" | "off" | null;
+export type DayStatus = "present" | "half" | "absent" | "off" | "holiday" | null;   // holiday: a holiday with no work mark, filled in by payrollData (2026-12-holidays.sql)
 export type PayEmp = { id: string; full_name: string; emp_no: string | null; phone?: string | null; designation: string | null; department: string | null; gender: string | null; join_date: string | null; left_on: string | null; week_off: string | null; salary: Partial<SalaryCfg> | null; pan: string | null; uan: string | null; bank_name: string | null; account_no: string | null; ifsc: string | null; upi_id: string | null; pay_mode: string | null };
 export type Revision = { effective_from: string; salary: Partial<SalaryCfg> };
 export type Adjustment = { id: string; kind: "earning" | "deduction" | "lop_waiver" | "off_lop" | "no_pay" | "rev_arrears"; label: string; amount: number; days: number | null; reason: string };
@@ -60,12 +60,12 @@ export function arrearsWindow(e: Pick<PayEmp, "join_date" | "left_on">, ym: stri
 }
 
 // ── attendance over a window ──
-export type Counts = { days: number; present: number; half: number; absent: number; off: number; unmarked: string[]; status: Record<string, DayStatus> };
+export type Counts = { days: number; present: number; half: number; absent: number; off: number; holiday: number; unmarked: string[]; status: Record<string, DayStatus> };
 export function countWindow(from: string, to: string, att: Record<string, DayStatus>, weekOff: string | null): Counts {
-  const c: Counts = { days: 0, present: 0, half: 0, absent: 0, off: 0, unmarked: [], status: {} };
+  const c: Counts = { days: 0, present: 0, half: 0, absent: 0, off: 0, holiday: 0, unmarked: [], status: {} };
   for (const d of eachDay(from, to)) {
     const st: DayStatus = att[d] ?? (weekOff && dowOf(d) === weekOff ? "off" : null); c.days++; c.status[d] = st;
-    if (st === "present") c.present++; else if (st === "half") c.half++; else if (st === "absent") c.absent++; else if (st === "off") c.off++; else c.unmarked.push(d);
+    if (st === "present") c.present++; else if (st === "half") c.half++; else if (st === "absent") c.absent++; else if (st === "off") c.off++; else if (st === "holiday") c.holiday++; else c.unmarked.push(d);
   }
   return c;
 }
@@ -86,8 +86,8 @@ function wagePart(e: PayEmp, revs: Revision[], ym: string, from: string, to: str
   for (const s of segs) {
     const cfg = { ...DEFAULT_CFG, ...(s.cfg || {}) } as SalaryCfg; const calc = calcSalary(cfg, e.gender); if (!calc) return { blockers: [`${e.full_name}: no salary set`] };
     cfgLast = cfg; calcLast = calc; kind = cfg.basis === "daily" ? "daily" : "salaried";
-    if (kind === "daily") { const rate = Number(cfg.amount); let w = 0; for (const d of s.dates) { const st = counts.status[d]; w += st === "present" ? 1 : st === "half" ? 0.5 : 0; } paid += w; gross += rate * w; basic += rate * w; perDay = rate; }
-    else { const m = calc.monthly; let pd = 0, lp = 0; for (const d of s.dates) { const st = counts.status[d]; if (st === "present" || (st === "off" && !offAsLop)) pd += 1;   // offAsLop: this person's off days (a marked Off and the weekly off) are unpaid this month, chosen on the payroll run
+    if (kind === "daily") { const rate = Number(cfg.amount); let w = 0; for (const d of s.dates) { const st = counts.status[d]; w += st === "present" || st === "holiday" ? 1 : st === "half" ? 0.5 : 0; } paid += w; gross += rate * w; basic += rate * w; perDay = rate; }
+    else { const m = calc.monthly; let pd = 0, lp = 0; for (const d of s.dates) { const st = counts.status[d]; if (st === "present" || st === "holiday" || (st === "off" && !offAsLop)) pd += 1;   // offAsLop: this person's off days (a marked Off and the weekly off) are unpaid this month, chosen on the payroll run
            else if (st === "half") { pd += 0.5; lp += 0.5; } else if (st === "absent") lp += 1; else lp += 1; } paid += pd; lop += lp; const ratio = pd / n; gross += m.gross * ratio; basic += m.basic * ratio; hra += m.hra * ratio; perDay = m.gross / n; }
   }
   const G = R(gross), B = R(basic), H = R(hra), S = G - B - H; const cfg = cfgLast; const wage = cfg.pf_cap ? Math.min(B, PF_WAGE_CEILING) : B;
@@ -196,7 +196,7 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   const waivedDays = kind === "salaried" ? Math.min(waived, part.lop) : 0;
   if (kind === "salaried" && waived > part.lop) out.warnings.push(`${e.full_name}: ${waived} LOP days waived but only ${part.lop} were lost, so the waiver pays for ${waived - part.lop} extra`);
   out.line = { kind, days_in_month: part.n, paid_days: part.paid + waivedDays, lop_days: part.lop - waivedDays, gross, deductions, net, pf_emp: pf, pf_er: erPF, pf_admin: erAdmin, esi_emp: esi, esi_er: erESI, pt, er_total: erPF + erAdmin + erESI + (kind === "daily" ? esi : 0), pay_mode: mode, items,
-    snapshot: { name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, final_for: final ? wm : null, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off }, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
+    snapshot: { name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, final_for: final ? wm : null, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday }, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
   return out;
 }
 

@@ -78,6 +78,11 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     // lines approved before the person was numbered show today's number (display only; the approved line is unchanged)
     { const noOf = new Map(emps.map((e) => [e.id, e.emp_no])); lines = lines.map((l) => (!l.snapshot?.emp_no && noOf.get(l.employee_id) ? { ...l, snapshot: { ...l.snapshot, emp_no: noOf.get(l.employee_id) } } : l)); }
     if (ptRows.length) lines = lines.map((l) => showCompanyPt(l, ptRows.filter((r) => r.employee_id === l.employee_id).reduce((s, r) => s + Number(r.amount), 0)));
+    // holidays (2026-12-holidays.sql): a day with no work mark that is a holiday, and not the person's weekly off, counts as "holiday" (paid)
+    { const hq = await sb.from("holidays").select("on_date, name, project_id").gte("on_date", monthStart(addMonth(ym, -8))).lte("on_date", to).or(`project_id.is.null,project_id.eq.${pid}`);
+      const hd = [...new Set(((hq.error ? [] : hq.data) || []).map((h: { on_date: string }) => h.on_date))];
+      const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+      if (hd.length) emps.forEach((e) => { const m = (att[e.id] ??= {}); hd.forEach((d) => { if (!m[d] && e.week_off !== DOW[new Date(d + "T00:00:00").getDay()]) m[d] = "holiday"; }); }); }
     return { d: { emps, att, revs, revArr, adjs: ((adjQ.data || []) as AdjRow[]).map((x) => num(x, ["amount", "days"])), advances: ((advQ.data || []) as AdvanceRow[]).map((x) => num(x, ["amount", "instalment"])), recovered, run, lines, payments, stat: ((statQ.data || []) as StatPay[]).map((x) => num(x, ["amount"])), names, ptCompany }, err };
 }
 

@@ -13,7 +13,7 @@ type Notice = { kind: string; created_at: string; sent_by: string | null };
 //     this (day_readiness / day_submit / day_verify); the buttons just show why they are off. Meals are watched, never required.
 //   - The Site Engineer / Admin can ask the Supervisor to update the tracker ("Notify supervisor"), and an Admin can also nudge the Site Engineer; automatic reminders go out on a schedule too.
 //   - Before the day-rules migration is run, the screen falls back to the old behaviour (a list of what looks missing; nothing blocked).
-export default function DayBar({ projectId, date, role, day, names, people, rows, vehicles, runs, canWrite, reload }: { projectId: string; date: string; role: string | null; day: DayRow | null; names: Record<string, string>; people: Person[]; rows: Record<string, AttRow>; vehicles: Vehicle[]; runs: Run[]; canWrite: boolean; reload: () => void }) {
+export default function DayBar({ projectId, date, role, day, names, people, rows, vehicles, runs, canWrite, reload, holiday = null }: { holiday?: string | null; projectId: string; date: string; role: string | null; day: DayRow | null; names: Record<string, string>; people: Person[]; rows: Record<string, AttRow>; vehicles: Vehicle[]; runs: Run[]; canWrite: boolean; reload: () => void }) {
   const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [info, setInfo] = useState("");
   const [r, setR] = useState<Readiness | null>(null); const [notices, setNotices] = useState<Notice[]>([]); const [dlg, setDlg] = useState<PromptSpec | null>(null);
   const ask = (s: Omit<PromptSpec, "resolve">) => new Promise<string | null>((res) => setDlg({ ...s, resolve: (x) => { setDlg(null); res(x); } }));
@@ -35,7 +35,7 @@ export default function DayBar({ projectId, date, role, day, names, people, rows
   // what looks missing, worked out here: used only until the readiness check above is available
   const issues = useMemo(() => {
     const out: { label: string; names: string[] }[] = []; const act = vehicles.filter((v) => onSheet(v, runs));
-    const unmarked = people.filter((p) => effectiveStatus(p, date, rows[p.employee_id]) === null).map((p) => p.full_name); if (unmarked.length) out.push({ label: "Not marked yet", names: unmarked });
+    const unmarked = people.filter((p) => effectiveStatus(p, date, rows[p.employee_id], holiday) === null).map((p) => p.full_name); if (unmarked.length) out.push({ label: "Not marked yet", names: unmarked });
     const todo: string[] = [], missed: string[] = [];
     act.forEach((v) => (["pickup", "drop"] as const).forEach((leg) => { const x = runs.find((q) => q.vehicle_id === v.id && q.leg === leg); const t = `${v.name} ${leg}`; if (!x) todo.push(t); else if (x.status === "no_show") missed.push(t); }));
     if (todo.length) out.push({ label: "Transport not recorded", names: todo }); if (missed.length) out.push({ label: "Vehicle didn't show", names: missed });

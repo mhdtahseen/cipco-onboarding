@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
-import { MEALS, STATUS_LABEL, STATUS_SHORT, addDays, dayName, daysWorked, effectiveStatus, istToday, mealsOnly, rateFor, toISO, type AttRow, type MealRate, type Person, type Status, type Vendor } from "@/lib/attendance";
+import { MEALS, STATUS_LABEL, STATUS_SHORT, addDays, dayName, daysWorked, effectiveStatus, holidayDates, istToday, mealsOnly, rateFor, toISO, type AttRow, type Holiday, type MealRate, type Person, type Status, type Vendor } from "@/lib/attendance";
 import { inr } from "@/lib/quote";
 import { PageLoader } from "@/components/Loader";
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const VDOT = ["bg-blue-600", "bg-orange-500", "bg-violet-600", "bg-teal-600", "bg-pink-600"];   // one colour per vendor, same order as the daily sheet
-const CELL: Record<Status, string> = { present: "bg-green-100 text-green-800", absent: "bg-red-100 text-red-800", half: "bg-amber-100 text-amber-800", off: "bg-slate-100 text-slate-500" };
+const CELL: Record<Status, string> = { present: "bg-green-100 text-green-800", absent: "bg-red-100 text-red-800", half: "bg-amber-100 text-amber-800", off: "bg-slate-100 text-slate-500", holiday: "bg-sky-100 text-sky-800" };
 
 // Days the person was not on duty (before joining, after the last working day): greyed out with a dash, so a person who left mid-month reads clearly.
 const OFF_CELL = "bg-slate-200/70 text-slate-400";
@@ -18,12 +18,12 @@ const offTitle = (p: Person, d: string) => (p.join_date && d < p.join_date ? `No
 const leftTag = (p: Person) => (p.duty_to ? <span className="ml-1.5 rounded-full bg-slate-100 text-slate-500 px-1.5 py-0.5 text-[10px] font-normal">left {dm(p.duty_to)}</span> : null);
 
 // One person's month as a calendar: status per day, three dots for breakfast / lunch / dinner, tap a day for the details.
-function PersonCalendar({ person, days, byDate, vendors, today }: { person: Person; days: string[]; byDate: Record<string, AttRow>; vendors: Vendor[]; today: string }) {
+function PersonCalendar({ person, days, byDate, vendors, today, hols = {} }: { person: Person; days: string[]; byDate: Record<string, AttRow>; vendors: Vendor[]; today: string; hols?: Record<string, string> }) {
   const [pick, setPick] = useState<string | null>(null);
   const lead = new Date(days[0] + "T00:00:00").getDay();   // Sunday-first
   const vName = (id: string | null) => vendors.find((v) => v.id === id)?.name ?? "none";
   const dot = (id: string | null) => (id ? VDOT[Math.max(0, vendors.findIndex((v) => v.id === id)) % VDOT.length] : "bg-slate-300");
-  const statusOf = (d: string) => (d < (person.join_date ?? "") ? null : effectiveStatus(person, d, byDate[d]));
+  const statusOf = (d: string) => (d < (person.join_date ?? "") ? null : effectiveStatus(person, d, byDate[d], hols[d]));
   const pr = pick ? byDate[pick] : undefined, ps = pick ? statusOf(pick) : null;
   return (
     <div className="pt-3 space-y-2">
@@ -61,8 +61,11 @@ export default function AttendanceMonth({ projectId, projectName, vendors, rates
       const { data, error: e } = await sb.from("attendance").select("*").eq("project_id", projectId).gte("work_date", first).lte("work_date", last).order("work_date").range(from, from + 999);
       if (e) { setErr(e.message); break; } all.push(...((data || []) as AttRow[])); if (!data || data.length < 1000) break;
     }
+    const hq = await sb.from("holidays").select("id, on_date, name, project_id").gte("on_date", first).lte("on_date", last);   // empty before 2026-12-holidays.sql is run
+    setHolidays(hq.error ? [] : ((hq.data || []) as Holiday[]));
     setRows(all); setLoading(false);
   })(); }, [projectId, month]);
+  const [holidays, setHolidays] = useState<Holiday[]>([]); const hols = useMemo(() => holidayDates(holidays, projectId), [holidays, projectId]);
 
   const vName = (id: string | null) => vendors.find((v) => v.id === id)?.name ?? "";
   const calc = useMemo(() => {
@@ -103,14 +106,14 @@ export default function AttendanceMonth({ projectId, projectName, vendors, rates
                 <div className="flex items-baseline gap-2"><span className="text-[15px] font-medium text-slate-900 min-w-0 flex-1 truncate">{x.p.full_name}{leftTag(x.p)}</span><span className="text-lg font-medium tabular-nums">{x.worked}<span className="text-xs font-normal text-slate-400"> days</span></span><span className="text-slate-400 text-sm" aria-hidden>{open ? "▲" : "▼"}</span></div>
                 <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-500"><span>Absent <b className="font-medium text-slate-700">{x.absent}</b></span><span>Breakfast <b className="font-medium text-slate-700">{x.meals[0]}</b></span><span>Lunch <b className="font-medium text-slate-700">{x.meals[1]}</b></span><span>Dinner <b className="font-medium text-slate-700">{x.meals[2]}</b></span>{x.cost > 0 && <span>Meals ₹<b className="font-medium text-slate-700">{inr(x.cost)}</b></span>}</div>
               </button>
-              {open && <div className="px-3 pb-3 border-t border-slate-100"><PersonCalendar person={x.p} days={days} byDate={calc.byPerson[x.p.employee_id] || {}} vendors={vendors} today={istToday()} /></div>}
+              {open && <div className="px-3 pb-3 border-t border-slate-100"><PersonCalendar person={x.p} days={days} byDate={calc.byPerson[x.p.employee_id] || {}} hols={hols} vendors={vendors} today={istToday()} /></div>}
             </div>); })}
           <button type="button" className="btn w-full justify-center touch-manipulation" onClick={() => setShowGrid(!showGrid)} aria-expanded={showGrid}>{showGrid ? "Hide everyone\u2019s grid ▲" : "Show everyone\u2019s grid (swipe sideways) ▼"}</button>
           {showGrid && <div className="overflow-x-auto border-t border-slate-100">
 
           <table className="text-xs border-collapse"><thead className="bg-slate-50 text-slate-500"><tr><th className="sticky left-0 bg-slate-50 text-left p-2 min-w-40 z-10">Name</th>{days.map((d) => <th key={d} className={`p-1 w-7 font-medium ${dayName(d) === "Sunday" ? "text-red-500" : ""}`}><div>{+d.slice(8)}</div><div className="text-[9px] font-normal">{dayName(d)[0]}</div></th>)}<th className="p-2">Days</th><th className="p-2">Abs</th><th className="p-2">B</th><th className="p-2">L</th><th className="p-2">D</th></tr></thead>
             <tbody>{calc.per.map((x) => <tr key={x.p.employee_id} className="border-t border-slate-100"><td className="sticky left-0 bg-white p-2 font-medium whitespace-nowrap z-10">{x.p.full_name}{leftTag(x.p)}</td>
-              {days.map((d) => { const r = calc.byPerson[x.p.employee_id]?.[d]; const off = offDutyDay(x.p, d); const st = d < (x.p.join_date ?? "") ? null : effectiveStatus(x.p, d, r); return <td key={d} className="p-0.5 text-center"><span title={off ? offTitle(x.p, d) : r ? [vName(r.breakfast_vendor_id), vName(r.lunch_vendor_id), vName(r.dinner_vendor_id)].filter(Boolean).join(" / ") : ""} className={`inline-block w-6 rounded py-0.5 ${off ? OFF_CELL : st ? CELL[st] : d > istToday() ? "" : "text-slate-300"}`}>{off ? "–" : st ? STATUS_SHORT[st] : d > istToday() ? "" : "·"}</span></td>; })}
+              {days.map((d) => { const r = calc.byPerson[x.p.employee_id]?.[d]; const off = offDutyDay(x.p, d); const st = d < (x.p.join_date ?? "") ? null : effectiveStatus(x.p, d, r, hols[d]); return <td key={d} className="p-0.5 text-center"><span title={off ? offTitle(x.p, d) : r ? [vName(r.breakfast_vendor_id), vName(r.lunch_vendor_id), vName(r.dinner_vendor_id)].filter(Boolean).join(" / ") : ""} className={`inline-block w-6 rounded py-0.5 ${off ? OFF_CELL : st ? CELL[st] : d > istToday() ? "" : "text-slate-300"}`}>{off ? "–" : st ? STATUS_SHORT[st] : d > istToday() ? "" : "·"}</span></td>; })}
               <td className="p-2 text-center font-semibold">{x.worked}</td><td className="p-2 text-center">{x.absent}</td>{x.meals.map((n, i) => <td key={i} className="p-2 text-center">{n}</td>)}</tr>)}</tbody></table>
           </div>}
         </div>
@@ -118,10 +121,10 @@ export default function AttendanceMonth({ projectId, projectName, vendors, rates
 
           <table className="text-xs border-collapse"><thead className="bg-slate-50 text-slate-500"><tr><th className="sticky left-0 bg-slate-50 text-left p-2 min-w-40 z-10">Name</th>{days.map((d) => <th key={d} className={`p-1 w-7 font-medium ${dayName(d) === "Sunday" ? "text-red-500" : ""}`}><div>{+d.slice(8)}</div><div className="text-[9px] font-normal">{dayName(d)[0]}</div></th>)}<th className="p-2">Days</th><th className="p-2">Abs</th><th className="p-2">B</th><th className="p-2">L</th><th className="p-2">D</th></tr></thead>
             <tbody>{calc.per.map((x) => <tr key={x.p.employee_id} className="border-t border-slate-100"><td className="sticky left-0 bg-white p-2 font-medium whitespace-nowrap z-10">{x.p.full_name}{leftTag(x.p)}</td>
-              {days.map((d) => { const r = calc.byPerson[x.p.employee_id]?.[d]; const off = offDutyDay(x.p, d); const st = d < (x.p.join_date ?? "") ? null : effectiveStatus(x.p, d, r); return <td key={d} className="p-0.5 text-center"><span title={off ? offTitle(x.p, d) : r ? [vName(r.breakfast_vendor_id), vName(r.lunch_vendor_id), vName(r.dinner_vendor_id)].filter(Boolean).join(" / ") : ""} className={`inline-block w-6 rounded py-0.5 ${off ? OFF_CELL : st ? CELL[st] : d > istToday() ? "" : "text-slate-300"}`}>{off ? "–" : st ? STATUS_SHORT[st] : d > istToday() ? "" : "·"}</span></td>; })}
+              {days.map((d) => { const r = calc.byPerson[x.p.employee_id]?.[d]; const off = offDutyDay(x.p, d); const st = d < (x.p.join_date ?? "") ? null : effectiveStatus(x.p, d, r, hols[d]); return <td key={d} className="p-0.5 text-center"><span title={off ? offTitle(x.p, d) : r ? [vName(r.breakfast_vendor_id), vName(r.lunch_vendor_id), vName(r.dinner_vendor_id)].filter(Boolean).join(" / ") : ""} className={`inline-block w-6 rounded py-0.5 ${off ? OFF_CELL : st ? CELL[st] : d > istToday() ? "" : "text-slate-300"}`}>{off ? "–" : st ? STATUS_SHORT[st] : d > istToday() ? "" : "·"}</span></td>; })}
               <td className="p-2 text-center font-semibold">{x.worked}</td><td className="p-2 text-center">{x.absent}</td>{x.meals.map((n, i) => <td key={i} className="p-2 text-center">{n}</td>)}</tr>)}</tbody></table>
         </div>
-        <p className="text-xs text-slate-400">P present · A absent · ½ half-day · W weekly off · · not marked · – not on duty (before joining or after leaving). Days = present + ½ per half-day. B / L / D = breakfasts, lunches, dinners taken.</p>
+        <p className="text-xs text-slate-400">P present · A absent · ½ half-day · W weekly off · H holiday{Object.keys(hols).length ? ` (${Object.entries(hols).sort().map(([d, n]) => `${+d.slice(8)} ${n}`).join(", ")})` : ""} · · not marked · – not on duty (before joining or after leaving). Days = present + ½ per half-day. B / L / D = breakfasts, lunches, dinners taken.</p>
         <div className="card space-y-2"><h3 className="font-semibold">Meals by vendor</h3>
           {calc.vend.length ? <div className="overflow-x-auto"><table className="text-sm w-full"><thead className="text-left text-slate-500"><tr><th className="py-1">Vendor</th>{MEALS.map((m) => <th key={m.key} className="text-right">{m.label}</th>)}<th className="text-right">Cost</th></tr></thead>
             <tbody>{calc.vend.map((x) => <tr key={x.v.id} className="border-t border-slate-100"><td className="py-1.5 font-medium">{x.v.name}</td>{x.counts.map((n, i) => <td key={i} className="text-right">{n}</td>)}<td className="text-right font-medium">{x.cost ? `₹${inr(x.cost)}` : "—"}</td></tr>)}
