@@ -42,7 +42,13 @@ export default function SettingsTab({ P, projectId }: { P: Ppe; projectId: strin
       </div>
       <div className="card !p-0 overflow-x-auto">
         <div className="px-4 pt-3"><h3 className="font-semibold text-sm">Norms</h3><p className="text-xs text-slate-500">Expected life: one should last this long; a reissue sooner is flagged. Returnable: comes back on leaving. Exchange: the old one comes back before a new one. Default cost: for stock with no bill behind it.</p></div>
-        <table className="w-full text-sm min-w-[40rem]"><thead className="text-[11px] uppercase text-slate-500"><tr><th className="text-left p-2.5">Item</th><th>Life (days)</th><th>Returnable</th><th>Exchange</th><th>Size</th><th>Default cost ₹</th><th>In use</th><th /></tr></thead>
+        <ul className="sm:hidden divide-y divide-slate-100 text-sm">{P.items.map((it) => { const e = { ...it, ...(edit[it.item_id] ?? {}) }; const ch = (p: Partial<PpeItem>) => setEdit({ ...edit, [it.item_id]: { ...(edit[it.item_id] ?? {}), ...p } }); return (
+          <li key={it.item_id} className="px-4 py-3 space-y-2"><b>{it.label}</b>
+            <div className="grid grid-cols-2 gap-2 text-xs text-slate-500"><label>Life (days)<input className="inp mt-1" inputMode="numeric" value={e.life_days} onChange={(x) => ch({ life_days: Number(x.target.value) || 0 })} /></label>
+              <label>Default cost ₹<input className="inp mt-1" inputMode="decimal" value={e.default_cost} onChange={(x) => ch({ default_cost: Number(x.target.value) || 0 })} /></label></div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">{([["returnable", "Returnable"], ["exchange", "Exchange"], ["sized", "Size"], ["active", "In use"]] as const).map(([k, l]) => <label key={k} className="flex items-center gap-1.5"><input type="checkbox" checked={!!e[k]} onChange={(x) => ch({ [k]: x.target.checked })} />{l}</label>)}</div>
+            {edit[it.item_id] && <button type="button" className="btn btn-sm" disabled={busy === it.item_id} onClick={() => saveItem(it)}>Save</button>}</li>); })}</ul>
+        <table className="hidden sm:table w-full text-sm min-w-[40rem]"><thead className="text-[11px] uppercase text-slate-500"><tr><th className="text-left p-2.5">Item</th><th>Life (days)</th><th>Returnable</th><th>Exchange</th><th>Size</th><th>Default cost ₹</th><th>In use</th><th /></tr></thead>
           <tbody className="divide-y divide-slate-100">{P.items.map((it) => { const e = { ...it, ...(edit[it.item_id] ?? {}) }; const ch = (p: Partial<PpeItem>) => setEdit({ ...edit, [it.item_id]: { ...(edit[it.item_id] ?? {}), ...p } }); return (
             <tr key={it.item_id}><td className="p-2.5 font-medium">{it.label}</td>
               <td className="text-center"><input className="inp !w-20 text-center" inputMode="numeric" value={e.life_days} onChange={(x) => ch({ life_days: Number(x.target.value) || 0 })} /></td>

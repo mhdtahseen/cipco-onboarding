@@ -51,7 +51,11 @@ export default function DashboardTab({ P, projectId }: { P: Ppe; projectId: stri
         {[["Bought", bought, ""], ["Given out", given, ""], ["Lost by people", lostByPeople, lostByPeople ? "text-rose-700" : ""], ["Missing from store", missing, missing ? "text-rose-700" : ""], ["In stock now", stockVal, ""]].map(([l, v, c]) => (
           <div key={l as string} className="card !py-3"><div className="lbl">{l as string}</div><div className={`text-xl font-semibold tabular-nums ${c}`}>{inr(v as number)}</div></div>))}
       </div>
-      <div className="card !p-0 overflow-x-auto"><table className="w-full text-sm min-w-[44rem]"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr>
+      <ul className="sm:hidden space-y-2" data-ppe-items-cards>{perItem.map((x) => <li key={x.it.item_id} className="card !py-3 text-sm space-y-1">
+        <div className="flex gap-2"><b className="flex-1 min-w-0">{x.it.label}</b><span className={`tabular-nums text-xs ${x.head > x.normHead * 1.25 ? "text-rose-700 font-semibold" : "text-slate-600"}`}>{inr(x.head)}/head/month (norm {inr(x.normHead)})</span></div>
+        <div className="grid grid-cols-2 gap-x-3 text-xs text-slate-600"><span>Bought {q1(x.bq)} · {inr(x.bc)}</span><span>Given {q1(x.gq)} · {inr(x.gc)}</span><span>Returned {q1(x.rq)}</span><span className={x.miss ? "text-rose-700 font-semibold" : ""}>Missing {q1(x.miss)}</span></div></li>)}
+        {!perItem.length && <li className="card text-sm text-slate-500">No PPE moved in this period.</li>}</ul>
+      <div className="card !p-0 overflow-x-auto hidden sm:block"><table className="w-full text-sm min-w-[44rem]"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr>
         <th className="text-left p-2.5">Item</th><th className="text-right">Bought</th><th className="text-right">Given out</th><th className="text-right">Returned</th><th className="text-right">Missing</th><th className="text-right pr-3">Per head / month (norm)</th></tr></thead>
         <tbody className="divide-y divide-slate-100">{perItem.map((x) => <tr key={x.it.item_id}><td className="p-2.5 font-medium">{x.it.label}</td>
           <td className="text-right tabular-nums">{q1(x.bq)} · {inr(x.bc)}</td><td className="text-right tabular-nums">{q1(x.gq)} · {inr(x.gc)}</td><td className="text-right tabular-nums">{q1(x.rq)}</td>

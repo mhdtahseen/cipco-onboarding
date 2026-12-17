@@ -45,7 +45,17 @@ export default function StockTab({ P, projectId }: { P: Ppe; projectId: string }
 
   return (
     <div className="space-y-4" data-ppe-stock>
-      <div className="card !p-0 overflow-x-auto">
+      {/* on a phone: one card per item; from a tablet up: the table */}
+      <ul className="sm:hidden space-y-2" data-ppe-stock-cards>{P.items.filter((i) => i.active).map((it) => { const s = P.stock.find((x) => x.item_id === it.item_id); const f = forecast(P.issues, it.item_id, s?.ok ?? 0, today); const low = f.weeksLeft !== null && P.policy && f.weeksLeft < P.policy.low_weeks; const miss = Math.max(0, -(s?.counted ?? 0)) + (s?.lost ?? 0); return (
+        <li key={it.item_id} className="card !py-3 space-y-1.5 text-sm">
+          <div className="flex items-baseline gap-2"><b className="flex-1 min-w-0">{it.label}</b><span className={`text-lg font-semibold tabular-nums ${low ? "text-rose-700" : ""}`}>{q1(s?.ok ?? 0)}</span><span className="text-xs text-slate-500">in stock</span></div>
+          <div className={`text-xs ${low ? "text-rose-700 font-semibold" : "text-slate-600"}`}>{f.weeksLeft === null ? "Not given out in the last 4 weeks" : `${f.weeksLeft} weeks left · ${f.perWeek} a week`}{(s?.damaged ?? 0) > 0 ? ` · ${q1(s!.damaged)} damaged` : ""}</div>
+          <div className="grid grid-cols-4 gap-1 text-center text-xs"><div><div className="text-slate-500">Received</div><b>{q1(s?.received ?? 0)}</b></div><div><div className="text-slate-500">Given</div><b>{q1(s?.issued ?? 0)}</b></div><div><div className="text-slate-500">Returned</div><b>{q1(s?.returned ?? 0)}</b></div><div><div className="text-slate-500">Missing</div><b className={miss > 0 ? "text-rose-700" : ""}>{q1(miss)}</b></div></div>
+          {money && <div className="text-xs text-slate-600">{inr(s?.unit_cost ?? it.default_cost)} each · stock value {inr((s?.ok ?? 0) * (s?.unit_cost ?? 0))}</div>}
+          {staff && <div className="flex gap-2 pt-1"><button type="button" className="btn btn-sm" disabled={busy === it.item_id} onClick={() => move(it.item_id, "count")}>Recount</button>{!(s?.received) && <button type="button" className="btn btn-sm" disabled={busy === it.item_id} onClick={() => move(it.item_id, "opening")}>Opening stock</button>}</div>}
+        </li>); })}
+        <li className="text-xs text-slate-500 px-1">Weeks left: at the rate given out over the last 4 weeks. Missing: found short at a recount, or lost in the store.</li></ul>
+      <div className="card !p-0 overflow-x-auto hidden sm:block">
         <table className="w-full text-sm min-w-[44rem]"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr>
           <th className="text-left p-2.5">Item</th><th className="text-right">In stock</th><th className="text-right">Weeks left</th><th className="text-right">Received</th><th className="text-right">Given</th><th className="text-right">Returned</th><th className="text-right">Missing / lost</th>{money && <><th className="text-right">Cost / unit</th><th className="text-right pr-3">Stock value</th></>}{staff && <th />}</tr></thead>
           <tbody className="divide-y divide-slate-100">{P.items.filter((i) => i.active).map((it) => { const s = P.stock.find((x) => x.item_id === it.item_id); const f = forecast(P.issues, it.item_id, s?.ok ?? 0, today); const low = f.weeksLeft !== null && P.policy && f.weeksLeft < P.policy.low_weeks; const miss = Math.max(0, -(s?.counted ?? 0)) + (s?.lost ?? 0); return (
