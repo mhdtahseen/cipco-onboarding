@@ -26,10 +26,11 @@ import { LIST_QS_KEY } from "@/components/employees/EmployeeList";
 import { fmtShort, initials, telHref, waHref } from "@/lib/employeeList";
 import { stageIndex, stageLabel } from "@/lib/pipeline";
 import LeaveTab from "@/components/employees/LeaveTab";
+import PersonPpe from "@/components/ppe/PersonPpe";
 
 const TABS = [
   { slug: "details", label: "Details" }, { slug: "salary", label: "Salary" }, { slug: "letters", label: "Letters" }, { slug: "forms", label: "Forms & kit" }, { slug: "documents", label: "Documents" }, { slug: "mail", label: "Mail" },
-  { slug: "pay", label: "Pay & attendance", onboarded: true }, { slug: "leave", label: "Leave", onboarded: true }, { slug: "activity", label: "Activity", onboarded: true }, { slug: "exit", label: "Exit & documents" },
+  { slug: "pay", label: "Pay & attendance", onboarded: true }, { slug: "leave", label: "Leave", onboarded: true }, { slug: "ppe", label: "PPE", onboarded: true }, { slug: "activity", label: "Activity", onboarded: true }, { slug: "exit", label: "Exit & documents" },
 ] as const;
 type Slug = (typeof TABS)[number]["slug"];
 
@@ -123,6 +124,7 @@ function EmployeeScreen() {
           {slug === "salary" && <SalaryTab emp={emp} onChange={setEmp} />}
           {slug === "pay" && <PayTab emp={emp} />}
           {slug === "leave" && <LeaveTab emp={emp} />}
+          {slug === "ppe" && <div className="card"><PersonPpe employeeId={emp.id} /></div>}
           {slug === "activity" && <ActivityTab emp={emp} />}
           {slug === "exit" && <ExitTab emp={emp} onChange={(e) => { setEmp(e); loadCounts(); }} />}
           </div>

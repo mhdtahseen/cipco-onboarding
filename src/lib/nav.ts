@@ -37,6 +37,7 @@ export const NAV: NavItem[] = [
   { href: "/letters", label: "Letters", icon: "letter", section: "Operations", module: "letters", roles: ["admin", "staff", "viewer"], paths: ["/letters", "/api/official-letters"] },
   { href: "/site-supplies", label: "Site supplies", icon: "wheelbarrow", section: "Operations", module: "site_supplies", roles: CONSUMABLES_ROLES, paths: ["/site-supplies", "/gas", "/equipment", "/api/gas"], bar: CONSUMABLES_BAR },
   { href: "/inventory", label: "Purchases", icon: "box", section: "Operations", module: "inventory", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/inventory", "/api/inventory"], bar: ["site_engineer", "supervisor", "attendance"] },
+  { href: "/ppe", label: "PPE", icon: "hard-hat", section: "Operations", module: "ppe", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/ppe"] },   // PPE register (2026-12-ppe.sql)
   { href: "/tools", label: "Inventory", icon: "wrench", section: "Operations", module: "tools", roles: ["admin", "staff", "viewer"], paths: ["/tools", "/api/tools"] },
   { href: "/expenses", label: "Expenses", icon: "rupee-down", section: "Operations", module: "expenses", roles: ["admin", "staff", "viewer"], paths: ["/expenses", "/payments-due"] },
   { href: "/quotations", label: "Quotations", icon: "calculator", section: "Sales", module: "quotations", roles: ["admin", "staff", "viewer"], paths: ["/quotations"], bar: true },

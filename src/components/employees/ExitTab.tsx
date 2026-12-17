@@ -10,6 +10,7 @@ import { MAX_UPLOAD, prepareUpload } from "@/lib/compress";
 import { EXIT_TYPE, ITEMS, LETTER_LABEL, NO_AMOUNT, NO_ITEMS, PAY_ACTION, REHIRE, isCleared, rupees, type Exit, type ExitItem, type ExitType, type ItemKey, type PayAction, type Rehire } from "@/lib/offboarding";
 import { DOC_TYPES, type Employee, type LetterRow } from "@/lib/types";
 import PromptDialog, { type PromptSpec } from "../PromptDialog";
+import PersonPpe from "@/components/ppe/PersonPpe";
 import ExitLetters from "./ExitLetters";
 import FnfPayment from "./FnfPayment";
 import { CAUSES, DISCIPLINE_LABEL, NOTICE, causeOf, countLabel, isMisconduct, type Discipline, type TermNotice } from "@/lib/termination";
@@ -161,6 +162,7 @@ export default function ExitTab({ emp, onChange }: { emp: Employee; onChange: (e
 
       {/* the checklist */}
       {current && !editing && <Checklist emp={emp} exitId={current.id} open={open} items={items} advance={advance} reload={load} setErr={setErr} />}
+      {current && !editing && <details className="card" data-exit-ppe><summary className="cursor-pointer font-semibold">PPE they hold</summary><p className="text-xs text-slate-500 mt-1">Take back the returnable items (helmet, harness, jacket, mask, apron); mark anything not returned as lost. Its cost can be recovered in the full and final settlement.</p><div className="mt-2"><PersonPpe employeeId={emp.id} /></div></details>}
       {current && !editing && <div className="card flex flex-wrap items-center gap-3" data-exit-login>
         <div className="min-w-0 flex-1"><h3 className="font-semibold">App login</h3>
           <p className="text-sm text-slate-600">{!login ? "No login is linked to this person. If they had one, link it on the Users page so it is disabled after their last working day."

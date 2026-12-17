@@ -26,7 +26,7 @@ const lt = (await one(`insert into letters (employee_id, kind, vars, exit_id) va
 await as("staff");
 ok(/Only an Admin/.test(await err(`select fnf_pay('${x}', '${lt}', current_date, 'bank', 'UTR1')`)), "Operations cannot record it");
 await as("admin");
-ok(/future/.test(await err(`select fnf_pay('${x}', '${lt}', current_date + 1, 'bank', 'UTR1')`)), "no payment date in the future");
+ok(/future/.test(await err(`select fnf_pay('${x}', '${lt}', (now() at time zone 'Asia/Kolkata')::date + 1, 'bank', 'UTR1')`)), "no payment date in the future");
 const sid = (await one(`select fnf_pay('${x}', '${lt}', current_date, 'bank', 'UTR1', 'fnf/p/proof.png') id`)).id;
 const s = await one(`select * from exit_settlements where id = '${sid}'`);
 ok(Number(s.amount) === 22400, "amount = the letter's net, 22400 (" + s.amount + ")");

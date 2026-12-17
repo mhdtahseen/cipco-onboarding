@@ -84,6 +84,18 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     setPayLeave(on); if (!touched || !leaveEnc) return;
     const rest = rows.filter((r) => !r.label.startsWith(LEAVE_ENC)); const er = encRow(leaveEnc); const nx = on && er ? [...rest, er] : rest; setRows(nx); redraftNet(nx);
   }
+  // PPE not returned or lost (2026-12-ppe.sql): its cost can be recovered here, the Admin's choice (unticked). Not for an item already recovered through payroll.
+  const [ppe, setPpe] = useState<{ label: string; cost: number }[]>([]); const [chargePpe, setChargePpe] = useState(false);
+  useEffect(() => { if (kind !== "settlement") { setPpe([]); return; } let live = true;
+    supabase().rpc("ppe_held", { p_employee: emp.id }).then(({ data, error }) => { if (!live || error) return;
+      setPpe(((data || []) as { label: string; qty: number; unit_cost: number; returnable: boolean; lost: boolean; recovered: boolean }[]).filter((x) => (x.returnable || x.lost) && !x.recovered).map((x) => ({ label: x.label, cost: Math.round(Number(x.qty) * Number(x.unit_cost)) }))); });
+    return () => { live = false; }; }, [kind, emp.id]);
+  const ppeLabel = (xs: { label: string }[]) => `Less: PPE not returned (${xs.map((x) => x.label.toLowerCase()).join(", ")})`;
+  const ppeCost = ppe.reduce((t, x) => t + x.cost, 0);
+  function togglePpe(on: boolean) {
+    setChargePpe(on); if (!touched || !ppe.length) return;
+    const rest = rows.filter((r) => !r.label.startsWith("Less: PPE not returned")); const nx = on && ppeCost > 0 ? [...rest, { label: ppeLabel(ppe), amount: -ppeCost, tag: "adj" }] : rest; setRows(nx); redraftNet(nx);
+  }
   // What is still to be paid to them: every approved salary not paid in full (2026-12-exit-dues.sql), and for a month with no approved payroll yet
   // (usually the month they leave in) an estimate from their attendance and salary up to the last working day (Admin only: it reads payroll).
   // When that month's payroll is approved, the estimate gives way to the slip's exact net, as long as the letter has not been issued.
@@ -130,10 +142,11 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     if (chargeMeals && mealsAfter && mealsAfter.cost > 0) out.push({ label: mealsLabel(mealsAfter), amount: -mealsAfter.cost, tag: "adj" });
     if (chargeTravel && joinTravel > 0) out.push({ label: travelLabel, amount: -joinTravel, tag: "adj" });
     const er = payLeave && leaveEnc ? encRow(leaveEnc) : null; if (er) out.push(er);
+    if (chargePpe && ppeCost > 0) out.push({ label: ppeLabel(ppe), amount: -ppeCost, tag: "adj" });
     const approvedIn = new Set(ds.map((x) => x.pay_month.slice(0, 7)));
     const done = new Set(inPay.filter((a) => approvedIn.has(a.pay_month.slice(0, 7))).map((a) => a.label.trim()));
     return out.filter((r) => r.tag !== "adj" || !done.has(r.label.replace(/^\s*Less:\s*/i, "").trim()));
-  }, [slips, dues, est, advance, m, fr, items, chargeMeals, mealsAfter, chargeTravel, joinTravel, inPay, payLeave, leaveEnc]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [slips, dues, est, advance, m, fr, items, chargeMeals, mealsAfter, chargeTravel, joinTravel, inPay, payLeave, leaveEnc, chargePpe, ppe]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the worked-out lines replace the draft's until someone edits them
   useEffect(() => { if (kind !== "settlement" || touched || dues === null) return; setRows(defaultRows); const dft = draftLetter("settlement", emp, exit, { rows: defaultRows, notice, settled }); setText(dft.paragraphs.join("\n\n")); }, [defaultRows]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -216,6 +229,8 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
           {estBusy && <div className="text-xs text-slate-500">Working out the salary up to the last working day…</div>}
           {mealsAfter && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"><input type="checkbox" checked={chargeMeals} onChange={(e) => toggleCharge(e.target.checked)} />
             <span className="flex-1 min-w-0">Meals after the last working day: {mealsAfter.count} ({mealsAfter.days.map((d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })).join(", ")}) · ₹{mealsAfter.cost.toLocaleString("en-IN")}{mealsAfter.unpriced ? ` (+${mealsAfter.unpriced} with no price set)` : ""}. <span className="text-slate-500">{chargeMeals ? "Charged in this settlement." : "The company bears them. Tick to charge them in this settlement."}</span></span></label>}
+          {ppeCost > 0 && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5" data-ppe-recover><input type="checkbox" checked={chargePpe} disabled={!admin} onChange={(e) => togglePpe(e.target.checked)} />
+            <span className="flex-1 min-w-0">PPE not returned or lost: {ppe.map((x) => `${x.label} ₹${x.cost.toLocaleString("en-IN")}`).join(", ")}. <span className="text-slate-500">{chargePpe ? "Recovered in this settlement." : "Not recovered."} {admin ? "Tick to recover it (a deduction for loss needs prior notice and stays within the legal limits)." : "Only an Admin can change this."}</span></span></label>}
           {leaveEnc && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5" data-leave-enc><input type="checkbox" checked={payLeave} disabled={!admin} onChange={(e) => toggleLeave(e.target.checked)} />
             <span className="flex-1 min-w-0">Unused leave on the last working day: {encRow(leaveEnc)?.label.replace(`${LEAVE_ENC} `, "")} (monthly gross ÷ 30) = ₹{(encRow(leaveEnc)?.amount ?? 0).toLocaleString("en-IN")}. <span className="text-slate-500">{payLeave ? "Paid in this settlement." : encDefault ? "Not paid." : `Not filled in (${exit?.exit_type === "absconded" ? "absconded" : "salary forfeited"}).`} {admin ? "Tick or untick to decide." : "Only an Admin can change this."}</span></span></label>}
           {joinTravel > 0 && <label className="flex flex-wrap items-center gap-2 text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"><input type="checkbox" checked={chargeTravel} onChange={(e) => toggleTravel(e.target.checked)} />
