@@ -14,7 +14,11 @@ export type Line = {
 };
 export type HoldupKind = "permit" | "clearance" | "material" | "shutdown" | "rain" | "other";
 export type Holdup = { id: string; report_id: string; kind: HoldupKind; hours: number | string; note: string | null };
-export type Photo = { id: string; report_id: string; path: string; caption: string | null; created_at: string };
+export type Photo = {
+  id: string; report_id: string; path: string; caption: string | null; created_at: string;
+  // where and when (2026-12-progress-geo.sql); null on photos from before it
+  taken_at?: string | null; lat?: number | null; lng?: number | null; acc?: number | null; geo_status?: string | null; distance_m?: number | null; far?: boolean | null;
+};
 export type OrderLine = { id: string; work_order_id: string; wo_no: string; wo_title: string; sort: number; description: string; unit: string; qty: number | string };
 export type Crew = { designation: string; present: number; half: number };
 
@@ -113,3 +117,24 @@ export function discipline(days: { date: string; state: ReturnType<typeof daySta
   return { working: work.length, onTime: sent.filter((d) => !d.late).length, late: sent.filter((d) => d.late).length, missing: work.filter((d) => d.state === "missing" || d.state === "draft").length, reviewed: work.filter((d) => d.state === "reviewed").length };
 }
 export const pct = (part: number, whole: number) => (whole > 0 ? Math.min(999, (part / whole) * 100) : 0);
+
+// ---------- photo place and time (2026-12-progress-geo.sql) ----------
+export const istDateOf = (ts: string) => new Date(ts).toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).slice(0, 10);
+const dist = (m: number) => (m >= 1000 ? `${num(m / 1000, 1)} km` : `${m} m`);
+/** What is wrong with where or when a photo was taken. "Not taken on this day" uses the server's time of saving, not the phone's clock. */
+export function photoFlags(p: Photo, workDate: string): string[] {
+  const out: string[] = [];
+  if (p.geo_status === undefined || p.geo_status === null) return out;   // from before place and time were recorded
+  if (istDateOf(p.created_at) !== workDate) out.push(`Taken ${dayLabel(istDateOf(p.created_at), { day: "numeric", month: "short" })}, not on this day`);
+  if (p.geo_status !== "ok") out.push("No location");
+  else if (p.far && p.distance_m !== null && p.distance_m !== undefined) out.push(`${dist(p.distance_m)} from site`);
+  return out;
+}
+/** The lines stamped on the picture: project and time; position and accuracy (or why there is none). */
+export function stampLines(project: string, at: Date, fix: { lat: number | null; lng: number | null; acc: number | null; status: string }): string[] {
+  const when = at.toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
+  const pos = fix.status === "ok" && fix.lat !== null && fix.lng !== null
+    ? `${Math.abs(fix.lat).toFixed(5)}° ${fix.lat >= 0 ? "N" : "S"}, ${Math.abs(fix.lng).toFixed(5)}° ${fix.lng >= 0 ? "E" : "W"}${fix.acc ? ` ±${Math.round(fix.acc)} m` : ""}`
+    : `Location not available (${fix.status === "denied" ? "blocked on the phone" : fix.status})`;
+  return [`${project} · ${when}`, pos];
+}

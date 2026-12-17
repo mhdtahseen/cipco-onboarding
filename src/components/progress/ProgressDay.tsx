@@ -2,16 +2,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isPractice, PRACTICE_MESSAGE, supabase } from "@/lib/supabase/client";
 import { compressPhoto, sizeLabel } from "@/lib/photoCompress";
+import { photoFix, type PhotoFix } from "@/lib/geo";
+import SitePin, { type Pin } from "./SitePin";
 import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 import { PageLoader } from "@/components/Loader";
 import {
-  addDays, dayLabel, dayState, DUE_TIME, HOLDUPS, holdupLabel, lineTitle, MAX_PHOTOS, MIN_PHOTOS, num, qtyText, shareText, stampLabel, STATUS_INFO, timeLabel, weekday,
+  addDays, dayLabel, dayState, DUE_TIME, photoFlags, stampLines, HOLDUPS, holdupLabel, lineTitle, MAX_PHOTOS, MIN_PHOTOS, num, qtyText, shareText, stampLabel, STATUS_INFO, timeLabel, weekday,
   type Crew, type HoldupKind, type Line, type OrderLine, type QtyMode, type Report,
 } from "@/lib/progress";
 import { crewByDay, crewTotal, engineersOf, holidaysIn, loadDay, names, orderLines, photoUrl, type DayBundle } from "./data";
 
 // One project's report for one day: read it, fill it (the Site Engineer, or an Admin at any time), submit it, review it or send it back (the office), share it on WhatsApp.
-type Props = { projectId: string; projectName: string; date: string; today: string; setDate: (d: string) => void; canWrite: boolean; canReview: boolean; admin: boolean };
+type Props = { projectId: string; projectName: string; date: string; today: string; setDate: (d: string) => void; canWrite: boolean; canReview: boolean; admin: boolean;
+  pin: Pin; canPin: boolean; onPinSaved: (p: Pin) => void };
 type LineForm = { id?: string; extra: boolean; wo_item_id: string; mode: QtyMode; qty: string; unit: string; qty_text: string; area: string; done: string; note: string };
 const STRIP = 14;
 /** The days in the strip: two weeks up to the chosen day, and up to 3 days after it (not past today) so the next days are a tap away. */
@@ -21,14 +24,15 @@ function stripOf(date: string, today: string): string[] {
   return out;
 }
 
-export default function ProgressDay({ projectId, projectName, date, today, setDate, canWrite, canReview, admin }: Props) {
+export default function ProgressDay({ projectId, projectName, date, today, setDate, canWrite, canReview, admin, pin, canPin, onPinSaved }: Props) {
   const [b, setB] = useState<DayBundle | null>(null); const [items, setItems] = useState<OrderLine[]>([]); const [crew, setCrew] = useState<Crew[]>([]);
   const [strip, setStrip] = useState<{ reports: Report[]; holidays: Map<string, string> }>({ reports: [], holidays: new Map() });
   const [who, setWho] = useState<Record<string, string>>({}); const [engineers, setEngineers] = useState<string[]>([]);
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(""); const [form, setForm] = useState<LineForm | null>(null);
   const [hold, setHold] = useState<{ kind: HoldupKind; hours: string; note: string } | null>(null); const [tomorrow, setTomorrow] = useState("");
-  const [prompt, setPrompt] = useState<PromptSpec | null>(null); const fileRef = useRef<HTMLInputElement>(null); const camRef = useRef<HTMLInputElement>(null);
-  const [saved, setSaved] = useState("");
+  const [prompt, setPrompt] = useState<PromptSpec | null>(null); const camRef = useRef<HTMLInputElement>(null);
+  const [saved, setSaved] = useState(""); const [pinOpen, setPinOpen] = useState(false);
+  const fixRef = useRef<Promise<PhotoFix> | null>(null);   // the position, started when "Take photo" is pressed
   const sb = useMemo(() => supabase(), []);
 
   const load = useCallback(async () => {
@@ -104,16 +108,17 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
     setSaved("");
     await act("photo", async () => {
       const rep = await ensureReport(); if (!rep) return; let before = 0, after = 0;
+      const takenAt = new Date(); const fix = await (fixRef.current ?? photoFix()); fixRef.current = null;   // where and when: stamped on the picture and saved with it
       for (const f of list) {
-        const c = await compressPhoto(f); before += c.before; after += c.file.size;   // about 1600 px, WebP / JPEG, ~200–450 KB (lib/photoCompress.ts)
+        const c = await compressPhoto(f, { stamp: stampLines(projectName, takenAt, fix) }); before += c.before; after += c.file.size;   // ~1600 px, WebP / JPEG, ~200–450 KB (lib/photoCompress.ts)
         const fd = new FormData(); fd.set("file", c.file); fd.set("projectId", projectId);
         const res = await fetch("/api/progress/upload", { method: "POST", body: fd }); if (!res.ok) { setErr(await res.text()); return; }
-        if (fail((await sb.from("progress_photos").insert({ report_id: rep.id, path: (await res.json()).path })).error)) return;
+        if (fail((await sb.from("progress_photos").insert({ report_id: rep.id, path: (await res.json()).path, taken_at: takenAt.toISOString(), lat: fix.lat, lng: fix.lng, acc: fix.acc, geo_status: fix.status })).error)) return;
       }
-      if (after < before) setSaved(`${list.length} ${list.length === 1 ? "photo" : "photos"} saved: ${sizeLabel(before)} → ${sizeLabel(after)}`);
+      setSaved(`${list.length === 1 ? "Photo" : `${list.length} photos`} saved${after < before ? `: ${sizeLabel(before)} → ${sizeLabel(after)}` : ""}${fix.status === "ok" ? "" : ". No location: turn on location for this site to place photos."}`);
       if (files.length > list.length) setErr(`Only ${MAX_PHOTOS} photos a day: ${files.length - list.length} not added.`);
     });
-    if (fileRef.current) fileRef.current.value = ""; if (camRef.current) camRef.current.value = "";
+    if (camRef.current) camRef.current.value = "";
   }
   const removePhoto = (id: string) => { if (confirm("Remove this photo?")) act("photo", async () => { fail((await sb.from("progress_photos").delete().eq("id", id)).error); }); };
 
@@ -153,6 +158,9 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
             <div className="text-xs text-slate-500">{engineers.length ? `Site Engineer: ${engineers.join(", ")}` : "No Site Engineer assigned to this project"}{holiday ? ` · Holiday: ${holiday}` : weekday(date) === 0 ? " · Sunday" : ""}</div></div>
           <span className={`text-xs rounded-full px-2.5 py-1 ${st.cls}`}>{st.label}{r?.late ? " · late" : ""}</span>
         </div>
+        {canPin && <div className="text-xs text-slate-500">{pin.site_lat !== null ? <>Site pin set · photos beyond {pin.site_radius_m} m are flagged · </> : <span className="text-amber-800">No site pin: photos cannot be checked for distance · </span>}
+          <button type="button" className="underline text-[#1e4fa3]" onClick={() => setPinOpen(true)}>{pin.site_lat !== null ? "Change pin" : "Set site pin"}</button></div>}
+        {pinOpen && <SitePin projectId={projectId} projectName={projectName} pin={pin} onClose={() => setPinOpen(false)} onSaved={(p) => { setPinOpen(false); onPinSaved(p); load(); }} />}
         {r && r.status !== "draft" && <div className="text-xs text-slate-500 space-y-0.5">
           {r.submitted_at && <div>Submitted {stampLabel(r.submitted_at)}{who[r.submitted_by || ""] ? ` by ${who[r.submitted_by!]}` : ""}{r.late && <span className="text-amber-700"> · after {DUE_TIME}</span>}{r.resubmitted_at && ` · corrected ${stampLabel(r.resubmitted_at)}`}</div>}
           {r.reviewed_at && <div className="text-emerald-700">Reviewed {stampLabel(r.reviewed_at)}{who[r.reviewed_by || ""] ? ` by ${who[r.reviewed_by!]}` : ""}</div>}
@@ -207,18 +215,19 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
       <section className="card !p-4 space-y-2">
         <div className="flex items-center gap-2"><h2 className="text-sm font-semibold mr-auto">Photos <span className="font-normal text-slate-500">· {b.photos.length} of {MAX_PHOTOS}{editable || canStart ? `, at least ${MIN_PHOTOS}` : ""}</span></h2>
         </div>
-        {/* two ways in: the camera straight away (capture opens the back camera on phones; on a laptop it falls back to choosing a file), or photos already taken */}
-        {(editable || canStart) && b.photos.length < MAX_PHOTOS && <div className="grid grid-cols-2 sm:flex gap-2">
+        {/* camera only, no gallery (the user's decision, 2026-12-18): capture opens the back camera on phones, one photo at a time.
+            A laptop has no such camera choice and shows its file picker (only an Admin fixing a report would do that). */}
+        {(editable || canStart) && b.photos.length < MAX_PHOTOS && <div className="flex gap-2">
           <input ref={camRef} type="file" data-scan="off" accept="image/*" capture="environment" className="hidden" onChange={(e) => addPhotos(e.target.files)} />
-          <input ref={fileRef} type="file" data-scan="off" accept="image/*" multiple className="hidden" onChange={(e) => addPhotos(e.target.files)} />
-          <button type="button" className="btn btn-sm justify-center" disabled={busy === "photo"} onClick={() => camRef.current?.click()}>{busy === "photo" ? "Saving…" : "📷 Take photo"}</button>
-          <button type="button" className="btn btn-sm justify-center" disabled={busy === "photo"} onClick={() => fileRef.current?.click()}>Choose from gallery</button>
+          <button type="button" className="btn btn-sm justify-center max-sm:w-full" disabled={busy === "photo"} onClick={() => { fixRef.current = photoFix(); camRef.current?.click(); }}>{busy === "photo" ? "Saving…" : "📷 Take photo"}</button>
         </div>}
         {saved && <p className="text-xs text-emerald-700">{saved}</p>}
         {!b.photos.length ? <p className="text-sm text-slate-500">No photos.</p> : <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-          {b.photos.map((p) => <div key={p.id} className="relative"><a href={photoUrl(p.path)} target="_blank" rel="noreferrer" data-view-name={`${projectName} ${date}`}>
+          {b.photos.map((p) => { const flags = photoFlags(p, date); return <div key={p.id} className="relative min-w-0"><a href={photoUrl(p.path)} target="_blank" rel="noreferrer" data-view-name={`${projectName} ${date}`}>
             {/* eslint-disable-next-line @next/next/no-img-element */}<img src={photoUrl(p.path)} alt="Work photo" loading="lazy" className="w-full aspect-square object-cover rounded-lg border border-slate-200" /></a>
-            {editable && <button type="button" aria-label="Remove photo" className="absolute top-1 right-1 w-9 h-9 rounded-full bg-black/60 text-white text-sm" onClick={() => removePhoto(p.id)}>✕</button>}</div>)}
+            {editable && <button type="button" aria-label="Remove photo" className="absolute top-1 right-1 w-9 h-9 rounded-full bg-black/60 text-white text-sm" onClick={() => removePhoto(p.id)}>✕</button>}
+            <div className="text-[11px] leading-tight mt-0.5 space-y-0.5">{p.taken_at && <div className="text-slate-500">{timeLabel(p.taken_at)}{p.geo_status === "ok" && !p.far && p.distance_m !== null && p.distance_m !== undefined ? ` · ${p.distance_m} m from pin` : ""}</div>}
+              {flags.map((f) => <div key={f} className="text-rose-700 font-medium">⚠ {f}</div>)}</div></div>; })}
         </div>}
       </section>
 

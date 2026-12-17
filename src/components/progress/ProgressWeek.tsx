@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { PageLoader } from "@/components/Loader";
 import {
-  addDays, dayLabel, dayState, discipline, holdupLabel, holdupSummary, itemSummary, num, pct, qtyText, STATUS_INFO, weekday,
+  addDays, dayLabel, dayState, discipline, photoFlags, holdupLabel, holdupSummary, itemSummary, num, pct, qtyText, STATUS_INFO, weekday,
   type Crew, type OrderLine, type Photo, type Report, type WeekHoldup, type WeekLine,
 } from "@/lib/progress";
 import { crewByDay, crewTotal, holidaysIn, orderLines, photoUrl } from "./data";
@@ -119,11 +119,13 @@ export default function ProgressWeek({ projectId, projectName, start, today, ope
       </section>
 
       <section className="card !p-4 space-y-2">
-        <h2 className="text-sm font-semibold">Photos <span className="font-normal text-slate-500">· {d.photos.length}</span></h2>
+        {(() => { const n = d.photos.filter((p) => photoFlags(p, p.work_date).length).length; return <h2 className="text-sm font-semibold">Photos <span className="font-normal text-slate-500">· {d.photos.length}</span>
+          {n > 0 && <span className="ml-2 text-xs font-medium text-rose-700">⚠ {n} flagged (not that day, far from site, or no location)</span>}</h2>; })()}
         {!d.photos.length ? <p className="text-sm text-slate-500">No photos this week.</p> : <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
           {d.photos.map((p) => <a key={p.id} href={photoUrl(p.path)} target="_blank" rel="noreferrer" data-view-name={`${projectName} ${p.work_date}`} className="block">
             {/* eslint-disable-next-line @next/next/no-img-element */}<img src={photoUrl(p.path)} alt={`Work photo ${p.work_date}`} loading="lazy" className="w-full aspect-square object-cover rounded-lg border border-slate-200" />
-            <div className="text-[11px] text-slate-500 mt-0.5">{dayLabel(p.work_date, { weekday: "short", day: "numeric" })}</div></a>)}
+            <div className="text-[11px] text-slate-500 mt-0.5">{dayLabel(p.work_date, { weekday: "short", day: "numeric" })}</div>
+            {photoFlags(p, p.work_date).map((f) => <div key={f} className="text-[11px] leading-tight text-rose-700 font-medium">⚠ {f}</div>)}</a>)}
         </div>}
       </section>
     </div>

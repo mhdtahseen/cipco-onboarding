@@ -17,7 +17,7 @@ import { addDays, dayLabel, istToday, weekStart } from "@/lib/progress";
 type View = "all" | "day" | "week";
 
 export default function ProgressPage() {
-  const { role, admin } = useRole(); const perms = usePerms();
+  const { role, admin, staff } = useRole(); const perms = usePerms();
   const today = istToday();
   const [projects, setProjects] = useState<Project[] | null>(null); const [err, setErr] = useState(""); const [missing, setMissing] = useState(false);
   const [view, setView] = useState<View>("all"); const [pid, setPid] = useState(""); const [date, setDate] = useState(today);
@@ -73,7 +73,9 @@ export default function ProgressPage() {
         </div>
         <ErrorBoundary key={`${view}-${pid}`} label="Progress">
           {view === "all" && <ProgressOverview projects={projects} date={date} today={today} open={(p) => openDay(p)} />}
-          {view === "day" && project && <ProgressDay key={`${pid}-${date}`} projectId={pid} projectName={project.name} date={date} today={today} setDate={setDate} canWrite={canWrite} canReview={canReview} admin={admin} />}
+          {view === "day" && project && <ProgressDay key={`${pid}-${date}`} projectId={pid} projectName={project.name} date={date} today={today} setDate={setDate} canWrite={canWrite} canReview={canReview} admin={admin}
+            pin={{ site_lat: project.site_lat ?? null, site_lng: project.site_lng ?? null, site_radius_m: project.site_radius_m ?? 500 }} canPin={staff}
+            onPinSaved={(p) => setProjects((ps) => ps && ps.map((x) => (x.id === pid ? { ...x, ...p } : x)))} />}
           {view === "week" && project && <ProgressWeek projectId={pid} projectName={project.name} start={ws} today={today} openDay={(d) => openDay(pid, d)} />}
           {view !== "all" && !project && <p className="card text-sm text-slate-500">No projects.</p>}
         </ErrorBoundary>

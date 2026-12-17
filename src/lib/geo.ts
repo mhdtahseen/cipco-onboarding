@@ -50,6 +50,17 @@ async function currentFix(): Promise<Fix> {
   const fix = await inflight; cache = { fix, at: Date.now() }; return fix;
 }
 
+/** For a progress report photo (2026-12-progress-geo.sql): a fresh position (at most 30 seconds old), started when "Take photo" is pressed so it is ready when the
+ *  photo comes back. Unlike the quiet tagging above, this may bring up the phone's location question: the Site Engineer is asked to place the photo. */
+export type PhotoFix = Fix;
+export function photoFix(): Promise<PhotoFix> {
+  if (!geoSupported()) return Promise.resolve(none("unsupported"));
+  return new Promise((resolve) => navigator.geolocation.getCurrentPosition(
+    (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, status: "ok", at: new Date(pos.timestamp).toISOString() }),
+    (err) => resolve(none(err.code === 1 ? "denied" : err.code === 3 ? "timeout" : "unavailable")),
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }));
+}
+
 /** Call after an entry has been saved. Fire and forget. */
 export function trackEntry(role: string | null | undefined, projectId: string, date: string, action: GeoAction, subject?: string | null) {
   if (!isTagged(role)) return;

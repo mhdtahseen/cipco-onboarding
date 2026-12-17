@@ -45,7 +45,7 @@ inventory and currency) is in git history before this change.
 
 What it shows today: whether the report comes in on time and whether the site is active. To judge whether the team and the Site Engineer are performing:
 
-- [ ] **Photo proof**: read the time and location from each photo before compressing (they are dropped now); flag photos not taken that day or not at the site; optionally camera only (no gallery)
+- [x] **Photo proof** (built 2026-12-18, migration `2026-12-progress-geo.sql` run): camera only; position and time stamped on the picture and saved; site pin per project (Admin / Operations, map, "I'm at the site" or a Google Maps link); flagged if not taken that day, more than 500 m from the pin, or no location
 - [ ] **Plan against actual**: the next day's report shows yesterday's "tomorrow's plan" and asks done / partly / not done with a reason
 - [ ] **Targets and productivity**: weekly target per work-order item; output per person-day; make quantity in the item's unit the default (% and free text cannot be added up)
 - [ ] **Reported against certified**: per item, the total reported versus what the client certified on the bills (over-reporting or rejected work)
