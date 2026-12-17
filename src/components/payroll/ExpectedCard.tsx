@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { creditWindow, expectedLine, fundsNeeded, monthEnd, monthName, statDue, type Adjustment, type Expected } from "@/lib/payroll";
-import { fetchPayroll, owedFrom, type PayData } from "@/lib/payrollData";
+import { fetchPayroll, otFor, owedFrom, type PayData } from "@/lib/payrollData";
 
 // "Expected for <this month>": what this month's salaries will come to, at any time, with or without a payroll run, so the money can be kept ready.
 // Always the current month and every active project (the share of one project is in the small print, or only that project when `only` is set).
@@ -36,7 +36,7 @@ export function useExpectedSalary(today: string, enabled = true): SalarySets {
 export function salaryView(sets: { p: Proj; d: PayData }[], ym: string, today: string) {
   return sets.map(({ p, d }) => {
     const approved = d.run?.status === "approved";
-    const rows: Row[] = approved ? [] : d.emps.map((e) => ({ pid: p.id, e, r: expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], today, d.leave?.[e.id] ?? {}) }));
+    const rows: Row[] = approved ? [] : d.emps.map((e) => ({ pid: p.id, e, r: expectedLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], owedFrom(d, e.id), d.revArr[e.id] ?? [], today, d.leave?.[e.id] ?? {}, otFor(d, e.id)) }));
     const lines = approved ? d.lines : rows.filter((x) => x.r.line).map((x) => x.r.line!);
     return { p, d, approved, rows, money: fundsNeeded(lines) };
   });

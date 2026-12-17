@@ -111,7 +111,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   // leave: the absent days leave paid show L / ½L on the register (empty before 2026-12-leave.sql)
   const leave: Record<string, number> = {};
   if (windowFrom && windowTo) for (const c of chunks(ids)) { const { data, error } = await sb.rpc("leave_days", { p_employees: c, p_from: windowFrom, p_to: windowTo });
-    if (!error) ((data || []) as { employee_id: string; on_date: string; covered: number }[]).forEach((r) => { if (Number(r.covered) > 0) leave[`${r.employee_id}|${r.on_date}`] = Number(r.covered); }); }
+    if (!error) ((data || []) as { employee_id: string; on_date: string; covered: number; co?: number }[]).forEach((r) => { if (Number(r.covered) > 0) leave[`${r.employee_id}|${r.on_date}`] = Number(r.co ?? 0) > 0 ? -Number(r.covered) : Number(r.covered); }); }   // negative: comp-off
   // who left in these months: their exit (or the last working day on their record), with the full and final settlement letter when one was issued
   const exits: Exit[] = [];
   for (const c of chunks(ids)) { const { data } = await sb.from("employee_exits").select("*").in("employee_id", c).neq("status", "cancelled"); exits.push(...((data || []) as Exit[])); }

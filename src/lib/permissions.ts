@@ -36,7 +36,7 @@ export const SECTIONS = ["People", "Operations", "Sales", "Templates", "Admin"] 
 export const MODULES: Module[] = [
   { key: "employees", label: "Employees", section: "People" },
   { key: "joiners", label: "New joiners", section: "People", note: "Supervisors and Site Engineers add people joining their site (Create) and share the self-fill link. Approving stays Admin-only whatever the level." },
-  { key: "payroll", label: "Payroll", section: "People", tabs: [{ key: "run", label: "Run" }, { key: "pay", label: "Pay" }, { key: "slips", label: "Salary slips" }, { key: "statutory", label: "PF / ESI" }, { key: "advances", label: "Advances" }], note: "Approving, reopening and paying out a payroll run stay Admin-only whatever the level." },
+  { key: "payroll", label: "Payroll", section: "People", tabs: [{ key: "run", label: "Run" }, { key: "pay", label: "Pay" }, { key: "slips", label: "Salary slips" }, { key: "statutory", label: "PF / ESI" }, { key: "advances", label: "Advances" }, { key: "overtime", label: "Overtime" }], note: "Approving, reopening and paying out a payroll run stay Admin-only whatever the level." },
   { key: "attendance", label: "Attendance", section: "People" },
   { key: "projects", label: "Projects", section: "Operations", note: "Project expenses are under Expenses." },
   { key: "sites", label: "Sites today", section: "Operations" },

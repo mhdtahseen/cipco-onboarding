@@ -6,7 +6,7 @@ const id = (n) => `'00000000-0000-0000-0000-0000000000${n}'`;
 const A = id("e1"), J1 = id("e2"), J2 = id("e3"), J3 = id("e4"), X = id("e5"), D = id("e6"), Y = id("e7");
 const t = await setup(`
 create table projects (id uuid primary key, name text); insert into projects values (${P}, 'JSL');
-create table employees (id uuid primary key, full_name text, project_id uuid, join_date date, left_on date, salary jsonb);
+create table employees (id uuid primary key, full_name text, project_id uuid, join_date date, left_on date, salary jsonb, emp_no text, week_off text);
 create table salary_history (id uuid primary key default gen_random_uuid(), employee_id uuid, effective_from date, salary jsonb, created_at timestamptz default now(), superseded_at timestamptz);
 create table attendance (employee_id uuid, project_id uuid, work_date date, status text, primary key (employee_id, work_date));
 create table holidays (id uuid primary key default gen_random_uuid(), on_date date, name text, project_id uuid);
@@ -27,7 +27,11 @@ insert into attendance values (${A}, ${P}, '2026-12-08', 'absent'), (${A}, ${P},
   (${A}, ${P}, '2027-01-26', 'half');
 insert into holidays (on_date, name) values ('2027-01-26', 'Republic Day');`);
 const { db, ok, err, one, all, as } = t;
+await db.exec(`create function public.can_attend(p_project uuid) returns boolean language sql stable as $$ select public.is_staff() $$;
+create function public.notif_audience(p_who text, p_module text default null, p_project uuid default null, p_min int default 1) returns setof uuid language sql as $$ select null::uuid where false $$;
+create function public.notify(p_users uuid[], p_category text, p_title text, p_body text, p_url text, p_project uuid default null, p_dedupe text default null, p_urgent boolean default false) returns int language sql as $$ select 0 $$;`);
 await t.run("2026-12-leave");
+await t.run("2026-12-overtime"); await t.run("2026-12-compoff");   // the leave rules must hold with comp-off in the calculation too
 await as("admin");
 const bal = async (e, d) => Number((await one(`select balance from leave_balances(array[${e}]::uuid[], '${d}')`)).balance);
 const day = async (e, d) => { const r = await one(`select covered, lop from leave_days(array[${e}]::uuid[], '${d}', '${d}')`); return r ? [Number(r.covered), Number(r.lop)] : [0, 0]; };

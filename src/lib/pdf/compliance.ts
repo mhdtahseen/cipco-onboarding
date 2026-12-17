@@ -114,6 +114,27 @@ export function form1Spec(x: PackData) {
 export async function form1(doc: PDFDocument, f: Fonts, x: PackData) {
   const h = heads(x); const { cols, rows } = form1Spec(x);
   await table(doc, f, { size: A3L, title: "FORM-I", rule: "(See Rule 17 and 42(1), (2) and (3))", sub: `Register of Wages, Overtime, Fine, Deduction for Damage and Loss · ${periodLabel(x.months)}`, meta: [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner]], cols, rows, font: 6.2, empty: "No approved payroll for these months." });
+  await overtimeTable(doc, f, x);
+}
+
+// ---------- 3a. Overtime register (after Form I, only when there was overtime): from the approved payroll lines (2026-12-overtime.sql) ----------
+export async function overtimeTable(doc: PDFDocument, f: Fonts, x: PackData) {
+  type O = { date: string; kind: "holiday" | "offday" | "hours"; qty: number; rate: number; amount: number };
+  const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
+  const rows: string[][] = [];
+  for (const l of [...x.lines].sort((a, b) => a.pay_month.localeCompare(b.pay_month) || (srOf[a.employee_id] ?? 999) - (srOf[b.employee_id] ?? 999))) {
+    const s = (l.snapshot ?? {}) as Record<string, any>; const ot = (s.ot ?? []) as O[];
+    for (const o of ot) rows.push([String(srOf[l.employee_id] ?? ""), s.name ?? "", s.designation ?? "", fmtDateDMY(o.date),
+      o.kind === "hours" ? "Extended hours" : o.kind === "holiday" ? "Holiday worked" : "Weekly off worked",
+      o.kind === "hours" ? `${o.qty} h` : `${o.qty} day`, `${o.rate.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${o.kind === "hours" ? " /h" : " /day"}`,
+      o.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 }), monthLabel(l.pay_month.slice(0, 7))]);
+  }
+  if (!rows.length) return;
+  const h = heads(x);
+  await table(doc, f, { size: A3L, title: "REGISTER OF OVERTIME", sub: `Overtime paid · ${periodLabel(x.months)}`, meta: [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner]],
+    cols: [{ h: "Sr. No.", w: 2.2, align: "center" }, { h: "Name", w: 9 }, { h: "Designation", w: 6 }, { h: "Date", w: 4, align: "center" }, { h: "Overtime", w: 6 }, { h: "Hours / days", w: 4, align: "center" },
+      { h: "Normal rate (₹)", w: 5, align: "right" }, { h: "Overtime earnings (₹)", w: 5, align: "right" }, { h: "Paid with", w: 5 }],
+    rows, font: 7, foot: "Holiday and weekly off worked: paid in total twice the day's wage (the extra shown). Extended hours: twice the hourly rate (the day ÷ 8). A day: monthly gross ÷ 30 (daily wage: the daily rate)." });
 }
 
 // ---------- 4. Salary payments (before the uploaded bank proof) ----------
@@ -157,13 +178,13 @@ export async function attendanceTable(doc: PDFDocument, f: Fonts, x: PackData) {
     const end = monthEndOf(m); const n = Number(end.slice(8, 10)); const dates = Array.from({ length: n }, (_, i) => `${m.slice(0, 8)}${String(i + 1).padStart(2, "0")}`);
     const who = x.people.filter((e) => dates.some((dt) => mark[`${e.id}|${dt}`]) || x.lines.some((l) => l.pay_month === m && l.employee_id === e.id));
     const rows: Cell[][] = who.map((e) => {
-      const cells = dates.map((dt) => { if ((e.join_date && dt < e.join_date) || (e.left_on && dt > e.left_on)) return ate.has(`${e.id}|${dt}`) ? "M" : "–"; const s = mark[`${e.id}|${dt}`]; const lv = x.leave?.[`${e.id}|${dt}`] ?? 0; if (s === "absent" && lv > 0) return lv >= 1 ? "L" : "½L"; if (s) return CODE[s] ?? ""; return e.week_off && DAYN[new Date(dt + "T00:00:00Z").getUTCDay()] === e.week_off ? "WO" : hol.has(dt) ? "H" : ""; });
+      const cells = dates.map((dt) => { if ((e.join_date && dt < e.join_date) || (e.left_on && dt > e.left_on)) return ate.has(`${e.id}|${dt}`) ? "M" : "–"; const s = mark[`${e.id}|${dt}`]; const lv = x.leave?.[`${e.id}|${dt}`] ?? 0; if (s === "absent" && lv < 0) return "CO"; if (s === "absent" && lv > 0) return lv >= 1 ? "L" : "½L"; if (s) return CODE[s] ?? ""; return e.week_off && DAYN[new Date(dt + "T00:00:00Z").getUTCDay()] === e.week_off ? "WO" : hol.has(dt) ? "H" : ""; });
       const cnt = (c: string) => cells.filter((v) => v === c).length; const line = x.lines.find((l) => l.pay_month === m && l.employee_id === e.id);
-      return [String(srOf[e.id]), e.full_name, e.designation ?? "", ...cells, String(cnt("P")), String(cnt("½")), String(cnt("A") + cnt("½L") * 0.5), String(cnt("L") + cnt("½L") * 0.5), String(cnt("WO")), line ? days(line.paid_days) : ""];
+      return [String(srOf[e.id]), e.full_name, e.designation ?? "", ...cells, String(cnt("P")), String(cnt("½")), String(cnt("A") + cnt("½L") * 0.5), String(cnt("L") + cnt("½L") * 0.5 + cnt("CO")), String(cnt("WO")), line ? days(line.paid_days) : ""];
     });
     await table(doc, f, { size: A3L, title: "ATTENDANCE REGISTER", sub: monthLabel(m), meta: [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner], ["Name Of Employer", h.employer]], numbers: false, font: 6.4,
-      cols: [{ h: "Sr. No.", w: 2.2, align: "center" }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, ...dates.map((dt) => ({ h: `${Number(dt.slice(8))} ${DAYN[new Date(dt + "T00:00:00Z").getUTCDay()].slice(0, 2)}`, w: 1.55, align: "center" as const })), { h: "P", w: 1.7, align: "center" }, { h: "½", w: 1.7, align: "center" }, { h: "A", w: 1.7, align: "center" }, { h: "L", w: 1.7, align: "center" }, { h: "WO", w: 1.9, align: "center" }, { h: "Paid days", w: 2.6, align: "center" }],
-      rows, foot: "P present · ½ half day · A absent · L leave (paid) · ½L half leave, half absent · WO weekly off · H holiday · M on site, meals only (before joining or after the last working day; not on duty, not paid) · – before joining or after leaving · blank: not marked." });
+      cols: [{ h: "Sr. No.", w: 2.2, align: "center" }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, ...dates.map((dt) => ({ h: `${Number(dt.slice(8))} ${DAYN[new Date(dt + "T00:00:00Z").getUTCDay()].slice(0, 2)}`, w: 1.55, align: "center" as const })), { h: "P", w: 1.7, align: "center" }, { h: "½", w: 1.7, align: "center" }, { h: "A", w: 1.7, align: "center" }, { h: "L / CO", w: 2.2, align: "center" }, { h: "WO", w: 1.9, align: "center" }, { h: "Paid days", w: 2.6, align: "center" }],
+      rows, foot: "P present · ½ half day · A absent · L leave (paid) · ½L half leave, half absent · CO comp-off (paid) · WO weekly off · H holiday · M on site, meals only (before joining or after the last working day; not on duty, not paid) · – before joining or after leaving · blank: not marked." });
   }
 }
 

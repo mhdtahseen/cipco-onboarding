@@ -13,16 +13,17 @@ import ExpectedCard from "@/components/payroll/ExpectedCard";
 import SlipsTab from "@/components/payroll/SlipsTab";
 import StatutoryTab from "@/components/payroll/StatutoryTab";
 import AdvancesTab from "@/components/payroll/AdvancesTab";
+import OvertimeTab from "@/components/payroll/OvertimeTab";
 import { PageLoader } from "@/components/Loader";
 
-type Tab = "run" | "pay" | "slips" | "statutory" | "advances";
-const TABS: readonly (readonly [Tab, string])[] = [["run", "Payroll run"], ["pay", "Pay"], ["slips", "Salary slips"], ["statutory", "Statutory"], ["advances", "Advances"]];
+type Tab = "run" | "pay" | "slips" | "statutory" | "advances" | "overtime";
+const TABS: readonly (readonly [Tab, string])[] = [["run", "Payroll run"], ["pay", "Pay"], ["slips", "Salary slips"], ["statutory", "Statutory"], ["advances", "Advances"], ["overtime", "Overtime"]];
 
 // Admin: monthly payroll for a project. Calendar-month pay, calculated on the last day of the month, credited 1st to 4th of the next month.
 // Joined on or before the 20th: paid for the month. Joined after the 20th: paid in the next run (the full month plus the days from joining).
 export default function Payroll() {
   const today = istToday();
-  const [projects, setProjects] = useState<Project[]>([]); const [pid, setPid] = useState(""); const [tab, setTab] = useState<Tab>("run"); const { tabs: shownTabs } = useAllowedTabs("payroll", TABS, tab, setTab);
+  const [projects, setProjects] = useState<Project[]>([]); const [pid, setPid] = useState(""); const [tab, setTab] = useState<Tab>("run"); useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (t && TABS.some(([k]) => k === t)) setTab(t as Tab); }, []); const { tabs: shownTabs } = useAllowedTabs("payroll", TABS, tab, setTab);
   // default month: the month whose last day has come (or is today); in the first days of a month, the month just ended
   const [ym, setYm] = useState(() => { const t = istToday(); const last = new Date(Number(t.slice(0, 4)), Number(t.slice(5, 7)), 0).getDate(); return Number(t.slice(8)) >= last ? t.slice(0, 7) : addMonth(t.slice(0, 7), -1); });
   useEffect(() => { (async () => { const { data } = await supabase().from("projects").select("*").eq("status", "active").order("name"); const pl = (data || []) as Project[]; setProjects(pl); setPid((c) => c || pl[0]?.id || ""); })(); }, []);
@@ -44,6 +45,7 @@ export default function Payroll() {
         {tab === "slips" && <SlipsTab P={P} ym={ym} projectName={proj?.name ?? ""} />}
         {tab === "statutory" && <StatutoryTab P={P} pid={pid} ym={ym} today={today} />}
         {tab === "advances" && <AdvancesTab P={P} pid={pid} today={today} />}
+        {tab === "overtime" && <OvertimeTab P={P} pid={pid} ym={ym} today={today} />}
       </div>}
     </div>
   );

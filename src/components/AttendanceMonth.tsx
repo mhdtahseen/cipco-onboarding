@@ -9,8 +9,9 @@ const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "Ju
 const VDOT = ["bg-blue-600", "bg-orange-500", "bg-violet-600", "bg-teal-600", "bg-pink-600"];   // one colour per vendor, same order as the daily sheet
 const CELL: Record<Status, string> = { present: "bg-green-100 text-green-800", absent: "bg-red-100 text-red-800", half: "bg-amber-100 text-amber-800", off: "bg-slate-100 text-slate-500", holiday: "bg-sky-100 text-sky-800" };
 // leave (2026-12-leave.sql): an absence covered by leave shows L (½L when half of it is), in its own colour; a half-day whose other half is leave keeps ½
-const cellOf = (st: Status, cov: number) => (st === "absent" && cov > 0 ? "bg-indigo-100 text-indigo-800" : CELL[st]);
-const shortOf = (st: Status, cov: number) => (st === "absent" && cov >= 1 ? "L" : st === "absent" && cov > 0 ? "½L" : STATUS_SHORT[st]);
+// comp-off (2026-12-compoff.sql): an absence covered by comp-off shows CO. cov < 0 marks comp-off (the value is -cover)
+const cellOf = (st: Status, cov: number) => (st === "absent" && cov < 0 ? "bg-teal-100 text-teal-800" : st === "absent" && cov > 0 ? "bg-indigo-100 text-indigo-800" : CELL[st]);
+const shortOf = (st: Status, cov: number) => (st === "absent" && cov < 0 ? "CO" : st === "absent" && cov >= 1 ? "L" : st === "absent" && cov > 0 ? "½L" : STATUS_SHORT[st]);
 
 // Days the person was not on duty (before joining, after the last working day): greyed out with a dash, so a person who left mid-month reads clearly.
 const OFF_CELL = "bg-slate-200/70 text-slate-400";
@@ -67,7 +68,7 @@ export default function AttendanceMonth({ projectId, projectName, vendors, rates
     const hq = await sb.from("holidays").select("id, on_date, name, project_id").gte("on_date", first).lte("on_date", last);   // empty before 2026-12-holidays.sql is run
     setHolidays(hq.error ? [] : ((hq.data || []) as Holiday[]));
     const ids = ((ppl || []) as Person[]).map((x) => x.employee_id); const lq = ids.length ? await sb.rpc("leave_days", { p_employees: ids, p_from: first, p_to: last }) : null;
-    const m: Record<string, Record<string, number>> = {}; ((lq && !lq.error ? lq.data : []) || []).forEach((r: { employee_id: string; on_date: string; covered: number }) => { if (Number(r.covered) > 0) (m[r.employee_id] ??= {})[r.on_date] = Number(r.covered); }); setLv(m);
+    const m: Record<string, Record<string, number>> = {}; ((lq && !lq.error ? lq.data : []) || []).forEach((r: { employee_id: string; on_date: string; covered: number; co?: number }) => { if (Number(r.covered) > 0) (m[r.employee_id] ??= {})[r.on_date] = Number(r.co ?? 0) > 0 ? -Number(r.covered) : Number(r.covered); }); setLv(m);
     setRows(all); setLoading(false);
   })(); }, [projectId, month]);
   const [lv, setLv] = useState<Record<string, Record<string, number>>>({});
@@ -130,7 +131,7 @@ export default function AttendanceMonth({ projectId, projectName, vendors, rates
               {days.map((d) => { const r = calc.byPerson[x.p.employee_id]?.[d]; const off = offDutyDay(x.p, d); const st = d < (x.p.join_date ?? "") ? null : effectiveStatus(x.p, d, r, hols[d]); return <td key={d} className="p-0.5 text-center"><span title={off ? offTitle(x.p, d) : r ? [vName(r.breakfast_vendor_id), vName(r.lunch_vendor_id), vName(r.dinner_vendor_id)].filter(Boolean).join(" / ") : ""} className={`inline-block w-6 rounded py-0.5 ${off ? OFF_CELL : st ? cellOf(st, lv[x.p.employee_id]?.[d] ?? 0) : d > istToday() ? "" : "text-slate-300"}`}>{off ? "–" : st ? shortOf(st, lv[x.p.employee_id]?.[d] ?? 0) : d > istToday() ? "" : "·"}</span></td>; })}
               <td className="p-2 text-center font-semibold">{x.worked}</td><td className="p-2 text-center">{x.absent}</td>{x.meals.map((n, i) => <td key={i} className="p-2 text-center">{n}</td>)}</tr>)}</tbody></table>
         </div>
-        <p className="text-xs text-slate-400">P present · A absent · ½ half-day · W weekly off · L leave (½L half leave, half LOP) · H holiday{Object.keys(hols).length ? ` (${Object.entries(hols).sort().map(([d, n]) => `${+d.slice(8)} ${n}`).join(", ")})` : ""} · · not marked · – not on duty (before joining or after leaving). Days = present + ½ per half-day. B / L / D = breakfasts, lunches, dinners taken.</p>
+        <p className="text-xs text-slate-400">P present · A absent · ½ half-day · W weekly off · L leave (½L half leave, half LOP) · CO comp-off · H holiday{Object.keys(hols).length ? ` (${Object.entries(hols).sort().map(([d, n]) => `${+d.slice(8)} ${n}`).join(", ")})` : ""} · · not marked · – not on duty (before joining or after leaving). Days = present + ½ per half-day. B / L / D = breakfasts, lunches, dinners taken.</p>
         <div className="card space-y-2"><h3 className="font-semibold">Meals by vendor</h3>
           {calc.vend.length ? <div className="overflow-x-auto"><table className="text-sm w-full"><thead className="text-left text-slate-500"><tr><th className="py-1">Vendor</th>{MEALS.map((m) => <th key={m.key} className="text-right">{m.label}</th>)}<th className="text-right">Cost</th></tr></thead>
             <tbody>{calc.vend.map((x) => <tr key={x.v.id} className="border-t border-slate-100"><td className="py-1.5 font-medium">{x.v.name}</td>{x.counts.map((n, i) => <td key={i} className="text-right">{n}</td>)}<td className="text-right font-medium">{x.cost ? `₹${inr(x.cost)}` : "—"}</td></tr>)}

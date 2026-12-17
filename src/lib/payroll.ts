@@ -64,6 +64,11 @@ export function arrearsWindow(e: Pick<PayEmp, "join_date" | "left_on">, ym: stri
 export type Counts = { days: number; present: number; half: number; absent: number; off: number; holiday: number; leave: number; unmarked: string[]; status: Record<string, DayStatus>; cover: Record<string, number> };
 /** Leave per day for one person: the part of the day leave covers (leave_days) */
 export type LeaveCover = Record<string, number>;
+/** Overtime (2026-12-overtime.sql): the Admin's settings, the project's holidays, the weekly offs the Admin decided to pay as OT, approved extended hours */
+export type OtPolicy = { holiday_pay: boolean; multiplier: number; day_divisor: number; hour_divisor: number };
+export type OtInput = { policy: OtPolicy; holidays: Set<string>; offdayOt: Set<string>; hours: Record<string, number> };
+export type OtRow = { date: string; kind: "holiday" | "offday" | "hours"; qty: number; rate: number; amount: number };
+export const OT_DEFAULT: OtPolicy = { holiday_pay: true, multiplier: 2, day_divisor: 30, hour_divisor: 8 };
 export function countWindow(from: string, to: string, att: Record<string, DayStatus>, weekOff: string | null, leave: LeaveCover = {}): Counts {
   const c: Counts = { days: 0, present: 0, half: 0, absent: 0, off: 0, holiday: 0, leave: 0, unmarked: [], status: {}, cover: {} };
   for (const d of eachDay(from, to)) {
@@ -90,7 +95,7 @@ function wagePart(e: PayEmp, revs: Revision[], ym: string, from: string, to: str
   for (const s of segs) {
     const cfg = { ...DEFAULT_CFG, ...(s.cfg || {}) } as SalaryCfg; const calc = calcSalary(cfg, e.gender); if (!calc) return { blockers: [`${e.full_name}: no salary set`] };
     cfgLast = cfg; calcLast = calc; kind = cfg.basis === "daily" ? "daily" : "salaried";
-    if (kind === "daily") { const rate = Number(cfg.amount); let w = 0; for (const d of s.dates) { const st = counts.status[d]; w += st === "present" || st === "holiday" ? 1 : st === "half" ? 0.5 : 0; } paid += w; gross += rate * w; basic += rate * w; perDay = rate; }
+    if (kind === "daily") { const rate = Number(cfg.amount); let w = 0; for (const d of s.dates) { const st = counts.status[d]; w += st === "present" || st === "holiday" ? 1 : st === "half" ? 0.5 + (counts.cover[d] || 0) : st === "absent" ? counts.cover[d] || 0 : 0; } paid += w; gross += rate * w; basic += rate * w; perDay = rate; }
     else { const m = calc.monthly; let pd = 0, lp = 0; for (const d of s.dates) { const st = counts.status[d]; if (st === "present" || st === "holiday" || (st === "off" && !offAsLop)) pd += 1;   // offAsLop: this person's off days (a marked Off and the weekly off) are unpaid this month, chosen on the payroll run
            else if (st === "half") { const cv = counts.cover[d] || 0; pd += 0.5 + cv; lp += 0.5 - cv; } else if (st === "absent") { const cv = counts.cover[d] || 0; pd += cv; lp += 1 - cv; } else lp += 1; } paid += pd; lop += lp; const ratio = pd / n; gross += m.gross * ratio; basic += m.basic * ratio; hra += m.hra * ratio; perDay = m.gross / n; }
   }
@@ -140,7 +145,7 @@ export type LineResult = {
 };
 
 /** Work out one person's pay for the month `ym` from their attendance, salary and adjustments. */
-export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus>, revs: Revision[], adjs: Adjustment[], advances: OwedAdvance[], revArr: RevArrear[] = [], leave: LeaveCover = {}, leaveBalance: number | null = null): LineResult {
+export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus>, revs: Revision[], adjs: Adjustment[], advances: OwedAdvance[], revArr: RevArrear[] = [], leave: LeaveCover = {}, leaveBalance: number | null = null, ot: OtInput | null = null): LineResult {
   const tr = treatment(e, ym); const out: LineResult = { treatment: tr, blockers: [], warnings: [], flags: [] };
   if (tr === "no_joining_date") { out.blockers.push(`${e.full_name}: no joining date`); return out; }
   if (tr !== "in_run") return out;
@@ -175,6 +180,29 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   // a revision that took PF / ESI off an earlier month: what was deducted then comes back to the person (never a negative deduction)
   if (pf < 0) { if (kind !== "daily") { items.push({ kind: "earning", label: "PF deducted earlier, refunded (revision)", amount: -pf }); earnings += -pf; } pf = 0; }
   if (esi < 0) { if (kind !== "daily") { items.push({ kind: "earning", label: "ESI deducted earlier, refunded (revision)", amount: -esi }); earnings += -esi; } esi = 0; }
+  // overtime: a holiday or a weekly off (decided as OT) worked is paid up to multiplier × the day in total, extended hours at multiplier × the hour.
+  // A day = monthly gross ÷ day_divisor (salaried) or the daily rate; an hour = the day ÷ hour_divisor. Not PF wages; ESI is due on it.
+  const otRows: OtRow[] = [];
+  if (ot) {
+    const pol = ot.policy; const dayRate = (d: string) => { const c = { ...DEFAULT_CFG, ...(cfgOn(e, revs, d) || {}) } as SalaryCfg; if (c.basis === "daily") return Number(c.amount) || 0; return (calcSalary(c, e.gender)?.monthly.gross ?? 0) / pol.day_divisor; };
+    const days = { ...(aCounts?.status ?? {}), ...counts.status };
+    for (const [d, st] of Object.entries(days).sort()) {
+      if (st !== "present" && st !== "half") continue; const part = st === "half" ? 0.5 : 1; const rate = dayRate(d); const extra = Math.max(0, pol.multiplier - 1);
+      const wo = !!e.week_off && dowOf(d) === e.week_off;
+      if (wo && ot.offdayOt.has(d)) otRows.push({ date: d, kind: "offday", qty: part, rate, amount: R(rate * extra * part) });
+      else if (!wo && pol.holiday_pay && ot.holidays.has(d)) otRows.push({ date: d, kind: "holiday", qty: part, rate, amount: R(rate * extra * part) });
+      const h = st === "present" ? Number(ot.hours[d] || 0) : 0;
+      if (h > 0) { const hr = rate / pol.hour_divisor; otRows.push({ date: d, kind: "hours", qty: h, rate: Math.round(hr * 100) / 100, amount: R(hr * pol.multiplier * h) }); }
+    }
+    const dd = (iso: string) => fmtShort(iso); const grp = (k: OtRow["kind"]) => otRows.filter((x) => x.kind === k);
+    const add = (label: string, rows: OtRow[]) => { const amt = rows.reduce((t, x) => t + x.amount, 0); if (amt > 0) { items.push({ kind: "earning", label, amount: amt }); earnings += amt; } };
+    const hd = grp("holiday"), od = grp("offday"), hh = grp("hours"); const qty = (rs: OtRow[]) => rs.reduce((t, x) => t + x.qty, 0);
+    add(`Overtime: holiday worked (${hd.map((x) => dd(x.date) + (x.qty < 1 ? " ½" : "")).join(", ")})`, hd);
+    add(`Overtime: weekly off worked (${od.map((x) => dd(x.date) + (x.qty < 1 ? " ½" : "")).join(", ")})`, od);
+    add(`Overtime: extended hours (${qty(hh)} h)`, hh);
+    const otPay = otRows.reduce((t, x) => t + x.amount, 0);
+    if (otPay > 0) { if (esi > 0) esi += Math.ceil(otPay * ESI_EE); if (erESI > 0) erESI += Math.ceil(otPay * ESI_ER); }
+  }
   erPF = Math.max(0, erPF); erAdmin = Math.max(0, erAdmin); erESI = Math.max(0, erESI);
   // Professional Tax is on the month's earnings (Maharashtra slab, ₹300 in February; an override on the salary is a fixed monthly amount)
   const monthGross = part.gross; let pt = cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "" ? Number(cfg.pt_monthly) : ptSlab(monthGross, e.gender); if (monthGross <= 0) pt = 0; if (pt === 200 && wm.endsWith("-02") && !(cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "")) pt = 300;
@@ -200,7 +228,7 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   const waivedDays = kind === "salaried" ? Math.min(waived, part.lop) : 0;
   if (kind === "salaried" && waived > part.lop) out.warnings.push(`${e.full_name}: ${waived} LOP days waived but only ${part.lop} were lost, so the waiver pays for ${waived - part.lop} extra`);
   out.line = { kind, days_in_month: part.n, paid_days: part.paid + waivedDays, lop_days: part.lop - waivedDays, gross, deductions, net, pf_emp: pf, pf_er: erPF, pf_admin: erAdmin, esi_emp: esi, esi_er: erESI, pt, er_total: erPF + erAdmin + erESI + (kind === "daily" ? esi : 0), pay_mode: mode, items,
-    snapshot: { name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, final_for: final ? wm : null, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday, leave: counts.leave }, leave_balance: leaveBalance, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
+    snapshot: { name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, final_for: final ? wm : null, ot: otRows, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday, leave: counts.leave }, leave_balance: leaveBalance, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
   return out;
 }
 
@@ -212,7 +240,7 @@ export type Expected = LineResult & { marked: number; assumedAhead: number; assu
  * this month's adjustments, advance recoveries and revision arrears ticked on the run, exactly as computeLine does.
  * assumedAhead: days after `today` taken as present; assumedGap: days up to today that nobody marked, also taken as present.
  */
-export function expectedLine(e: PayEmp, ym: string, att: Record<string, DayStatus>, revs: Revision[], adjs: Adjustment[], advances: OwedAdvance[], revArr: RevArrear[], today: string, leave: LeaveCover = {}): Expected {
+export function expectedLine(e: PayEmp, ym: string, att: Record<string, DayStatus>, revs: Revision[], adjs: Adjustment[], advances: OwedAdvance[], revArr: RevArrear[], today: string, leave: LeaveCover = {}, ot: OtInput | null = null): Expected {
   const tr = treatment(e, ym); const wm = tr === "in_run" && finalOnly(e, ym) ? ymOf(e.left_on!) : ym; const aw = tr === "in_run" ? arrearsWindow(e, wm) : null;
   const from0 = e.join_date && e.join_date > monthStart(wm) ? e.join_date : monthStart(wm); const from = aw ? aw.from : from0;
   const to = e.left_on && e.left_on < monthEnd(wm) ? e.left_on : monthEnd(wm);
@@ -223,7 +251,7 @@ export function expectedLine(e: PayEmp, ym: string, att: Record<string, DayStatu
     if (e.week_off && dowOf(d) === e.week_off) continue;   // the weekly off stays off
     filled[d] = "present"; if (d > today) ahead++; else gap++;
   }
-  const r = computeLine(e, ym, filled, revs, adjs, advances, revArr, leave);
+  const r = computeLine(e, ym, filled, revs, adjs, advances, revArr, leave, null, ot);
   return { ...r, marked, assumedAhead: ahead, assumedGap: gap, window: tr === "in_run" ? { from, to } : null };
 }
 /** What a set of lines needs in cash: net pay to transfer, PF and ESI to deposit (both shares; a daily-wage worker's ESI is all the company's), Professional Tax. */
