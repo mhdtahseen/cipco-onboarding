@@ -3,7 +3,7 @@
 // Pure data + helpers (no React), so the server-side route guard can import it too.
 import { apiModuleOf, levelRank, levelIn, openLevel, type Matrix } from "./permissions";
 export type NavRole = "admin" | "staff" | "site_engineer" | "supervisor" | "attendance" | "viewer";   // "attendance" = the old name for Supervisor, kept so the app still works before the migration renames it
-export type IconName = "chart" | "users" | "user-check" | "user-plus" | "crane" | "calculator" | "book" | "mail" | "quote" | "gear" | "user-cog" | "building" | "truck" | "utensils" | "bed" | "wallet" | "pin" | "wheelbarrow" | "box" | "rupee-down" | "receipt" | "clipboard-list" | "hard-hat" | "wrench" | "key" | "file" | "letter";
+export type IconName = "chart" | "users" | "user-check" | "user-plus" | "crane" | "calculator" | "book" | "mail" | "quote" | "gear" | "user-cog" | "building" | "truck" | "utensils" | "bed" | "wallet" | "pin" | "wheelbarrow" | "box" | "rupee-down" | "receipt" | "clipboard-list" | "hard-hat" | "wrench" | "key" | "file" | "letter" | "progress";
 export type NavItem = {
   href: string;            // where the link goes
   label: string;
@@ -14,7 +14,12 @@ export type NavItem = {
   adminMenu?: false;       // kept off the Admin's menu (the Admin can still open it): a page for the sites whose Admin side lives elsewhere
   module?: string;         // the permission module this page belongs to (see permissions.ts); pages without one follow `roles`
   bar?: boolean | NavRole[];   // also shown on the phone's bottom bar (the first four that a role can see): true for every role, or only for the listed roles
+  siteFrom?: string;       // Site Engineers and Supervisors only from this day (India time, YYYY-MM-DD); before it the page is hidden from them and closed to them
 };
+const SITE_ROLES = new Set(["site_engineer", "supervisor", "attendance"]);
+const istDay = () => new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).slice(0, 10);
+/** Is this page held back from this role today (siteFrom)? */
+export const heldBack = (i: Pick<NavItem, "siteFrom">, role: string | null | undefined) => !!i.siteFrom && SITE_ROLES.has(role ?? "") && istDay() < i.siteFrom;
 
 export const NAV_SECTIONS = ["People", "Operations", "Sales", "Templates", "Admin"] as const;
 
@@ -30,14 +35,15 @@ export const NAV: NavItem[] = [
   { href: "/employees", label: "Employees", icon: "users", section: "People", module: "employees", roles: ["admin", "staff", "viewer"], paths: ["/employees"], bar: true },
   { href: "/payroll", label: "Payroll", icon: "wallet", section: "People", module: "payroll", roles: ["admin", "viewer"], paths: ["/payroll"] },
   { href: "/projects", label: "Projects", icon: "crane", section: "Operations", module: "projects", roles: ["admin", "staff", "viewer"], paths: ["/projects"], bar: true },
-  { href: "/sites", label: "Sites today", icon: "hard-hat", section: "Operations", module: "sites", roles: ["admin", "viewer"], paths: ["/sites"], bar: ["viewer"] },
+  { href: "/progress", label: "Progress", icon: "progress", section: "Operations", module: "sites", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/progress", "/sites", "/api/progress"], bar: ["viewer", "site_engineer"] },   // daily progress report (2026-12-progress.sql); replaced "Sites today"
   { href: "/transport", label: "Transport", icon: "truck", section: "Operations", module: "transport", roles: ["admin", "viewer"], paths: ["/transport"] },
   { href: "/meals", label: "Meals", icon: "utensils", section: "Operations", module: "meals", roles: ["admin", "viewer"], paths: ["/meals"] },
   { href: "/accommodation", label: "Accommodation", icon: "bed", section: "Operations", module: "accommodation", roles: ["admin", "viewer"], paths: ["/accommodation"] },
   { href: "/letters", label: "Letters", icon: "letter", section: "Operations", module: "letters", roles: ["admin", "staff", "viewer"], paths: ["/letters", "/api/official-letters"] },
   { href: "/site-supplies", label: "Site supplies", icon: "wheelbarrow", section: "Operations", module: "site_supplies", roles: CONSUMABLES_ROLES, paths: ["/site-supplies", "/gas", "/equipment", "/api/gas"], bar: CONSUMABLES_BAR },
   { href: "/inventory", label: "Purchases", icon: "box", section: "Operations", module: "inventory", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/inventory", "/api/inventory"], bar: ["site_engineer", "supervisor", "attendance"] },
-  { href: "/ppe", label: "PPE", icon: "hard-hat", section: "Operations", module: "ppe", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/ppe"] },   // PPE register (2026-12-ppe.sql)
+  // PPE register (2026-12-ppe.sql). Site Engineers and Supervisors get it from Monday 21 Dec 2026 (decided 2026-12-18); until then only Admin, Operations, Viewer.
+  { href: "/ppe", label: "PPE", icon: "hard-hat", section: "Operations", module: "ppe", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/ppe"], siteFrom: "2026-12-21" },
   { href: "/tools", label: "Inventory", icon: "wrench", section: "Operations", module: "tools", roles: ["admin", "staff", "viewer"], paths: ["/tools", "/api/tools"] },
   { href: "/expenses", label: "Expenses", icon: "rupee-down", section: "Operations", module: "expenses", roles: ["admin", "staff", "viewer"], paths: ["/expenses", "/payments-due"] },
   { href: "/quotations", label: "Quotations", icon: "calculator", section: "Sales", module: "quotations", roles: ["admin", "staff", "viewer"], paths: ["/quotations"], bar: true },
@@ -59,8 +65,8 @@ export const NAV: NavItem[] = [
 const matches = (path: string, p: string) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/"));
 export const itemFor = (path: string) => NAV.find((i) => i.paths.some((p) => matches(path, p)));
 /** The menu for a role under the permission matrix (null = the built-in defaults): a page shows when the role can open its module; pages with no module follow `roles`. */
-export const visibleItemsWith = (role: string | null | undefined, m: Matrix | null) => NAV.filter((i) => !!role && (role === "admin" ? i.adminMenu !== false : (i.module ? levelRank(openLevel(role, m, i.module)) > 0 : i.roles.includes(role as NavRole))));
-export const visibleItems = (role: string | null | undefined) => NAV.filter((i) => !!role && i.roles.includes(role as NavRole));
+export const visibleItemsWith = (role: string | null | undefined, m: Matrix | null) => NAV.filter((i) => !!role && !heldBack(i, role) && (role === "admin" ? i.adminMenu !== false : (i.module ? levelRank(openLevel(role, m, i.module)) > 0 : i.roles.includes(role as NavRole))));
+export const visibleItems = (role: string | null | undefined) => NAV.filter((i) => !!role && !heldBack(i, role) && i.roles.includes(role as NavRole));
 /** When this login session began, in ms: the latest sign-in time recorded in the token ("amr"), which stays the same when the token is quietly renewed,
  *  else the token's own issue time. null when the token says neither. Used to sign out everyone who signed in before a chosen moment. */
 export function signedInAtMs(claims: unknown): number | null {
@@ -108,6 +114,7 @@ export function canAccess(role: string, path: string, method = "GET"): boolean {
   if (path === "/notifications" || path === "/api/notifications/test") return true;   // everyone's own updates (2026-12-notifications.sql)
   const co = companyRule(path, role); if (co !== null) return co;
   const item = itemFor(path);
+  if (item && heldBack(item, role)) return false;
   // a Viewer reads only: the menu pages above, and data routes (documents, PDFs, exports) when they are asked for with GET. Every route that saves or sends something is POST and is refused.
   if (role === "viewer" && !item) return method === "GET" || method === "HEAD";
   return item ? item.roles.includes(role as NavRole) : role === "staff";
@@ -123,6 +130,7 @@ export function canAccessWith(role: string, path: string, method: string, m: Mat
   const co = companyRule(path, role); if (co !== null) return co;
   const write = !(method === "GET" || method === "HEAD");
   const item = itemFor(path);
+  if (item && heldBack(item, role)) return false;
   if (item?.module) return levelRank(openLevel(role, m, item.module)) >= (write ? 2 : 1);
   if (item) return item.roles.includes(role as NavRole);
   const api = apiModuleOf(path);
