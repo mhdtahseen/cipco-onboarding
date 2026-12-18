@@ -47,7 +47,8 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 ## Cases covered
 - Several salary months in one pack; months changed after the fact.
 - PF exempt (note) or registered (uploads).
-- PT deducted from employees, or borne by the company (October 2026).
+- PT deducted from employees, or borne by the company (October 2026). For a month the company bore it, the slip shows **no PT deduction**: earnings, deductions and net pay are exactly the approved payroll (the net is what the bank paid), and one line under the net pay reads "Professional tax ₹175 paid by the company on the employee's behalf". Form I and the payments table show the same net. The PT statement in item 9 still lists that PT per person.
+- Pay slips in the pack carry the **employee code**: the client's code where the client numbers our people (as on Form I), otherwise our employee number. A slip approved before the person was numbered takes today's number.
 - Proofs with account numbers blacked out before upload; a copy replaced later.
 - A bill issued with an incomplete pack, with the reason recorded.
 
@@ -58,3 +59,4 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 - **6 Dec 2026:** built.
 - **11 Dec 2026:** PT statement added to item 9.
 - **18 Dec 2026:** **View all (PDF)** on uploaded items (1, 4, 8, 9), so the PT challans and receipts can be seen as one document without downloading the whole pack.
+- **18 Dec 2026:** pay slips in the pack show the employee code. Slips for a month where the company bore the PT (October 2026) no longer show it as a deduction with a lower net; they show the payroll's own figures and a one-line note. This applies to the same slips in Payroll, the emailed slip and the payroll register too.

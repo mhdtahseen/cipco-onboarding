@@ -49,12 +49,12 @@ async function slipPage(page: PDFPage, doc: Awaited<ReturnType<typeof newDoc>>, 
   tot("Gross earnings", s.line.gross, M); if (showDed) tot("Total deductions", s.line.deductions, x2); y -= 22;
   // net pay
   page.drawRectangle({ x: M, y: y - 26, width: W - 2 * M, height: 38, color: soft, borderColor: line, borderWidth: 0.6 });
-  const co = Number(s0.line.company_pt || 0), netShown = s.line.net - co;   // PT the company paid on their behalf (src/lib/companyPt.ts): net after it, then what was paid
+  const co = Number(s0.line.company_pt || 0), netShown = s.line.net;   // PT the company paid on their behalf (src/lib/companyPt.ts): no deduction, only the note below
   page.drawText("NET PAY", { x: M + 10, y: y - 2, size: 9, font: f.bold, color: mute }); const nv = inr(netShown); page.drawText(nv, { x: W - M - 10 - f.bold.widthOfTextAtSize(nv, 16), y: y - 5, size: 16, font: f.bold, color: blue });
   page.drawText(rupeesWords(Math.max(0, Math.round(netShown))), { x: M + 10, y: y - 19, size: 8.5, font: f.ital, color: ink }); y -= 50;
   if (co > 0) {
     page.drawText(`Professional tax ${inr(co)} paid by the company on the employee's behalf`, { x: M + 10, y, size: 9, font: f.reg, color: ink });
-    const pv = `Amount paid: ${inr(s.line.net)}`; page.drawText(pv, { x: W - M - 10 - f.bold.widthOfTextAtSize(pv, 10), y, size: 10, font: f.bold, color: ink }); y -= 20;
+    y -= 20;
   }
   // footer
   page.drawText("This is a computer-generated salary slip.", { x: M, y: 70, size: 8, font: f.ital, color: mute });

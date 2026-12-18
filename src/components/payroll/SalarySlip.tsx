@@ -45,10 +45,10 @@ export default function SalarySlip({ projectName, payMonth, line, draft }: { pro
       {sn.arrears && <p className="text-xs italic text-slate-500">Arrears: {dmy(sn.arrears.from)} to {dmy(sn.arrears.to)} ({sn.arrears.days} days)</p>}
       <div className="flex flex-col sm:flex-row gap-4">{col("Earnings", earn, line.gross, "Gross earnings")}{(ded.length > 0 || line.kind !== "daily") && col("Deductions", ded, line.deductions, "Total deductions")}</div>
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-        <div className="flex items-baseline justify-between gap-2"><span className="text-xs font-bold text-slate-500">NET PAY</span><span className="text-xl font-bold text-[#1e4fa3] tabular-nums">{inr(line.net - Number(line.company_pt || 0))}</span></div>
-        <div className="text-xs italic">{rupeesWords(Math.max(0, Math.round(line.net - Number(line.company_pt || 0))))}</div>
+        <div className="flex items-baseline justify-between gap-2"><span className="text-xs font-bold text-slate-500">NET PAY</span><span className="text-xl font-bold text-[#1e4fa3] tabular-nums">{inr(line.net)}</span></div>
+        <div className="text-xs italic">{rupeesWords(Math.max(0, Math.round(line.net)))}</div>
       </div>
-      {Number(line.company_pt || 0) > 0 && <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm"><span>Professional tax {inr(Number(line.company_pt))} paid by the company on the employee&apos;s behalf</span><b className="tabular-nums">Amount paid: {inr(line.net)}</b></div>}
+      {Number(line.company_pt || 0) > 0 && <p className="text-sm">Professional tax {inr(Number(line.company_pt))} paid by the company on the employee&apos;s behalf</p>}
       <footer className="pt-1 text-xs italic text-slate-500">This is a computer-generated salary slip.</footer>
     </article>
   );

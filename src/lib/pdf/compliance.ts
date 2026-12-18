@@ -110,7 +110,7 @@ export function form1Spec(x: PackData) {
       const s = l.snapshot || {}; const daily = l.kind === "daily";
       const basic = daily ? Number(s.rate || 0) : earned(l, /^Basic salary/) && l.paid_days ? Math.round((earned(l, /^Basic salary/) / l.paid_days) * l.days_in_month) : 0;
       rows.push([String(srOf[l.employee_id] ?? ""), codeOf(x, { id: l.employee_id, emp_no: s.emp_no }), s.name ?? "", s.designation ?? "", s.department ?? "", "Monthly",   /* wages are paid monthly, daily-wage workers included (their rate stays per day, column 9) */ d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
-        `${amt(basic)}${daily ? " /day" : " /month"}`, "0.00", "0.00", "0.00", "0.00", amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net - Number((l as { company_pt?: number }).company_pt || 0)), d(paidOn(l)), ""]);
+        `${amt(basic)}${daily ? " /day" : " /month"}`, "0.00", "0.00", "0.00", "0.00", amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net), d(paidOn(l)), ""]);
     });
   }
   return { cols, rows };
@@ -147,8 +147,7 @@ export async function paymentsTable(doc: PDFDocument, f: Fonts, x: PackData) {
   const rows: Cell[][] = []; let total = 0;
   for (const m of x.months) x.lines.filter((l) => l.pay_month === m).sort((a, b) => (srOf[a.employee_id] ?? 999) - (srOf[b.employee_id] ?? 999)).forEach((l) => {
     const ps = x.payments.filter((p) => p.line_id === l.id); const paid = ps.reduce((s, p) => s + p.amount, 0); total += paid;
-    const co = Number((l as { company_pt?: number }).company_pt || 0);
-    rows.push([String(srOf[l.employee_id] ?? ""), l.snapshot?.name ?? "", monthShort(m), amt(l.net - co), amt(paid), ps.map((p) => d(p.paid_on)).join(", "), [...new Set(ps.map((p) => p.mode.toUpperCase()))].join(", "), ps.map((p) => p.reference).filter(Boolean).join(", "), l.held ? "On hold" : paid + 0.005 < l.net ? "Part paid" : co ? `incl. PT ${amt(co)} paid by the company` : ""]);
+    rows.push([String(srOf[l.employee_id] ?? ""), l.snapshot?.name ?? "", monthShort(m), amt(l.net), amt(paid), ps.map((p) => d(p.paid_on)).join(", "), [...new Set(ps.map((p) => p.mode.toUpperCase()))].join(", "), ps.map((p) => p.reference).filter(Boolean).join(", "), l.held ? "On hold" : paid + 0.005 < l.net ? "Part paid" : ""]);
   });
   await table(doc, f, { size: A4L, title: "SALARY PAYMENTS", sub: periodLabel(x.months), meta: [["Establishment", h.establishment], ["Employer", h.employer]], numbers: false, font: 7.5,
     cols: [{ h: "Sr. No.", w: 2.4, align: "center" }, { h: "Name", w: 9 }, { h: "Month", w: 3.6 }, { h: "Net wages", w: 4.2, align: "right" }, { h: "Paid", w: 4.2, align: "right" }, { h: "Paid on", w: 4.4 }, { h: "Mode", w: 3 }, { h: "Reference (UTR)", w: 8 }, { h: "Remarks", w: 3.6 }],
@@ -258,7 +257,8 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
       case "form4": await form4(doc, f, x, await o.photos()); return;
       case "form1": await form1(doc, f, x); return;
       case "payment_proof": await paymentsTable(doc, f, x); await filesOf(doc, f, x, ["payment_proof"], o.read, fileLabel); return;
-      case "payslips": { const slips = x.months.flatMap((m) => x.lines.filter((l) => l.pay_month === m).map((l) => ({ projectName: x.project.name, payMonth: m, line: l }))); if (!slips.length) { (await import("./attach")).notePage(doc, f, ITEM[k].label, "No approved payroll for these months."); return; } const src = await PDFDocument.load(await buildPayslips(slips)); (await doc.copyPages(src, src.getPageIndices())).forEach((p) => doc.addPage(p)); return; }
+      case "payslips": { const slips = x.months.flatMap((m) => x.lines.filter((l) => l.pay_month === m).map((l) => { const own = l.snapshot?.emp_no || x.people.find((e) => e.id === l.employee_id)?.emp_no || null;   // the employee code as on Form I (the client's code where the client numbers our people); a slip approved before the person was numbered takes today's number
+        return { projectName: x.project.name, payMonth: m, line: { ...l, snapshot: { ...(l.snapshot || {}), emp_no: codeOf(x, { id: l.employee_id, emp_no: own }) || own } } }; })); if (!slips.length) { (await import("./attach")).notePage(doc, f, ITEM[k].label, "No approved payroll for these months."); return; } const src = await PDFDocument.load(await buildPayslips(slips)); (await doc.copyPages(src, src.getPageIndices())).forEach((p) => doc.addPage(p)); return; }
       case "recoveries": await recoveriesTable(doc, f, x); return;
       case "attendance": await attendanceTable(doc, f, x); return;
       case "pf": if (!x.pfRegistered) { await pfNote(doc, f, x, o.seal); return; } if (na) { await naNote(doc, f, x, k, na, o.seal); return; }
