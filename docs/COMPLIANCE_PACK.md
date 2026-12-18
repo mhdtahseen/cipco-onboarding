@@ -13,7 +13,7 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 | 1 | Undertaking | Upload the signed copy |
 | 2 | Form IV (employee register) | Made from Employees (PDF and Excel) |
 | 3 | Form I (wages register) | Made from the approved payroll (PDF and Excel) |
-| 4 | Proof of salary payment | Payments table from Payroll, plus uploaded bank proofs (blacked out before upload) |
+| 4 | Proof of salary payment | A **salary summary per month**, then the payments table from Payroll, then the uploaded bank proofs (blacked out before upload) |
 | 5 | Pay slips | Made from the approved payroll |
 | 6 | Recoveries | Made from advances and deductions |
 | 7 | Attendance | Made from the attendance sheet |
@@ -36,11 +36,23 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 6. An item that truly does not apply can be marked **Not applicable** with a reason (items 1, 4, 8, 9); the pack then carries a signed note in its place.
 7. A bill cannot be issued with an incomplete pack unless the Admin types a reason. The bill then carries a "Pack incomplete" tag until the items are added.
 
+## The salary summary (item 4)
+Item 4 starts with one **Salary summary** page for each salary month in the pack (two months = two pages). Each page shows:
+- **Number of employees paid**
+- **Gross wages**
+- **Less:** provident fund (employee), ESI (employee), professional tax, advance recoveries, other deductions (only if there are any)
+- **Net wages payable**
+- **Paid** by bank transfer, UPI and cash (UPI and cash only if used), and the **total paid**
+- **Not yet paid / on hold**, with the names in a note
+
+The figures are the month's totals from the same lines as Form I and the slips, so they match. That includes October's hidden PF and the company-paid PT, which appears as a note.
+Employer contributions (employer PF, admin charges, employer ESI) are **deliberately left out**: they are not wages, and the client did not ask for them.
+
 ## How it is engineered
 - **Tables:** `compliance_packs` (one per invoice: months, not-applicable reasons, override reason, complete) and `compliance_files` (uploads: item, month, path).
 - **Status rules:** `src/lib/compliance.ts` (`ITEMS` and the rules per item): what each item needs for the pack's months. PT is due for a month only if PT was deducted (or borne by the company) in that month's approved payroll.
 - **Data:** `src/lib/complianceServer.ts` gathers employees, payroll lines, attendance, statutory remittances and files for the months.
-- **PDFs:** `src/lib/pdf/compliance.ts` `buildPart(part)` builds one item or the whole pack; `/api/compliance/[id]/doc?part=<item|pack>` serves it (`fmt=xlsx` for Form IV / Form I). Uploads go through `/api/compliance/upload`.
+- **PDFs:** `src/lib/pdf/compliance.ts` `buildPart(part)` builds one item or the whole pack (`salarySummary` / `salarySummarySpec` make item 4's monthly summary pages); `/api/compliance/[id]/doc?part=<item|pack>` serves it (`fmt=xlsx` for Form IV / Form I). Uploads go through `/api/compliance/upload`.
 - **Screen:** `src/components/invoices/CompliancePack.tsx`.
 - **October 2026 PF** is hidden in the pack only (`PF_HIDDEN_MONTHS`); payroll records are untouched.
 
@@ -60,3 +72,4 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 - **11 Dec 2026:** PT statement added to item 9.
 - **18 Dec 2026:** **View all (PDF)** on uploaded items (1, 4, 8, 9), so the PT challans and receipts can be seen as one document without downloading the whole pack.
 - **18 Dec 2026:** pay slips in the pack show the employee code. Slips for a month where the company bore the PT (October 2026) no longer show it as a deduction with a lower net; they show the payroll's own figures and a one-line note. This applies to the same slips in Payroll, the emailed slip and the payroll register too.
+- **18 Dec 2026:** item 4 starts with a salary summary page per month (gross, deductions, net, paid by mode, not yet paid). No employer contributions.

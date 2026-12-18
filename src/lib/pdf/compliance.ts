@@ -69,7 +69,7 @@ export async function table(doc: PDFDocument, f: Fonts, t: Table): Promise<{ pag
     }
     y -= rowH;
   }
-  if (t.foot) { const fl = wrapPlain(f.ital, t.foot, 7.5, W - 2 * M); if (y - fl.length * 10 - 6 < M) start(); fl.forEach((l) => { y -= 10; text(page, l, M, y - 4, 7.5, f.ital, MUTE); }); }
+  if (t.foot) { const fl = t.foot.split("\n").flatMap((p) => wrapPlain(f.ital, p, 7.5, W - 2 * M)); if (y - fl.length * 10 - 6 < M) start(); fl.forEach((l) => { y -= 10; text(page, l, M, y - 4, 7.5, f.ital, MUTE); }); }
   return { page, y };
 }
 
@@ -139,6 +139,39 @@ export async function overtimeTable(doc: PDFDocument, f: Fonts, x: PackData) {
     cols: [{ h: "Sr. No.", w: 2.2, align: "center" }, { h: "Name", w: 9 }, { h: "Designation", w: 6 }, { h: "Date", w: 4, align: "center" }, { h: "Overtime", w: 6 }, { h: "Hours / days", w: 4, align: "center" },
       { h: "Normal rate (₹)", w: 5, align: "right" }, { h: "Overtime earnings (₹)", w: 5, align: "right" }, { h: "Paid with", w: 5 }],
     rows, font: 7, foot: "Holiday and weekly off worked: paid in total twice the day's wage (the extra shown). Extended hours: twice the hourly rate (the day ÷ 8). A day: monthly gross ÷ 30 (daily wage: the daily rate)." });
+}
+
+// ---------- 4. Salary summary (first page of item 4): per month, the wage register's totals down to the net, and how it was paid ----------
+// Built from the same lines as Form I and the slips (October PF hidden, company-paid PT as a note), so its totals match them. Employer contributions are
+// not wages and are left out on purpose (user, 18 Dec 2026).
+const n2 = (v: unknown) => Number(v) || 0;
+/** One month's summary: the wage register's totals down to the net, then how it was paid. */
+export function salarySummarySpec(x: PackData, m: string) {
+  const ded = (l: PLine, re: RegExp) => l.items.filter((i) => i.kind === "deduction" && re.test(i.label)).reduce((t, i) => t + Number(i.amount || 0), 0);
+  const z = { people: 0, gross: 0, pf: 0, esi: 0, pt: 0, adv: 0, other: 0, net: 0, bank: 0, upi: 0, cash: 0, owed: 0, coPt: 0 }; const owed: string[] = [];
+  x.lines.filter((l) => l.pay_month === m).forEach((l) => {
+    const pf = ded(l, /^Provident fund/i), esi = ded(l, /^ESI/i), pt = ded(l, /^Professional tax/i), adv = ded(l, /^Advance recovery/i);
+    z.people++; z.gross += n2(l.gross); z.pf += pf; z.esi += esi; z.pt += pt; z.adv += adv; z.other += n2(l.deductions) - pf - esi - pt - adv; z.net += n2(l.net);
+    z.coPt += Number((l as { company_pt?: number }).company_pt || 0);
+    let paid = 0; x.payments.filter((p) => p.line_id === l.id).forEach((p) => { const k = /upi/i.test(p.mode) ? "upi" : /cash/i.test(p.mode) ? "cash" : "bank"; z[k] += p.amount; paid += p.amount; });
+    const left = n2(l.net) - paid; if (left > 0.5) { z.owed += left; owed.push(`${l.snapshot?.name ?? "?"}: ₹${amt(left)}${l.held ? " (on hold)" : ""}`); }
+  });
+  const minus = (v: number) => amt(v);   // "Less:" in the label says it is taken off
+  const rows: Cell[][] = [["Number of employees paid", String(z.people)], ["Gross wages", amt(z.gross)], ["Less: Provident fund (employee)", minus(z.pf)], ["Less: ESI (employee)", minus(z.esi)],
+    ["Less: Professional tax", minus(z.pt)], ["Less: Advance recoveries", minus(z.adv)], ...(z.other > 0.5 ? [["Less: Other deductions", minus(z.other)]] : []), ["Net wages payable", amt(z.net)],
+    ["Paid by bank transfer", amt(z.bank)], ...(z.upi > 0 ? [["Paid by UPI", amt(z.upi)]] : []), ...(z.cash > 0 ? [["Paid in cash", amt(z.cash)]] : []), ["Total paid", amt(z.bank + z.upi + z.cash)], ["Not yet paid / on hold", amt(z.owed)]];
+  const notes = [
+    `Gross, deductions and net are the totals of the Register of Wages (Form I) for ${monthLabel(m)}; the amounts paid are the totals of the salary payments table that follows, and the bank's proof follows that.`,
+    ...(z.coPt > 0 ? [`Professional tax ₹${amt(z.coPt)} for ${monthLabel(m)} was paid by the company on the employees' behalf, not deducted from their wages.`] : []),
+    ...(owed.length ? [`Not yet paid: ${owed.join("; ")}.`] : []),
+  ];
+  return { people: z.people, cols: [{ h: "Particulars", w: 12 }, { h: "Amount (₹)", w: 5, align: "right" }] as Col[], rows, notes };
+}
+/** Item 4 starts with one summary page per salary month of the pack. */
+export async function salarySummary(doc: PDFDocument, f: Fonts, x: PackData) {
+  const h = heads(x);
+  for (const m of x.months) { const s = salarySummarySpec(x, m); if (!s.people) continue;
+    await table(doc, f, { size: A4P, title: "SALARY SUMMARY", sub: monthLabel(m), meta: [["Establishment", h.establishment], ["Principal employer", h.owner], ["Contractor", h.employer]], numbers: false, font: 10.5, cols: s.cols, rows: s.rows, foot: s.notes.join("\n") }); }
 }
 
 // ---------- 4. Salary payments (before the uploaded bank proof) ----------
@@ -256,7 +289,7 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
       case "undertaking": if (!(await filesOf(doc, f, x, ["undertaking"], o.read, fileLabel))) (await import("./attach")).notePage(doc, f, ITEM[k].label, na || "To follow."); return;
       case "form4": await form4(doc, f, x, await o.photos()); return;
       case "form1": await form1(doc, f, x); return;
-      case "payment_proof": await paymentsTable(doc, f, x); await filesOf(doc, f, x, ["payment_proof"], o.read, fileLabel); return;
+      case "payment_proof": await salarySummary(doc, f, x); await paymentsTable(doc, f, x); await filesOf(doc, f, x, ["payment_proof"], o.read, fileLabel); return;
       case "payslips": { const slips = x.months.flatMap((m) => x.lines.filter((l) => l.pay_month === m).map((l) => { const own = l.snapshot?.emp_no || x.people.find((e) => e.id === l.employee_id)?.emp_no || null;   // the employee code as on Form I (the client's code where the client numbers our people); a slip approved before the person was numbered takes today's number
         return { projectName: x.project.name, payMonth: m, line: { ...l, snapshot: { ...(l.snapshot || {}), emp_no: codeOf(x, { id: l.employee_id, emp_no: own }) || own } } }; })); if (!slips.length) { (await import("./attach")).notePage(doc, f, ITEM[k].label, "No approved payroll for these months."); return; } const src = await PDFDocument.load(await buildPayslips(slips)); (await doc.copyPages(src, src.getPageIndices())).forEach((p) => doc.addPage(p)); return; }
       case "recoveries": await recoveriesTable(doc, f, x); return;
