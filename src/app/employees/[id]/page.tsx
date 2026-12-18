@@ -27,6 +27,7 @@ import { fmtShort, initials, telHref, waHref } from "@/lib/employeeList";
 import { stageIndex, stageLabel } from "@/lib/pipeline";
 import LeaveTab from "@/components/employees/LeaveTab";
 import PersonPpe from "@/components/ppe/PersonPpe";
+import ClientCodeField from "@/components/employees/ClientCodeField";
 
 const TABS = [
   { slug: "details", label: "Details" }, { slug: "salary", label: "Salary" }, { slug: "letters", label: "Letters" }, { slug: "forms", label: "Forms & kit" }, { slug: "documents", label: "Documents" }, { slug: "mail", label: "Mail" },
@@ -115,7 +116,7 @@ function EmployeeScreen() {
         <div className="space-y-4 min-w-0">
           <div role="tablist" className="flex border-b border-slate-200 overflow-x-auto">{tabs.map((t) => <button key={t.slug} role="tab" aria-selected={slug === t.slug} className={`tab ${slug === t.slug ? "tab-on" : ""}`} onClick={() => goTab(t.slug)}>{t.label}{badge(t.slug) && <span className="ml-1.5 text-xs font-normal text-slate-500">{badge(t.slug)}</span>}</button>)}</div>
           {/* The form stays mounted (just hidden) so edits aren't lost when you look at another tab */}
-          <div className={slug === "details" ? "fade-in" : "hidden"}><EmployeeForm initial={emp} onSaved={setEmp} /></div>
+          <div className={slug === "details" ? "fade-in" : "hidden"}>{onboarded && <ClientCodeField emp={emp} />}<EmployeeForm initial={emp} onSaved={setEmp} /></div>
           <div key={slug} className="fade-in space-y-4 empty:hidden">
           {slug === "letters" && <LettersTab emp={emp} onIssued={async (kind) => { loadCounts(); if (emp.outcome === "active" && stageIndex(emp.stage) < stageIndex(kind)) { const { data } = await supabase().from("employees").update({ stage: kind }).eq("id", emp.id).select().single(); if (data) setEmp(data as Employee); } }} />}
           {slug === "forms" && <FormsTab emp={emp} />}

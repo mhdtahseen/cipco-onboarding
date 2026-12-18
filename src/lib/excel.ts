@@ -5,8 +5,9 @@ import { readAsset } from "./pdf/common";
 
 const d = (s?: string | null) => { if (!s) return null; const [y, m, dd] = s.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd)); };
 
-/** Fills your existing ImportEmployee template (attendance system import) from employee records. */
-export async function buildImportExcel(emps: Employee[]): Promise<Buffer> {
+/** Fills your existing ImportEmployee template (attendance system import) from employee records. EmployeeNo is the client's own employee code when
+ *  they have one (JSL: CIPCO017, 2026-12-client-codes.sql), else our CIP-EMP number. */
+export async function buildImportExcel(emps: Employee[], clientCodes: Record<string, string> = {}): Promise<Buffer> {
   // Rebuilt from the layout of your ImportEmployee template (same sheet name, same 53 columns, same DataOptions lists).
   const tpl = JSON.parse((await readAsset("templates", "import_employee.json")).toString("utf8")) as { sheetName: string; headers: string[]; options: (string | null)[][] };
   const wb = new ExcelJS.Workbook();
@@ -22,7 +23,7 @@ export async function buildImportExcel(emps: Employee[]): Promise<Buffer> {
   tpl.headers.forEach((h, i) => (headers[h] = i + 1));
   emps.forEach((e, idx) => {
     const m: Record<string, any> = {
-      EmployeeNo: e.emp_no, EmployeeName: e.full_name, FatherName: e.father_spouse_name, Company: COMPANY.name, Department: e.department,
+      EmployeeNo: clientCodes[e.id] ?? e.emp_no, EmployeeName: e.full_name, FatherName: e.father_spouse_name, Company: COMPANY.name, Department: e.department,
       Designation: e.designation, Address: e.permanent_address, City: e.city || e.district, Pin: e.pin, PhoneNo: e.phone,
       JoinDate: d(e.join_date), BirthDate: d(e.dob), WeekOff1: e.week_off, Gender: e.gender, MaritalStatus: e.marital_status,
       AadhaarNo: e.aadhaar, state: e.state, BloodGrp: e.blood_group, NormineeName: e.nominee_name, NormineeRelation: e.nominee_relation,

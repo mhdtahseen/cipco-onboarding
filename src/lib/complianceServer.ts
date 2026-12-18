@@ -20,6 +20,7 @@ export type PackData = {
   runs: { id: string; pay_month: string; status: string }[]; lines: PLine[];
   people: Employee[];                                    // the Employees Register, in order: Sr. No. = index + 1
   holidays?: string[];
+  clientCodes?: Record<string, string> | null;   // the client's own employee code per person (2026-12-client-codes.sql); null when the client does not number our people
   leave?: Record<string, number>;   // "<employee>|<date>": how much of an absent day leave paid (2026-12-leave.sql): L, or ½L   // holiday dates on this project in the window (2026-12-holidays.sql): an unmarked day shows H
   attendance: { employee_id: string; work_date: string; status: string | null; breakfast_vendor_id?: string | null; lunch_vendor_id?: string | null; dinner_vendor_id?: string | null }[];
   leavers: Leaver[]; exitOf: Record<string, { lastDay: string; reason: string }>;
@@ -108,6 +109,12 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   for (const c of chunks(ids)) { const { data } = await sb.from("employees").select("*").in("id", c); people.push(...((data || []) as Employee[])); }
   people.sort((a, b) => String(a.join_date || "9999").localeCompare(String(b.join_date || "9999")) || String(a.emp_no || "").localeCompare(String(b.emp_no || ""), undefined, { numeric: true }) || a.full_name.localeCompare(b.full_name));
 
+  // the client's own employee codes (JSL: CIPCO017…), used on its registers instead of our CIP-EMP numbers; null when this client does not number our people
+  let clientCodes: Record<string, string> | null = null;
+  { const { data: cp, error: ce } = await sb.from("clients").select("emp_code_prefix").eq("id", invoice.client_id).maybeSingle();
+    const { data: kc, error: ke } = ce ? { data: null, error: ce } : await sb.from("employee_client_codes").select("employee_id, code").eq("client_id", invoice.client_id).in("employee_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
+    const rows = (kc || []) as { employee_id: string; code: string }[];
+    if (!ce && !ke && ((cp as { emp_code_prefix: string | null } | null)?.emp_code_prefix || rows.length)) { clientCodes = {}; rows.forEach((r) => (clientCodes![r.employee_id] = r.code)); } }
   // leave: the absent days leave paid show L / ½L on the register (empty before 2026-12-leave.sql)
   const leave: Record<string, number> = {};
   if (windowFrom && windowTo) for (const c of chunks(ids)) { const { data, error } = await sb.rpc("leave_days", { p_employees: c, p_from: windowFrom, p_to: windowTo });
@@ -155,7 +162,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
     if (rids.length) onRolls = new Set((await all<any>((a, b) => sb.from("payroll_lines").select("employee_id").in("run_id", rids).order("id").range(a, b))).map((l) => l.employee_id)).size;
   }
   return {
-    invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leave, leavers, exitOf, advances, recoveries, payments,
+    invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leave, clientCodes, leavers, exitOf, advances, recoveries, payments,
     statutory: ((st || []) as any[]).map((s) => ({ ...s, pay_month: String(s.pay_month), amount: n(s.amount) })), files: (filesRes.data || []) as PackFile[],
     pfRegistered: (company.pfStatus || "").trim() === PF_REGISTERED, onRolls, ptCompanyMonths,
   };
@@ -164,7 +171,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
 export function factsOf(d: PackData): Facts {
   const ptDeducted = [...new Set([...d.lines.filter((l) => l.pt > 0).map((l) => l.pay_month), ...d.ptCompanyMonths])];   // PT owed that month: deducted, or paid by the company
   const proof = (k: string) => [...new Set(d.statutory.filter((s) => s.kind === k && s.proof_path).map((s) => s.pay_month))];
-  return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), pfRegistered: d.pfRegistered, na: d.pack.na || {}, people: d.people.length, left: d.leavers.length, fnfNoProof: d.leavers.filter((l) => l.fnf && !l.fnf.proof_path).map((l) => l.employee.full_name) };
+  return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), pfRegistered: d.pfRegistered, na: d.pack.na || {}, noClientCode: d.clientCodes ? d.people.filter((e) => !d.clientCodes![e.id]).map((e) => e.full_name) : [], people: d.people.length, left: d.leavers.length, fnfNoProof: d.leavers.filter((l) => l.fnf && !l.fnf.proof_path).map((l) => l.employee.full_name) };
 }
 
 /** Works out each item, and keeps the pack's complete / missing up to date (the gate on issuing reads them). */

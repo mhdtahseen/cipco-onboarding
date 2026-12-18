@@ -11,7 +11,14 @@ export async function GET(req: NextRequest) {
   const ids = req.nextUrl.searchParams.get("ids")?.split(",").filter(Boolean);
   let q = sb.from("employees").select("*").neq("outcome", "rejected").order("created_at");   // never export the rejected pile
   if (ids?.length) q = q.in("id", ids);
-  const { data } = await q;
-  const buf = await buildImportExcel((data || []) as Employee[]);
-  return new NextResponse(new Uint8Array(buf), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": 'attachment; filename="ImportEmployee.xlsx"' } });
+  const { data } = await q; const emps = (data || []) as Employee[];
+  // the client's own employee code for each person at their project's client (2026-12-client-codes.sql; empty before it is run)
+  const codes: Record<string, string> = {};
+  if (emps.length && req.nextUrl.searchParams.get("codes") === "client") {   // the sheet for the client; otherwise our CIP-EMP numbers
+    const { data: pr } = await sb.from("projects").select("id, client_id"); const clientOf = new Map(((pr || []) as { id: string; client_id: string | null }[]).map((p) => [p.id, p.client_id]));
+    const { data: kc } = await sb.from("employee_client_codes").select("employee_id, client_id, code").in("employee_id", emps.map((e) => e.id));
+    ((kc || []) as { employee_id: string; client_id: string; code: string }[]).forEach((k) => { const e = emps.find((x) => x.id === k.employee_id); if (e && clientOf.get(e.project_id ?? "") === k.client_id) codes[k.employee_id] = k.code; });
+  }
+  const buf = await buildImportExcel(emps, codes); const name = Object.keys(codes).length ? "ImportEmployee - client codes.xlsx" : "ImportEmployee.xlsx";
+  return new NextResponse(new Uint8Array(buf), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="${name}"` } });
 }

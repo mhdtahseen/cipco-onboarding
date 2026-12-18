@@ -73,6 +73,10 @@ export async function table(doc: PDFDocument, f: Fonts, t: Table): Promise<{ pag
   return { page, y };
 }
 
+/** The employee code printed on a client's registers: the client's own code (JSL: CIPCO017, 2026-12-client-codes.sql) when the client numbers our people,
+ *  blank until they have one; otherwise our CIP-EMP number. */
+export const codeOf = (x: PackData, e: { id: string; emp_no?: string | null }) => (x.clientCodes ? x.clientCodes[e.id] ?? "" : e.emp_no ?? "");
+
 // ---------- 2. Employees Register (Form IV) ----------
 const splitName = (full: string) => { const p = full.trim().split(/\s+/); return p.length > 1 ? { name: p.slice(0, -1).join(" "), surname: p[p.length - 1] } : { name: full.trim(), surname: "" }; };
 export function form4Spec(x: PackData, photos: Record<string, Uint8Array | null> = {}) {
@@ -80,7 +84,7 @@ export function form4Spec(x: PackData, photos: Record<string, Uint8Array | null>
     .map(([hh, w]) => ({ h: hh as string, w: w as number, align: ["Sr. No."].includes(hh as string) ? "center" : undefined }));
   const rows: Cell[][] = x.people.map((e, i) => {
     const nm = splitName(e.full_name); const ex = x.exitOf[e.id];
-    return [String(i + 1), e.emp_no ?? "", nm.name, nm.surname, e.gender ?? "", e.father_spouse_name ?? "", d(e.dob), (e as any).nationality ?? "Indian", (e as any).education_level ?? "", d(e.join_date), e.designation ?? "",
+    return [String(i + 1), codeOf(x, e), nm.name, nm.surname, e.gender ?? "", e.father_spouse_name ?? "", d(e.dob), (e as any).nationality ?? "Indian", (e as any).education_level ?? "", d(e.join_date), e.designation ?? "",
       SKILL_CODE[(e as any).skill_category ?? ""] ?? "", e.employment_type ?? "", e.phone ?? "", e.uan ?? "", e.pan ?? "", e.esic_no ?? "", e.account_no ?? "", e.bank_name ?? "",
       [e.bank_branch, e.ifsc ? `(${e.ifsc})` : ""].filter(Boolean).join(" "), (e.aadhaar ?? "").replace(/(\d{4})(?=\d)/g, "$1 "), e.current_address || e.permanent_address || "", e.permanent_address ?? "",
       (e as any).service_book_no ?? "", ex?.reason ?? "", d(ex?.lastDay), (e as any).identification_mark ?? "", { photo: photos[e.id] ?? null }, "", ""];
@@ -96,8 +100,8 @@ export async function form4(doc: PDFDocument, f: Fonts, x: PackData, photos: Rec
 const earned = (l: PLine, re: RegExp) => l.items.filter((i) => i.kind === "earning" && re.test(i.label)).reduce((s, i) => s + Number(i.amount || 0), 0);
 export function form1Spec(x: PackData) {
   const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
-  const cols: Col[] = [["Sr. No. in Employee Register", 3], ["Name of the Employee", 8], ["Designation", 5.5], ["Department", 4.5], ["Duration of Payment of Wages (Monthly / Fortnightly / Weekly / Daily / Piece-rated)", 6.5], ["Wage Period From", 4.2], ["Wage Period To", 4.2], ["Total No. of Days Worked During the Period", 4.2], ["Rates of Wages - Basic", 4.5], ["Rates of Wages - DA", 3.5], ["Advance Bonus", 3.5], ["Leave Wages", 3.5], ["Holiday Wages", 3.5], ["Overtime Earnings", 3.8], ["Nature of Acts and Omissions for Which Fine Imposed, with Date", 6.5], ["Amount of Fine Imposed", 3.8], ["Damage or loss caused to the employer by neglect or default of the employee", 6.5], ["Amount of Deduction from Wages", 4.5], ["Total Amount of Wages Paid", 4.8], ["Date of Payment", 4.2], ["Employee Signature / Attendance", 5]]
-    .map(([hh, w], i) => ({ h: hh as string, w: w as number, align: i === 0 ? "center" : i >= 7 && i <= 17 && i !== 14 && i !== 16 ? "right" : undefined }));
+  const cols: Col[] = [["Sr. No. in Employee Register", 3], ["Employee Code", 3.8], ["Name of the Employee", 8], ["Designation", 5.5], ["Department", 4.5], ["Duration of Payment of Wages (Monthly / Fortnightly / Weekly / Daily / Piece-rated)", 6.5], ["Wage Period From", 4.2], ["Wage Period To", 4.2], ["Total No. of Days Worked During the Period", 4.2], ["Rates of Wages - Basic", 4.5], ["Rates of Wages - DA", 3.5], ["Advance Bonus", 3.5], ["Leave Wages", 3.5], ["Holiday Wages", 3.5], ["Overtime Earnings", 3.8], ["Nature of Acts and Omissions for Which Fine Imposed, with Date", 6.5], ["Amount of Fine Imposed", 3.8], ["Damage or loss caused to the employer by neglect or default of the employee", 6.5], ["Amount of Deduction from Wages", 4.5], ["Total Amount of Wages Paid", 4.8], ["Date of Payment", 4.2], ["Employee Signature / Attendance", 5]]
+    .map(([hh, w], i) => ({ h: hh as string, w: w as number, align: i === 0 ? "center" : i >= 8 && i <= 18 && i !== 15 && i !== 17 ? "right" : undefined }));
   const paidOn = (l: PLine) => x.payments.filter((p) => p.line_id === l.id).map((p) => p.paid_on).sort().pop();
   const rows: Cell[][] = [];
   for (const m of x.months) {
@@ -105,7 +109,7 @@ export function form1Spec(x: PackData) {
     ls.forEach((l) => {
       const s = l.snapshot || {}; const daily = l.kind === "daily";
       const basic = daily ? Number(s.rate || 0) : earned(l, /^Basic salary/) && l.paid_days ? Math.round((earned(l, /^Basic salary/) / l.paid_days) * l.days_in_month) : 0;
-      rows.push([String(srOf[l.employee_id] ?? ""), s.name ?? "", s.designation ?? "", s.department ?? "", "Monthly",   /* wages are paid monthly, daily-wage workers included (their rate stays per day, column 9) */ d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
+      rows.push([String(srOf[l.employee_id] ?? ""), codeOf(x, { id: l.employee_id, emp_no: s.emp_no }), s.name ?? "", s.designation ?? "", s.department ?? "", "Monthly",   /* wages are paid monthly, daily-wage workers included (their rate stays per day, column 9) */ d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
         `${amt(basic)}${daily ? " /day" : " /month"}`, "0.00", "0.00", "0.00", "0.00", amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net - Number((l as { company_pt?: number }).company_pt || 0)), d(paidOn(l)), ""]);
     });
   }
@@ -194,7 +198,7 @@ export async function leftTable(doc: PDFDocument, f: Fonts, x: PackData) {
   const net = (l: Leaver) => { const v = l.settlement?.vars?.rows; try { const rows = v ? (JSON.parse(v) as { amount: number }[]) : null; return rows ? amt(Math.round(rows.reduce((s, r) => s + Number(r.amount || 0), 0))) : ""; } catch { return ""; } };
   await table(doc, f, { size: A4L, title: "LEFT WORKMEN DETAILS", sub: periodLabel(x.months), meta: [["Establishment", h.establishment], ["Employer", h.employer]], numbers: false, font: 7.5,
     cols: [{ h: "Sr. No. in Employee Register", w: 3, align: "center" }, { h: "Employee Code", w: 4 }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, { h: "Date of joining", w: 4.2 }, { h: "Last working day", w: 4.2 }, { h: "Reason for exit", w: 9 }, { h: "Full & final settlement", w: 5 }, { h: "Net settled", w: 4, align: "right" }, { h: "Paid", w: 6 }],
-    rows: x.leavers.map((l) => [String(srOf[l.employee.id] ?? ""), l.employee.emp_no ?? "", l.employee.full_name, l.employee.designation ?? "", d(l.employee.join_date), d(l.lastDay), l.reason, l.settlement ? `${l.settlement.ref_no}, ${d(l.settlement.issued_on)}` : "Not issued yet", l.fnf ? amt(Math.round(Number(l.fnf.amount))) : net(l),
+    rows: x.leavers.map((l) => [String(srOf[l.employee.id] ?? ""), codeOf(x, l.employee), l.employee.full_name, l.employee.designation ?? "", d(l.employee.join_date), d(l.lastDay), l.reason, l.settlement ? `${l.settlement.ref_no}, ${d(l.settlement.issued_on)}` : "Not issued yet", l.fnf ? amt(Math.round(Number(l.fnf.amount))) : net(l),
       l.fnf ? `${d(l.fnf.paid_on)}, ${MODE_LABEL[l.fnf.mode] ?? l.fnf.mode}${l.fnf.reference ? `, ${l.fnf.reference}` : ""}` : ""]),
     empty: "Nil: nobody left in these months.", foot: x.leavers.length ? "Each full and final settlement letter follows, with its proof of payment where it was paid on settlement." : undefined });
 }

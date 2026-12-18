@@ -69,6 +69,7 @@ export type Facts = {
   people: number;                             // on the Employees Register
   left: number;                               // left in these months
   fnfNoProof?: string[];                      // leavers whose full and final payment is recorded without its proof
+  noClientCode?: string[];                    // people on the registers with no client employee code, when the client numbers our people (2026-12-client-codes.sql)
 };
 export type ItemState = { key: ItemKey; state: "ready" | "missing" | "na"; note: string };
 
@@ -82,7 +83,7 @@ export function itemStates(x: Facts): ItemState[] {
     if (na && CAN_NA.includes(k)) return { key: k, state: "na", note: na };
     switch (k) {
       case "undertaking": return has("undertaking", null) ? { key: k, state: "ready", note: "Signed copy added" } : { key: k, state: "missing", note: "Add the signed undertaking" };
-      case "form4": return x.people ? { key: k, state: "ready", note: `${x.people} ${x.people === 1 ? "person" : "people"}` } : { key: k, state: "missing", note: "Nobody worked on the project in these months" };
+      case "form4": return x.people ? { key: k, state: "ready", note: `${x.people} ${x.people === 1 ? "person" : "people"}${x.noClientCode?.length ? `; no client employee code yet: ${x.noClientCode.join(", ")} (blank on the registers)` : ""}` } : { key: k, state: "missing", note: "Nobody worked on the project in these months" };
       case "form1": case "payslips": case "recoveries": return payroll ? { key: k, state: "missing", note: payroll } : { key: k, state: "ready", note: "" };
       case "attendance": return { key: k, state: "ready", note: "" };
       case "payment_proof": { const miss = x.months.filter((m) => !has("payment_proof", m)); return miss.length ? { key: k, state: "missing", note: `Add the proof for ${miss.map(monthShort).join(", ")}` } : { key: k, state: "ready", note: "" }; }

@@ -68,6 +68,27 @@ export default function EmployeeList() {
   const exitCount = (f: ExitFilter) => inPile.filter((r) => exitMatches(exits[r.id], f)).length;
   const pileCount = (k: Pile) => base.filter((r) => pileOfRow(r) === k).length;
   const stageCount = (k: string) => base.filter((r) => pileOfRow(r) === "process" && r.stage === k).length;
+  // The ImportEmployee sheet, two ways (2026-12-client-codes.sql):
+  //   for the client (JSL): only the chosen people at a client that numbers our people; anyone without a code gets the next one first (shown and
+  //     confirmed; permanent once given); the sheet's EmployeeNo is the client employee code (CIPCO019…)
+  //   for us: EmployeeNo is our CIP-EMP number; nothing is given or saved
+  async function exportChosen(ids: string[], forClient: boolean) {
+    if (!forClient) { window.location.href = `/api/export/excel?ids=${ids.join(",")}`; return; }
+    const sb = supabase(); const dry = await sb.rpc("client_codes_assign", { p_employees: ids, p_dry: true });
+    if (dry.error) { setMsg(/client_codes_assign|schema cache/i.test(dry.error.message) ? "Client employee codes need the 2026-12-client-codes.sql migration." : dry.error.message); return; }
+    const got = (dry.data || []) as { employee_id: string; full_name: string; code: string; client: string; is_new: boolean }[];
+    if (!got.length) { setMsg("None of the selected people are on a project whose client numbers our people (JSL)."); return; }
+    const out = ids.length - got.length; const nw = got.filter((x) => x.is_new);
+    const text = [nw.length ? `New client employee codes for ${nw.length} ${nw.length === 1 ? "person" : "people"} (permanent once given):\n${nw.map((x) => `${x.full_name} → ${x.code} (${x.client})`).join("\n")}` : "Everyone selected already has a client employee code.",
+      out ? `\n${out} selected ${out === 1 ? "person is" : "people are"} not at such a client and ${out === 1 ? "is" : "are"} left out of this sheet.` : ""].join("\n");
+    if (!confirm(`${text}\n\n${nw.length ? "Give these codes and export the sheet for the client?" : "Export the sheet for the client?"}`)) return;
+    if (nw.length) {
+      const r = await sb.rpc("client_codes_assign", { p_employees: ids, p_dry: false });
+      if (r.error) { setMsg(r.error.message); return; }
+      setMsg(`Client employee codes given: ${((r.data || []) as { full_name: string; code: string; is_new: boolean }[]).filter((x) => x.is_new).map((x) => `${x.full_name} ${x.code}`).join(", ")}`);
+    }
+    window.location.href = `/api/export/excel?ids=${got.map((x) => x.employee_id).join(",")}&codes=client`;
+  }
   const live = sel.filter((id) => rows.some((r) => r.id === id)); const hidden = live.filter((id) => !shown.some((r) => r.id === id)).length;
   const toApprove = base.filter((r) => pileOfRow(r) === "process" && site[r.id] === "waiting").length;
   const filtersOn = (proj ? 1 : 0) + (stage ? 1 : 0) + (siteOnly ? 1 : 0) + (sort !== "newest" ? 1 : 0);
@@ -115,9 +136,10 @@ export default function EmployeeList() {
         <div className="sm:mr-auto w-full sm:w-auto"><h1 className="text-xl font-bold">Employees</h1><p className="text-sm text-slate-500">Candidates in hiring and onboarded staff</p></div>
         <details className="relative">
           <summary className="btn list-none [&::-webkit-details-marker]:hidden"><Icon name="download" className="h-4 w-4" />Export<Icon name="chevron-down" className="h-4 w-4" /></summary>
-          <div className="pop absolute right-0 z-20 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-1 shadow-lg text-sm">
-            <a className="block rounded-lg px-3 py-2 hover:bg-slate-100" href="/api/export/excel">Excel — all employees</a>
-            {live.length > 0 ? <a className="block rounded-lg px-3 py-2 hover:bg-slate-100" href={`/api/export/excel?ids=${live.join(",")}`}>Excel — selected ({live.length})</a> : <span className="block rounded-lg px-3 py-2 text-slate-400">Excel — selected (tick rows first)</span>}
+          <div className="pop absolute right-0 z-20 mt-1 w-72 max-w-[90vw] rounded-xl border border-slate-200 bg-white p-1 shadow-lg text-sm">
+            <a className="block rounded-lg px-3 py-2 hover:bg-slate-100" href="/api/export/excel">Excel — all employees (CIP-EMP numbers)</a>
+            {live.length > 0 && <button type="button" className="block w-full text-left rounded-lg px-3 py-2 hover:bg-slate-100" onClick={() => exportChosen(live, false)}>Excel — selected ({live.length}), CIP-EMP numbers</button>}
+            {live.length > 0 ? <button type="button" className="block w-full text-left rounded-lg px-3 py-2 hover:bg-slate-100 font-medium" onClick={() => exportChosen(live, true)}>Excel for JSL — selected ({live.length}), client employee codes</button> : <span className="block rounded-lg px-3 py-2 text-slate-400">Excel — selected (tick rows first)</span>}
           </div>
         </details>
         <Link className="btn btn-primary flex-1 sm:flex-none justify-center" href="/employees/new">+ New candidate</Link>
@@ -156,7 +178,7 @@ export default function EmployeeList() {
         <b>{live.length} selected</b>{hidden > 0 && <span className="text-xs text-slate-500">({hidden} hidden by filters)</span>}
         {pile === "process" && <select className="inp !w-auto" aria-label="Move selected to stage" disabled={busy} value="" onChange={(e) => moveStage(e.target.value)}><option value="">Move to stage…</option>{STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select>}
         {pile !== "rejected" && pile !== "offboarded" && projects.length > 0 && <select className="inp !w-auto" aria-label="Assign selected to project" disabled={busy} value="" onChange={(e) => assignProject(e.target.value)}><option value="">Assign to project…</option>{projects.filter((p) => p.status === "active").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
-        <a className="btn btn-sm" href={`/api/export/excel?ids=${live.join(",")}`}>Export</a>
+        <button type="button" className="btn btn-sm" onClick={() => exportChosen(live, false)}>Export</button><button type="button" className="btn btn-sm" onClick={() => exportChosen(live, true)}>Export for JSL</button>
         <button className="btn btn-sm ml-auto" onClick={() => setSel([])}>Clear selection</button>
       </div>}
       {msg && <p role="status" className="text-sm text-slate-600">{msg}</p>}

@@ -12,6 +12,7 @@ inventory and currency) is in git history before this change.
 | Exits | Exit checklist, exit letters (relieving, experience, recommendation, F&F, absconding), discipline (warning, show cause, suspension), termination, ex-gratia line |
 | Payroll | Runs from attendance, salary revisions and arrears, advances with proof, PF / ESI / PT, slips, statutory payments, joiners and leavers after the 20th paid in the next run, F&F paid on the day or with the regular payroll |
 | Site operations | Sites today, transport with vendor portal, meals, accommodation (monthly and day rooms), site supplies (gas, rentals, crane billing), purchases (approval, rejection, JSL portal MRRs, AI bill reading), tool inventory with transfers and QR, mobilisation |
+| Safety (PPE) | PPE register per project: give PPE to named people (joining kit by role, exchange of the old one, shoe sizes), how long each item lasted, early / above-norm flags, stock from bills with cost, recounts, cost analysis, requests and orders, recovery in payroll or the F&F, alerts to Admins |
 | Money | Expenses (due, spent, deposits, month-end expected), quotations, work orders, invoices, compliance pack per invoice (Form IV, Form I, slips, recoveries, attendance, payment proofs blacked out) |
 | Admin | Company page (details, documents, seal and signature), free-form Letters, permissions matrix, practice mode, notifications and push, PDF & scan, dashboard |
 | Engineering | `npm test`: database tests on an in-memory Postgres (`tests/db`, each migration run twice) and payroll maths (`tests/payroll`) |
@@ -22,7 +23,7 @@ inventory and currency) is in git history before this change.
 - [ ] PF switch-off for the 3 people discussed (decision pending)
 - [ ] Form IV "support team": which designations count
 - [ ] PTRC number on the Company page
-- [ ] JSL employee-code plan (waiting on answers)
+- [x] JSL employee codes: client employee codes (CIPCO016–018 entered; new ones given when the ImportEmployee sheet is exported for JSL), used on Form IV / Form I; migration `2026-12-client-codes.sql` run 2026-12-18
 - [ ] Company name on letters: "Chandrika Industrial Projects Company Pvt. Ltd." or without "Pvt. Ltd."; signatory always Md. Taaha or chosen per letter
 - [ ] F&F: allow ticking "Final settlement paid" after an exit is closed, or close the exit automatically when the last salary is paid (offered, not decided)
 
@@ -38,8 +39,18 @@ inventory and currency) is in git history before this change.
 
 - [ ] **Expiry tracking per person**: gate pass, police verification, medical fitness (Form 32 / 33), welder / height-work / crane operator certificates, with reminders before they lapse
 - [ ] **Gate pass lifecycle** per person per site: requested → number → valid until → renewed → returned (one record; feeds the exit checklist and the letter templates)
-- [ ] **Safety (HSE)**: PPE issue register (reuse the inventory issue / return), toolbox talks, safety induction records, incident and near-miss log with photos
+- [x] **PPE register** (PPE page): built 2026-12-18, migration `2026-12-ppe.sql` run, pushed (1300468, d60ab46, cf36836). Built on the Inventory register; Admin chooses who hands out per project (storekeepers by name, Site Engineers, Supervisors); amounts hidden from site roles; phone layouts for Stock, Cost and Settings
+- [ ] **Safety (HSE), the rest**: toolbox talks, safety induction records, incident and near-miss log with photos, equipment inspections, monthly safety report
 - [x] **Daily progress report** (Progress page, replaced Sites today): built 2026-12-18, migration `2026-12-progress.sql` run. Site Engineer fills (work-order lines by quantity / % today / text, extra work not billed, hold-ups, 1–5 photos compressed on the phone, tomorrow's plan), office reviews or sends back, reminders 5:30 / 6:30, late after 7:00 pm, WhatsApp share, weekly summary
+
+## PPE: to do and to watch
+
+- [ ] **Monday 21 Dec 2026**: the PPE page opens to Site Engineers and Supervisors by itself (nav `siteFrom`); until then only Admin, Operations and Viewer (storekeepers with a site login wait too)
+- [ ] Set up JSL: PPE → Settings (who hands out), Stock → add the PPE lines from the bills already recorded (helmets, shoes, gloves, earplugs, apron, masks), opening stock for anything else on site
+- [ ] Not yet tried in a browser on a phone (Give PPE, Stock cards, recount, requests)
+- [ ] Amounts are hidden from site roles on the screens only; the cost per unit still reaches their browser. Block it in the database if needed
+- [ ] Only "Safety harness single" is PPE-tracked; add the double-hook harness (and any other PPE item) to the catalogue if used
+- [ ] Later: a weekly misuse digest to Admins (today: an alert at each early reissue, above-norm month and low stock); a head-office PPE store sending to sites (transfers already exist)
 
 ## Hired machines (docs/HIRED_MACHINES.md)
 
