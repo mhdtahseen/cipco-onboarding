@@ -31,7 +31,7 @@ export default function SiteSupplies() {
   const setArea = (a: Area) => { setArea0(a); remember({ area: a }); }; const setGTab = (t: GasTab) => { setGTab0(t); remember({ g: t }); }; const setETab = (t: EqTab) => { setETab0(t); remember({ e: t }); };
   useEffect(() => { (async () => { const { data, error } = await supabase().from("projects").select("id, name, location, status, closed_on").order("status").order("name"); if (error) { setPErr(error.message); setLoaded(true); return; } const pl = (data || []) as SupplyProject[]; setProjects(pl); setPid((c) => c || rememberedProject(pl) || pl[0]?.id || ""); setLoaded(true); })(); }, []);
   const project = projects.find((p) => p.id === pid);
-  const gas = useGas(project, () => setGTab("stock")); const eq = useEquipment(project, (t) => { setETab(t); window.scrollTo({ top: 0 }); }); const rent = useRentals(project, eq.billVendors, eq.allVendors);
+  const gas = useGas(project, () => setGTab("stock")); const eq = useEquipment(project, (t) => { setETab(t); window.scrollTo({ top: 0 }); }); const rent = useRentals(project, eq.rentalVendors, eq.rentalAll);
   const gasTabs: [GasTab, string][] = [["stock", "Stock"], ["runs", "Runs"], ...(money ? ([["charges", "Charges"], ["vendors", "Vendors & rates"]] as [GasTab, string][]) : [])];
   const eqTabs: [EqTab, string][] = [["machines", "Machines"], ["diesel", "Diesel"], ...(money ? ([["bills", "Bills & payments"]] as [EqTab, string][]) : [])];
   useEffect(() => { if (!money && (gTab === "charges" || gTab === "vendors")) setGTab0("stock"); if (!money && eTab === "bills") setETab0("machines"); if (role && !staff && area === "rented") setArea0("equipment"); }, [money, staff, role, gTab, eTab, area]);
