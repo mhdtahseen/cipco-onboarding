@@ -1,0 +1,60 @@
+# Compliance pack (per invoice)
+
+**Where:** Invoices → open a bill that has a project → **Compliance pack**. Admin only.
+**Built:** 6 Dec 2026 (migrations `2026-12-compliance-pack.sql`, `2026-12-pt-company.sql`). This guide was first written on 18 Dec 2026, with the "View all (PDF)" change.
+
+## Why it was built
+The client's HR asks for the same 12 papers with every RA bill, to check that the people on the job are paid and covered properly. Collecting them by hand each month was slow and easy to get wrong. The pack builds what the app already knows (registers, slips, attendance), holds the uploads it cannot make (challans, receipts, the signed undertaking), and will not let a bill go out incomplete without a stated reason.
+
+## What is in a pack
+
+| No. | Item | Where it comes from |
+|---|---|---|
+| 1 | Undertaking | Upload the signed copy |
+| 2 | Form IV (employee register) | Made from Employees (PDF and Excel) |
+| 3 | Form I (wages register) | Made from the approved payroll (PDF and Excel) |
+| 4 | Proof of salary payment | Payments table from Payroll, plus uploaded bank proofs (blacked out before upload) |
+| 5 | Pay slips | Made from the approved payroll |
+| 6 | Recoveries | Made from advances and deductions |
+| 7 | Attendance | Made from the attendance sheet |
+| 8 | PF challan, ECR, receipt | Upload per month; or a signed exemption note while the company is PF exempt (Company page) |
+| 9 | Professional Tax payments, challans and receipt | The PT statement (made), plus the challan / receipt of each month: uploaded here, or attached to a PT remittance in Payroll → PF / ESI |
+| 10 | Bonus | A signed note (no bonus paid) |
+| 11 | Left workmen and F&F | Made from exits and settlements |
+| 12 | Bonus register | A signed note |
+
+## How to use it
+1. Open the bill and go to **Compliance pack**. The salary months are set from the bill (the month after the project's previous pack, up to the month before this bill) and can be changed.
+2. Each item shows **Ready**, **Missing** or **Not applicable**, with what is missing.
+3. Upload what is asked for, month by month. Click a file to open it in the viewer; the arrows step through that item's other files.
+4. **View all (PDF)** on an uploaded item opens that item as a whole in one PDF:
+   - **Item 9 (PT):** the PT statement for the pack's months, then every PT challan and receipt (from Payroll → PF / ESI and from the uploads here), month after month.
+   - **Item 4:** the payments table, then every proof.
+   - **Item 8:** every PF challan, ECR and receipt (when the company is PF registered).
+   - **Item 1:** the signed undertaking.
+5. **PDF** / **Excel** on a made item opens just that item. **Download pack (PDF)** gives all 12 in order.
+6. An item that truly does not apply can be marked **Not applicable** with a reason (items 1, 4, 8, 9); the pack then carries a signed note in its place.
+7. A bill cannot be issued with an incomplete pack unless the Admin types a reason. The bill then carries a "Pack incomplete" tag until the items are added.
+
+## How it is engineered
+- **Tables:** `compliance_packs` (one per invoice: months, not-applicable reasons, override reason, complete) and `compliance_files` (uploads: item, month, path).
+- **Status rules:** `src/lib/compliance.ts` (`ITEMS` and the rules per item): what each item needs for the pack's months. PT is due for a month only if PT was deducted (or borne by the company) in that month's approved payroll.
+- **Data:** `src/lib/complianceServer.ts` gathers employees, payroll lines, attendance, statutory remittances and files for the months.
+- **PDFs:** `src/lib/pdf/compliance.ts` `buildPart(part)` builds one item or the whole pack; `/api/compliance/[id]/doc?part=<item|pack>` serves it (`fmt=xlsx` for Form IV / Form I). Uploads go through `/api/compliance/upload`.
+- **Screen:** `src/components/invoices/CompliancePack.tsx`.
+- **October 2026 PF** is hidden in the pack only (`PF_HIDDEN_MONTHS`); payroll records are untouched.
+
+## Cases covered
+- Several salary months in one pack; months changed after the fact.
+- PF exempt (note) or registered (uploads).
+- PT deducted from employees, or borne by the company (October 2026).
+- Proofs with account numbers blacked out before upload; a copy replaced later.
+- A bill issued with an incomplete pack, with the reason recorded.
+
+## Not covered
+- One view of PT challans across **all** bills and projects: each pack shows its own months. The Payroll → PF / ESI tab lists remittances per project and month.
+
+## Change log
+- **6 Dec 2026:** built.
+- **11 Dec 2026:** PT statement added to item 9.
+- **18 Dec 2026:** **View all (PDF)** on uploaded items (1, 4, 8, 9), so the PT challans and receipts can be seen as one document without downloading the whole pack.

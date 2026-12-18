@@ -122,6 +122,8 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
               {s.note && <span className="text-xs text-slate-500">{s.note}</span>}
               <span className="ml-auto flex flex-wrap gap-1.5">
                 {(gen || (i.key === "pf" && !r.pfRegistered && months.length) || ((i.key === "bonus" || i.key === "bonus_register") && months.length) || (na && months.length)) && <a className="btn btn-sm" href={doc(i.key)} target="_blank" rel="noreferrer">PDF</a>}
+                {/* an uploaded item as a whole: every month's files (and, for PT, the PT statement) in one PDF */}
+                {i.kind === "upload" && !na && s.state !== "na" && months.length > 0 && (i.key === "pt" || i.key === "payment_proof" || (i.key === "pf" && r.pfRegistered && (files.some((f) => f.item.startsWith("pf_")) || r.statutory.some((z) => z.kind === "pf"))) || (i.key === "undertaking" && files.some((f) => f.item === "undertaking"))) && <a className="btn btn-sm" href={doc(i.key)} target="_blank" rel="noreferrer">View all (PDF)</a>}
                 {(i.key === "form4" || i.key === "form1") && gen && <a className="btn btn-sm" href={doc(i.key, true)}>Excel</a>}
                 {CAN_NA.includes(i.key) && (na ? <button type="button" className="btn btn-sm" onClick={() => undoNa(i.key)}>Undo not applicable</button> : s.state === "missing" && <button type="button" className="btn btn-sm" onClick={() => markNa(i.key)}>Not applicable…</button>)}
               </span>
