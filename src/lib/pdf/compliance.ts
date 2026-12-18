@@ -279,6 +279,9 @@ export async function filesOf(doc: PDFDocument, f: Fonts, x: PackData, items: st
 export const fileLabel = (item: string, month: string | null) => `${item === "undertaking" ? "HR Undertaking" : item === "payment_proof" ? "Payment proof" : item === "pt" ? "Professional tax" : item.startsWith("pf_") ? `PF ${PF_PARTS.find((p) => p.key === item)?.label ?? ""}` : "Document"}${month ? `, ${monthLabel(month)}` : ""}`;
 
 /** One item as its own PDF, or the whole pack (cover first, then 1 to 12) */
+// the papers of a remittance recorded in Payroll → Statutory, in the order the client reads them: challan, ECR, receipt
+const PAPER: Record<string, string> = { challan: "challan", ecr: "ECR", receipt: "payment receipt", other: "proof of payment" };
+const byPaper = <T extends { kind: string }>(fs: T[]) => [...fs].sort((a, b) => ["challan", "ecr", "receipt", "other"].indexOf(a.kind) - ["challan", "ecr", "receipt", "other"].indexOf(b.kind));
 export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>>; pt?: () => Promise<import("../ptStatement").PtInput | null> }): Promise<Uint8Array> {
   const doc = await newDoc(); const f = await embedFonts(doc);
   const st = (k: ItemKey) => states.find((s) => s.key === k)!;
@@ -295,11 +298,11 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
       case "recoveries": await recoveriesTable(doc, f, x); return;
       case "attendance": await attendanceTable(doc, f, x); return;
       case "pf": if (!x.pfRegistered) { await pfNote(doc, f, x, o.seal); return; } if (na) { await naNote(doc, f, x, k, na, o.seal); return; }
-        for (const sp of x.statutory.filter((z) => z.kind === "pf" && z.proof_path)) await appendFile(doc, f, `PF challan, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(sp.proof_path!));
+        for (const sp of x.statutory.filter((z) => z.kind === "pf")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `PF ${PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
         await filesOf(doc, f, x, ["pf_challan", "pf_ecr", "pf_receipt"], o.read, fileLabel); return;
       case "pt": if (na) { await naNote(doc, f, x, k, na, o.seal); return; } if (s.state === "na") { await naNote(doc, f, x, k, s.note, o.seal); return; }
         { const st = o.pt ? await o.pt() : null; if (st && st.months.some((m) => m.rows.length)) await (await import("./ptStatement")).ptPages(doc, f, st); }   // the PT statement for these months, then the challans
-        for (const sp of x.statutory.filter((z) => z.kind === "pt" && z.proof_path)) await appendFile(doc, f, `Professional tax, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(sp.proof_path!));
+        for (const sp of x.statutory.filter((z) => z.kind === "pt")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `Professional tax ${PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
         await filesOf(doc, f, x, ["pt"], o.read, fileLabel); return;
       case "bonus": case "bonus_register": await bonusNote(doc, f, x, o.seal); return;
       case "left": await leftTable(doc, f, x); await settlementLetters(doc, f, x, o.seal, o.read); return;

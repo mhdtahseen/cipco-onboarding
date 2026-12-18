@@ -17,8 +17,8 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 | 5 | Pay slips | Made from the approved payroll |
 | 6 | Recoveries | Made from advances and deductions |
 | 7 | Attendance | Made from the attendance sheet |
-| 8 | PF challan, ECR, receipt | Upload per month; or a signed exemption note while the company is PF exempt (Company page) |
-| 9 | Professional Tax payments, challans and receipt | The PT statement (made), plus the challan / receipt of each month: uploaded here, or attached to a PT remittance in Payroll → PF / ESI |
+| 8 | PF challan, ECR, receipt | The papers attached to the PF payment in Payroll → Statutory, or uploaded here per month; or a signed exemption note while the company is PF exempt (Company page) |
+| 9 | Professional Tax payments, challans and receipt | The PT statement (made), plus the **challan and payment receipt attached to the PT payment in Payroll → Statutory**. Nothing is uploaded in the pack: each month shows the papers found there, or an "Add in Payroll → Statutory" button that opens that project and month |
 | 10 | Bonus | A signed note (no bonus paid) |
 | 11 | Left workmen and F&F | Made from exits and settlements |
 | 12 | Bonus register | A signed note |
@@ -73,3 +73,4 @@ Employer contributions (employer PF, admin charges, employer ESI) are **delibera
 - **18 Dec 2026:** **View all (PDF)** on uploaded items (1, 4, 8, 9), so the PT challans and receipts can be seen as one document without downloading the whole pack.
 - **18 Dec 2026:** pay slips in the pack show the employee code. Slips for a month where the company bore the PT (October 2026) no longer show it as a deduction with a lower net; they show the payroll's own figures and a one-line note. This applies to the same slips in Payroll, the emailed slip and the payroll register too.
 - **18 Dec 2026:** item 4 starts with a salary summary page per month (gross, deductions, net, paid by mode, not yet paid). No employer contributions.
+- **18 Dec 2026:** PT papers are no longer uploaded in the pack. They are attached to the payment in Payroll → Statutory (challan, payment receipt; for PF also the ECR) and the pack reads them from there (`statutory_payment_files`, migration `2026-12-statutory-files.sql`). PT files uploaded in packs before this stay where they are.

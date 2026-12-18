@@ -224,7 +224,16 @@ A vendor may bill you every **week, fortnight or month**, and the bill may diffe
 
 **Money and expenses**
 - Each salary payment adds to **one Salaries & wages expense** for that month on the project (for example "Salaries · Oct 2026 · 24 people paid"); voiding a payment lowers it. The expense is the **net** paid.
-- **Statutory tab:** what is to be remitted for the month from the approved payroll (PF: employee + employer + admin / EDLI; ESI: employee + employer; Professional Tax), with due dates (PF and ESI by the 15th of the next month, PT by month end), what has been remitted and what is left. **Record** each remittance (challan number); it posts a **Statutory / compliance** expense. Together the two give the true cost of the people with nothing counted twice.
+- **Statutory tab** (re-laid out 18 Dec 2026): what is to be remitted for the month from the approved payroll, and what has been remitted.
+  - **Why this layout:** the old tab was one table and one long row of unlabelled boxes, with a single optional "proof". It did not say what was overdue, and the challans had to be uploaded a second time in the compliance pack.
+  - **A card each for Provident fund, ESI and Professional tax:** the amount and what it is made of, a status (Due by a date, Part remitted, Overdue since a date, Remitted ✓, Nothing due), a bar of how much is remitted, and **Record payment**.
+  - **Record payment** opens one form for that item with labelled fields: amount (filled with what is left), paid on, challan / reference number, note, and a box for each paper: **challan** and **payment receipt** (PF also **ECR**). Papers can be left for later.
+  - **Each payment** is listed on its card with its papers as green chips (tap to open, ✕ to remove a wrong one) and a dashed "+ Challan / + Payment receipt" chip for any paper still missing.
+  - **Other remittances** (TDS, anything else) have their own section below.
+  - Recording a payment posts a **Statutory / compliance** expense and takes it off Expenses → Due. A payment is never edited: void it and record the right one.
+  - **The compliance pack reads the PF and PT papers from here** (items 8 and 9), so nothing is uploaded twice. The pack's "Add in Payroll → Statutory" button opens this tab on the right project and month.
+  - Due dates: PF and ESI by the 15th of the next month, PT by month end. One entry per project per month.
+  - Engineering: `src/components/payroll/StatutoryTab.tsx`; tables `statutory_payments` and `statutory_payment_files` (kind challan / receipt / ecr / other; migration `2026-12-statutory-files.sql`; a file belongs to the payment's project, is never edited, and nothing changes on a voided payment); files stored under `statutory/<project>/` through `/api/payroll/proof`. Test: `tests/db/statutory-files.test.mjs`.
 - **Advances tab:** record an advance (amount, monthly instalment). It is recovered through payroll each month, never more than what is owed or than the net pay available; an advance already recovered from cannot be voided.
 - **Project overview → Salary cost:** salaried **CTC** per month and a year, the estimated monthly cost of daily-wage workers, the total cost to the company, by department, and where the latest payroll stands.
 

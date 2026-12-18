@@ -14,7 +14,7 @@ import { openViewer } from "@/lib/viewer";
 export type PackSummary = { id: string; complete: boolean; missing: string[]; override_reason: string | null; override_at: string | null };
 type Pack = PackSummary & { from_month: string | null; to_month: string | null; na: Record<string, string> };
 type PFile = { id: string; item: FileItem; month: string | null; path: string; name: string };
-type Res = { none?: true; error?: string; pack: Pack; months: string[]; states: ItemState[]; files: PFile[]; pfRegistered: boolean; people: number; leavers: number; runs: { pay_month: string; status: string }[]; statutory: { kind: string; pay_month: string; challan_no: string }[] };
+type Res = { none?: true; error?: string; pack: Pack; months: string[]; states: ItemState[]; files: PFile[]; pfRegistered: boolean; people: number; leavers: number; runs: { pay_month: string; status: string }[]; projectId?: string; statutory: { kind: string; pay_month: string; challan_no: string; files: { kind: string; path: string }[] }[] };
 
 const CHIP = { ready: "bg-green-50 text-green-800", missing: "bg-amber-50 text-amber-800", na: "bg-slate-100 text-slate-600" } as const;
 const CHIP_LABEL = { ready: "Ready", missing: "Missing", na: "Not applicable" } as const;
@@ -82,14 +82,19 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
       <button type="button" className="text-blue-700 hover:underline" onClick={() => show(f)}>View</button>
       {blackOut(item) && <button type="button" className="text-blue-700 hover:underline disabled:opacity-50" disabled={!!busy} title="Hide details on this file and replace it" onClick={() => editFile(f)}>{busy === `edit|${f.id}` ? "Opening…" : "Redact"}</button>}
       <button type="button" className="text-slate-400 hover:text-red-700" aria-label={`Remove ${f.name}`} onClick={() => remove(f)}>✕</button></span>));
-  const fromPayroll = (kind: string, m: string) => r.statutory.filter((s) => s.kind === kind && s.pay_month === m).map((s, i) => <span key={i} className="text-xs text-green-700">✓ from Payroll → Statutory{s.challan_no ? ` (${s.challan_no})` : ""}</span>);
+  // the papers attached to the remittance in Payroll → Statutory (2026-12-statutory-files.sql): shown here, never uploaded here
+  const PAPER: Record<string, string> = { challan: "Challan", ecr: "ECR", receipt: "Payment receipt", other: "Proof" };
+  const payrollHref = (m: string) => `/payroll?tab=statutory${r.projectId ? `&p=${r.projectId}` : ""}&m=${m.slice(0, 7)}`;
+  const fromPayroll = (kind: string, m: string) => r.statutory.filter((s) => s.kind === kind && s.pay_month === m).flatMap((s, i) => s.files.map((f, j) => <a key={`${i}-${j}`} className="inline-flex items-center gap-1 rounded-full bg-green-50 text-green-800 px-2 py-0.5 text-xs underline" href={`/api/payroll/proof?path=${encodeURIComponent(f.path)}`} target="_blank" rel="noreferrer" title="From Payroll → Statutory">{PAPER[f.kind] ?? "Proof"}{s.challan_no ? ` (${s.challan_no})` : ""}</a>));
+  const ptMonth = (m: string) => { const got = r.statutory.some((s) => s.kind === "pt" && s.pay_month === m && s.files.length) || files.some((f) => f.item === "pt" && f.month === m);
+    return <a className={got ? "tlink text-xs" : "btn btn-sm"} href={payrollHref(m)}>{got ? "Payroll → Statutory" : "Add in Payroll → Statutory"}</a>; };
 
   const uploads = (k: ItemKey) => {
     const s = st(k); if (s.state === "na" && !(k === "pt" && pack.na?.pt)) return null;
     if (k === "undertaking") return <div className="flex flex-wrap items-center gap-2">{fileChips("undertaking", null)}{upBtn("undertaking", null, files.some((f) => f.item === "undertaking") ? "Add another" : "Upload signed copy")}</div>;
     if (k === "payment_proof") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fileChips("payment_proof", m)}{upBtn("payment_proof", m)}</div>)}</div>;
     if (k === "pf") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pf", m)}{PF_PARTS.map((p) => <span key={p.key} className="inline-flex flex-wrap items-center gap-1">{fileChips(p.key, m)}{upBtn(p.key, m, p.label)}</span>)}</div>)}</div>;
-    if (k === "pt") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pt", m)}{fileChips("pt", m)}{upBtn("pt", m)}</div>)}</div>;
+    if (k === "pt") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pt", m)}{fileChips("pt", m)}{ptMonth(m)}</div>)}<p className="text-xs text-slate-400">The PT challan and receipt are attached to the payment in Payroll → Statutory; the pack takes them from there.</p></div>;
     return null;
   };
 

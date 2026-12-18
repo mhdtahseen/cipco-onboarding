@@ -27,7 +27,7 @@ export type PackData = {
   advances: { id: string; employee_id: string; amount: number; given_on: string; instalment: number; note: string }[];
   recoveries: { advance_id: string; amount: number; pay_month: string }[];
   payments: { line_id: string; amount: number; mode: string; paid_on: string; reference: string }[];
-  statutory: { kind: string; pay_month: string; amount: number; paid_on: string; challan_no: string; proof_path: string | null }[];
+  statutory: { id: string; kind: string; pay_month: string; amount: number; paid_on: string; challan_no: string; proof_path: string | null; files: { kind: string; path: string; name: string }[] }[];   // files: the challan, receipt and ECR attached in Payroll → Statutory (2026-12-statutory-files.sql)
   files: PackFile[]; pfRegistered: boolean; onRolls: number; ptCompanyMonths: string[];
 };
 
@@ -150,7 +150,9 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   const recoveries = recs.map((r) => ({ advance_id: r.advance_id, amount: n(r.amount), pay_month: recRuns[r.run_id] ?? "" }));
 
   const payments = approved.length ? (await all<any>((a, b) => sb.from("payroll_payments").select("line_id,amount,mode,paid_on,reference").in("run_id", approved.map((r) => r.id)).is("voided_at", null).order("paid_on").range(a, b))).map((p) => ({ ...p, amount: n(p.amount) })) : [];
-  const { data: st } = months.length ? await sb.from("statutory_payments").select("kind,pay_month,amount,paid_on,challan_no,proof_path").eq("project_id", pid).in("pay_month", months).is("voided_at", null).order("paid_on") : { data: [] };
+  const { data: st } = months.length ? await sb.from("statutory_payments").select("id,kind,pay_month,amount,paid_on,challan_no,proof_path").eq("project_id", pid).in("pay_month", months).is("voided_at", null).order("paid_on") : { data: [] };
+  const stIds = ((st || []) as { id: string }[]).map((x) => x.id);
+  const statFiles = stIds.length ? ((await sb.from("statutory_payment_files").select("payment_id,kind,path,name").in("payment_id", stIds).order("created_at")).data || []) as { payment_id: string; kind: string; path: string; name: string }[] : [];   // none before the migration
 
   const { data: ptc } = months.length ? await sb.from("payroll_pt_company").select("pay_month").eq("project_id", pid).in("pay_month", months) : { data: [] };
   const ptCompanyMonths = [...new Set(((ptc || []) as { pay_month: string }[]).map((r) => String(r.pay_month)))];
@@ -163,14 +165,15 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   }
   return {
     invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leave, clientCodes, leavers, exitOf, advances, recoveries, payments,
-    statutory: ((st || []) as any[]).map((s) => ({ ...s, pay_month: String(s.pay_month), amount: n(s.amount) })), files: (filesRes.data || []) as PackFile[],
+    statutory: ((st || []) as any[]).map((s) => { const fs = statFiles.filter((f) => f.payment_id === s.id).map((f) => ({ kind: f.kind, path: f.path, name: f.name }));   // before the files table: the one proof on the payment
+      return { ...s, pay_month: String(s.pay_month), amount: n(s.amount), files: fs.length || !s.proof_path ? fs : [{ kind: "other", path: s.proof_path, name: "Proof of payment" }] }; }), files: (filesRes.data || []) as PackFile[],
     pfRegistered: (company.pfStatus || "").trim() === PF_REGISTERED, onRolls, ptCompanyMonths,
   };
 }
 
 export function factsOf(d: PackData): Facts {
   const ptDeducted = [...new Set([...d.lines.filter((l) => l.pt > 0).map((l) => l.pay_month), ...d.ptCompanyMonths])];   // PT owed that month: deducted, or paid by the company
-  const proof = (k: string) => [...new Set(d.statutory.filter((s) => s.kind === k && s.proof_path).map((s) => s.pay_month))];
+  const proof = (k: string) => [...new Set(d.statutory.filter((s) => s.kind === k && s.files.length).map((s) => s.pay_month))];
   return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), pfRegistered: d.pfRegistered, na: d.pack.na || {}, noClientCode: d.clientCodes ? d.people.filter((e) => !d.clientCodes![e.id]).map((e) => e.full_name) : [], people: d.people.length, left: d.leavers.length, fnfNoProof: d.leavers.filter((l) => l.fnf && !l.fnf.proof_path).map((l) => l.employee.full_name) };
 }
 

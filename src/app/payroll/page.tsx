@@ -23,10 +23,11 @@ const TABS: readonly (readonly [Tab, string])[] = [["run", "Payroll run"], ["pay
 // Joined on or before the 20th: paid for the month. Joined after the 20th: paid in the next run (the full month plus the days from joining).
 export default function Payroll() {
   const today = istToday();
-  const [projects, setProjects] = useState<Project[]>([]); const [pid, setPid] = useState(""); const [tab, setTab] = useState<Tab>("run"); useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (t && TABS.some(([k]) => k === t)) setTab(t as Tab); }, []); const { tabs: shownTabs } = useAllowedTabs("payroll", TABS, tab, setTab);
+  const [projects, setProjects] = useState<Project[]>([]); const [pid, setPid] = useState(""); const [tab, setTab] = useState<Tab>("run"); useEffect(() => { const q = new URLSearchParams(window.location.search); const t = q.get("tab"); if (t && TABS.some(([k]) => k === t)) setTab(t as Tab); const m = q.get("m"); if (m && /^\d{4}-\d{2}$/.test(m)) setYm(m); }, []); const { tabs: shownTabs } = useAllowedTabs("payroll", TABS, tab, setTab);
+  // ?tab= &p= &m= open a tab, project and month (the compliance pack links here)
   // default month: the month whose last day has come (or is today); in the first days of a month, the month just ended
   const [ym, setYm] = useState(() => { const t = istToday(); const last = new Date(Number(t.slice(0, 4)), Number(t.slice(5, 7)), 0).getDate(); return Number(t.slice(8)) >= last ? t.slice(0, 7) : addMonth(t.slice(0, 7), -1); });
-  useEffect(() => { (async () => { const { data } = await supabase().from("projects").select("*").eq("status", "active").order("name"); const pl = (data || []) as Project[]; setProjects(pl); setPid((c) => c || pl[0]?.id || ""); })(); }, []);
+  useEffect(() => { (async () => { const { data } = await supabase().from("projects").select("*").eq("status", "active").order("name"); const pl = (data || []) as Project[]; setProjects(pl); const want = new URLSearchParams(window.location.search).get("p"); setPid((c) => c || (pl.some((x) => x.id === want) ? want! : pl[0]?.id) || ""); })(); }, []);
   const P = usePayroll(pid, ym); const win = creditWindow(ym);
   const proj = projects.find((p) => p.id === pid);
 

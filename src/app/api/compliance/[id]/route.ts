@@ -16,7 +16,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const d = await gather(sb, invoice, pack); const states = await statusOf(sb, d);
     return NextResponse.json({
       pack: d.pack, months: d.months, states, files: d.files, pfRegistered: d.pfRegistered, people: d.people.length, leavers: d.leavers.length,
-      runs: d.runs, statutory: d.statutory.filter((s) => s.proof_path && (s.kind === "pt" || s.kind === "pf")).map((s) => ({ kind: s.kind, pay_month: s.pay_month, challan_no: s.challan_no })),
+      runs: d.runs, projectId: d.project.id, statutory: d.statutory.filter((s) => s.kind === "pt" || s.kind === "pf").map((s) => ({ kind: s.kind, pay_month: s.pay_month, challan_no: s.challan_no, files: s.files.map((f) => ({ kind: f.kind, path: f.path })) })),
     });
   } catch (e: any) { return NextResponse.json({ error: e.message }, { status: 500 }); }
 }
