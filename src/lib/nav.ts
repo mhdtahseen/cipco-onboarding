@@ -40,7 +40,7 @@ export const NAV: NavItem[] = [
   { href: "/meals", label: "Meals", icon: "utensils", section: "Operations", module: "meals", roles: ["admin", "viewer"], paths: ["/meals"] },
   { href: "/accommodation", label: "Accommodation", icon: "bed", section: "Operations", module: "accommodation", roles: ["admin", "viewer"], paths: ["/accommodation"] },
   { href: "/letters", label: "Letters", icon: "letter", section: "Operations", module: "letters", roles: ["admin", "staff", "viewer"], paths: ["/letters", "/api/official-letters"] },
-  { href: "/site-supplies", label: "Site supplies", icon: "wheelbarrow", section: "Operations", module: "site_supplies", roles: CONSUMABLES_ROLES, paths: ["/site-supplies", "/gas", "/equipment", "/api/gas"], bar: CONSUMABLES_BAR },
+  { href: "/site-supplies", label: "Site supplies", icon: "wheelbarrow", section: "Operations", module: "site_supplies", roles: CONSUMABLES_ROLES, paths: ["/site-supplies", "/gas", "/equipment", "/api/gas", "/api/machines"], bar: CONSUMABLES_BAR },
   { href: "/inventory", label: "Purchases", icon: "box", section: "Operations", module: "inventory", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/inventory", "/api/inventory"], bar: ["site_engineer", "supervisor", "attendance"] },
   // PPE register (2026-12-ppe.sql). Site Engineers and Supervisors get it from Monday 21 Dec 2026 (decided 2026-12-18); until then only Admin, Operations, Viewer.
   { href: "/ppe", label: "PPE", icon: "hard-hat", section: "Operations", module: "ppe", roles: ["admin", "staff", "site_engineer", "supervisor", "attendance", "viewer"], paths: ["/ppe"], siteFrom: "2026-12-21" },

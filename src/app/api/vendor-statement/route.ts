@@ -30,9 +30,13 @@ export async function GET(req: NextRequest) {
     const { data, error } = await sb.from("attendance").select("employee_id, work_date, breakfast_vendor_id, lunch_vendor_id, dinner_vendor_id").eq("project_id", project).gte("work_date", from).lte("work_date", to).order("work_date").range(off, off + 999);
     if (error) return new NextResponse(error.message, { status: 500 }); rows.push(...((data || []) as MealRowLite[])); if (!data || data.length < 1000) break;
   }
+  // machine operators we feed (2026-12-machines-operators.sql): billed like everyone (none before it is run)
+  const { data: ops } = await sb.from("operator_days").select("operator_id, work_date, breakfast_vendor_id, lunch_vendor_id, dinner_vendor_id").eq("project_id", project).eq("status", "present").gte("work_date", from).lte("work_date", to);
+  const opIds = new Set<string>(); ((ops || []) as { operator_id: string; work_date: string; breakfast_vendor_id: string | null; lunch_vendor_id: string | null; dinner_vendor_id: string | null }[]).forEach(({ operator_id, ...r }) => { opIds.add(operator_id); rows.push({ ...r, employee_id: operator_id }); });
   const ids = [...new Set(rows.filter((r) => [r.breakfast_vendor_id, r.lunch_vendor_id, r.dinner_vendor_id].includes(vendor)).map((r) => r.employee_id))];
   const people = new Map<string, Who>(); const names = p.get("names") === "1";
   if (names && ids.length) for (let i = 0; i < ids.length; i += 200) { const { data } = await sb.from("employees").select("id, full_name, emp_no").in("id", ids.slice(i, i + 200)); (data || []).forEach((e: any) => people.set(e.id, { name: e.full_name, emp_no: e.emp_no })); }
+  if (names && opIds.size) { const { data } = await sb.from("equipment_operators").select("id, name").in("id", [...opIds]); (data || []).forEach((o: any) => people.set(o.id, { name: `${o.name} (machine operator)`, emp_no: "" })); }
 
   // tea by the cup (2026-11-tea.sql; no table before it is run = no tea)
   const { data: tea } = await sb.from("tea_counts").select("project_id, work_date, round, vendor_id, cups").eq("project_id", project).eq("vendor_id", vendor).gte("work_date", from).lte("work_date", to);

@@ -6,7 +6,7 @@ export const NOTIF_CATEGORIES: { key: NotifCategory; label: string; about: strin
   { key: "attendance", label: "Attendance", about: "Days to fill, catch-ups for new people, a day opened for you to edit", icon: "check" },
   { key: "payroll", label: "Payroll", about: "A month's payroll approved, advances given", icon: "wallet" },
   { key: "purchases", label: "Purchases", about: "Bills to review, sent back or approved, and the JSL portal", icon: "cart" },
-  { key: "site_supplies", label: "Site supplies", about: "Gas orders to approve, approved or rejected, and gas running low", icon: "box" },
+  { key: "site_supplies", label: "Site supplies", about: "Gas orders to approve, approved or rejected, gas running low, hired machines started without documents and machine or operator documents expiring", icon: "box" },
   { key: "transport", label: "Transport", about: "Errands asked for by the transport vendor", icon: "truck" },
   { key: "expenses", label: "Expenses", about: "Travel (Mobilisation) a person paid for and is to be reimbursed", icon: "receipt" },
   { key: "invoices", label: "Invoices", about: "Bills issued without their compliance pack", icon: "file" },

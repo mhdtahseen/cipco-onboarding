@@ -10,6 +10,7 @@ import LandlordsRooms from "@/components/accommodation/LandlordsRooms";
 import RentTab from "@/components/accommodation/RentTab";
 import PaymentsTab from "@/components/accommodation/PaymentsTab";
 import { PageLoader } from "@/components/Loader";
+import OperatorStays from "@/components/accommodation/OperatorStays";
 
 type Tab = "overview" | "landlords" | "rent" | "payments";
 const TABS: [Tab, string][] = [["overview", "Overview"], ["landlords", "Landlords & rooms"], ["rent", "Rent"], ["payments", "Payments"]];
@@ -56,7 +57,7 @@ export default function Accommodation() {
       {err && <p className="warn" role="alert">{err}</p>}{msg && <p className="text-sm text-green-700" role="status">{msg}</p>}{loading && <PageLoader />}
 
       {!loading && !err && pid && <>
-        {tab === "overview" && <Overview a={acc} people={people} go={go} />}
+        {tab === "overview" && <><Overview a={acc} people={people} go={go} /><OperatorStays projectId={pid} today={today} /></>}
         {tab === "landlords" && <LandlordsRooms a={acc} focus={focus} />}
         {tab === "rent" && <RentTab a={acc} openFor={payLandlord} />}
         {tab === "payments" && <PaymentsTab key={histLandlord ?? "all"} a={acc} landlord={histLandlord} />}</>}

@@ -42,6 +42,9 @@ export default function Meals() {
   useEffect(() => { if (!pid) return; let live = true; (async () => {
     const sb = supabase(); const all: MealRow[] = [];
     for (let from = 0; ; from += 1000) { const { data, error } = await sb.from("attendance").select("employee_id, work_date, breakfast_vendor_id, lunch_vendor_id, dinner_vendor_id").eq("project_id", pid).order("work_date").range(from, from + 999); if (error) { setErr(error.message); break; } all.push(...((data || []) as MealRow[])); if (!data || data.length < 1000) break; }
+    // machine operators we feed (2026-12-machines-operators.sql): their meals count like everyone's (none before it is run)
+    const oq = await sb.from("operator_days").select("operator_id, work_date, breakfast_vendor_id, lunch_vendor_id, dinner_vendor_id").eq("project_id", pid).eq("status", "present");
+    if (!oq.error) all.push(...((oq.data || []) as { operator_id: string; work_date: string; breakfast_vendor_id: string | null; lunch_vendor_id: string | null; dinner_vendor_id: string | null }[]).map(({ operator_id, ...r }) => ({ ...r, employee_id: operator_id })));
     const tq = await sb.from("tea_counts").select("project_id, work_date, round, vendor_id, cups").eq("project_id", pid);   // tea by the cup (2026-11-tea.sql; none before it is run)
     if (live) setTeas(tq.error ? [] : ((tq.data || []) as TeaCount[]).map((t) => ({ ...t, cups: Number(t.cups) })));
     const { data: ppl } = await sb.rpc("attendance_roster", { p_project: pid, p_from: `${month}-01`, p_to: `${month}-${String(lastDay(month)).padStart(2, "0")}` });

@@ -41,6 +41,13 @@ inventory and currency) is in git history before this change.
 - [ ] **Safety (HSE)**: PPE issue register (reuse the inventory issue / return), toolbox talks, safety induction records, incident and near-miss log with photos
 - [x] **Daily progress report** (Progress page, replaced Sites today): built 2026-12-18, migration `2026-12-progress.sql` run. Site Engineer fills (work-order lines by quantity / % today / text, extra work not billed, hold-ups, 1–5 photos compressed on the phone, tomorrow's plan), office reviews or sends back, reminders 5:30 / 6:30, late after 7:00 pm, WhatsApp share, weekly summary
 
+## Hired machines (docs/HIRED_MACHINES.md)
+
+- [x] **Hires, documents, monthly hire, diesel, operators**: built 2026-12-18. Migrations `2026-12-machines-hire.sql`, `-monthly`, `-diesel`, `-operators` run on live 2026-12-18. Inside / outside vendor per project; RC, insurance, Form 10, PUC, licence, Aadhaar with warning on Start + Admin told + Admin "allow without"; swaps of machine / operator; monthly terms (all optional) checked against bills; hour meter; diesel bought at a pump (ferrying, approval → Expenses, stock in cans, L/h); operator salary / room / food (own attendance block, meals billed to the food vendor, never on payroll); cost per working hour and break-even
+- [ ] **Vendor self-entry page**: the vendor enters machine and operator details and uploads the papers, we approve (reuse the transport vendor portal link + PIN)
+- [ ] Operator meals in the Forecast; operator tea per person (tea is per round today)
+- [ ] Not yet tried in a browser on a phone (Hires, Diesel, Start with warning / meter photo, Attendance operators block)
+
 ## Progress report: later (to judge competence, not only discipline)
 
 What it shows today: whether the report comes in on time and whether the site is active. To judge whether the team and the Site Engineer are performing:

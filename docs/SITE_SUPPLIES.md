@@ -2,6 +2,8 @@
 
 A step-by-step guide to the **Site supplies** page (menu: **Operations → Site supplies**), which brings gas cylinders and hired cranes, manlifts and trucks together: who does what, every tab, the money rules with worked examples, where each figure goes, the database behind it, and the limits. Written 5 Nov 2026; it replaces the separate gas and hired-equipment guides. For attendance, meals, transport and rent see [OPERATIONS_GUIDE.md](OPERATIONS_GUIDE.md); for roles see [ROLES_AND_ATTENDANCE.md](ROLES_AND_ATTENDANCE.md).
 
+> **Update 18 Dec 2026:** machines are now put on a **hire** (on call or monthly), outside vendors need machine and operator documents, and diesel and operators we pay, house or feed are tracked. See [HIRED_MACHINES.md](HIRED_MACHINES.md). A machine must be on a hire to be logged; the existing Patel Cranes machines were moved onto an on-call hire automatically.
+
 ---
 
 ## 1. In one page
