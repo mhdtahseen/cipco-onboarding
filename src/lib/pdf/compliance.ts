@@ -232,10 +232,12 @@ export async function leftTable(doc: PDFDocument, f: Fonts, x: PackData) {
     cols: [{ h: "Sr. No. in Employee Register", w: 3, align: "center" }, { h: "Employee Code", w: 4 }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, { h: "Date of joining", w: 4.2 }, { h: "Last working day", w: 4.2 }, { h: "Reason for exit", w: 9 }, { h: "Full & final settlement", w: 5 }, { h: "Net settled", w: 4, align: "right" }, { h: "Paid", w: 6 }],
     rows: x.leavers.map((l) => [String(srOf[l.employee.id] ?? ""), codeOf(x, l.employee), l.employee.full_name, l.employee.designation ?? "", d(l.employee.join_date), d(l.lastDay), l.reason, l.settlement ? `${l.settlement.ref_no}, ${d(l.settlement.issued_on)}` : "Not issued yet", l.fnf ? amt(Math.round(Number(l.fnf.amount))) : net(l),
       l.fnf ? `${d(l.fnf.paid_on)}, ${MODE_LABEL[l.fnf.mode] ?? l.fnf.mode}${l.fnf.reference ? `, ${l.fnf.reference}` : ""}` : ""]),
-    empty: "Nil: nobody left in these months.", foot: x.leavers.length ? "Each full and final settlement letter follows, with its proof of payment where it was paid on settlement." : undefined });
+    empty: "Nil: nobody left in these months.", foot: x.leavers.length ? `Each full and final settlement letter follows, with its proof of payment where it was paid on settlement.${x.leavers.some((l) => l.notices?.length) ? " For those who left without notice, the notices for unauthorised absence sent to them come before their settlement." : ""}` : undefined });
 }
 export async function settlementLetters(doc: PDFDocument, f: Fonts, x: PackData, seal: boolean, read?: (p: string) => Promise<Uint8Array | null>) {
   for (const l of x.leavers) {
+    // someone who left without notice: the notices for unauthorised absence sent to them first, in the order they were issued
+    for (const n of l.notices ?? []) { const { bytes } = await issuedLetterPdf(n, seal); await appendFile(doc, f, `${n.vars?.subject || "Notice for unauthorised absence"}: ${l.employee.full_name}`, bytes); }
     if (!l.settlement) continue;
     const { bytes } = await issuedLetterPdf(l.settlement, seal); await appendFile(doc, f, `Full and final settlement: ${l.employee.full_name}`, bytes);
     if (l.fnf && read) await appendFnfProof(doc, f, l.employee.full_name, l.fnf, read);

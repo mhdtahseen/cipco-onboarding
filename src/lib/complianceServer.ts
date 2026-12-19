@@ -12,7 +12,7 @@ import type { Employee, LetterRow } from "./types";
 export type Pack = { id: string; invoice_id: string; project_id: string; from_month: string | null; to_month: string | null; na: Record<string, string>; complete: boolean; missing: string[]; override_reason: string | null; override_at: string | null };
 export type PackFile = { id: string; item: FileItem; month: string | null; path: string; name: string; created_at: string };
 export type PLine = { id: string; run_id: string; employee_id: string; kind: "salaried" | "daily"; days_in_month: number; paid_days: number; lop_days: number; gross: number; deductions: number; net: number; pf_emp: number; pf_er: number; pf_admin: number; esi_emp: number; esi_er: number; pt: number; er_total: number; pay_mode: string; held: boolean; items: { kind: "earning" | "deduction"; label: string; amount: number; note?: string }[]; snapshot: Record<string, any>; pay_month: string };
-export type Leaver = { employee: Employee; lastDay: string; reason: string; exitId: string | null; settlement: LetterRow | null; fnf: FnfPaid | null };   // fnf: the settlement as paid, with its proof (2026-12-fnf-payment.sql)
+export type Leaver = { employee: Employee; lastDay: string; reason: string; exitId: string | null; settlement: LetterRow | null; fnf: FnfPaid | null; notices: LetterRow[] };   // fnf: the settlement as paid, with its proof (2026-12-fnf-payment.sql)
 export type PackData = {
   invoice: { id: string; invoice_no: string | null; bill_no: number; invoice_date: string; status: string; project_id: string; client_id: string };
   project: { id: string; name: string; location: string | null }; client: string | null;
@@ -131,13 +131,16 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   const leftIds = people.filter((e) => exitOf[e.id] && windowFrom && exitOf[e.id].lastDay >= windowFrom).map((e) => e.id);
   const letters: LetterRow[] = [];
   for (const c of chunks(leftIds)) { const { data } = await sb.from("letters").select("*").eq("kind", "settlement").in("employee_id", c).order("issued_on", { ascending: false }); letters.push(...((data || []) as LetterRow[])); }
+  // the notices for unauthorised absence sent to someone who left without notice (absconding): they go in the pack before the settlement, oldest first
+  const absNotices: LetterRow[] = [];
+  for (const c of chunks(leftIds)) { const { data } = await sb.from("letters").select("*").eq("kind", "absconding_notice").in("employee_id", c).order("issued_on").order("ref_no"); absNotices.push(...((data || []) as LetterRow[])); }
   const paidX: (FnfPaid & { exit_id: string; letter_id: string | null })[] = [];
   for (const c of chunks(leftIds)) { const { data, error } = await sb.from("exit_settlements").select("exit_id,letter_id,amount,mode,paid_on,reference,proof_path,ack_path").in("employee_id", c).is("voided_at", null); if (!error) paidX.push(...((data || []) as typeof paidX)); }
   const leavers: Leaver[] = leftIds.map((id) => {
     const e = people.find((p) => p.id === id)!; const x = exits.filter((y) => y.employee_id === id).sort((p, q) => q.last_day.localeCompare(p.last_day))[0];
     const fnf = x ? paidX.find((p) => p.exit_id === x.id) ?? null : null;
     const settlement = (fnf?.letter_id ? letters.find((l) => l.id === fnf.letter_id) : null) ?? letters.find((l) => l.employee_id === id && (!x || !l.exit_id || l.exit_id === x.id)) ?? null;
-    return { employee: e, lastDay: exitOf[id].lastDay, reason: exitOf[id].reason, exitId: x?.id ?? null, settlement, fnf };
+    return { employee: e, lastDay: exitOf[id].lastDay, reason: exitOf[id].reason, exitId: x?.id ?? null, settlement, fnf, notices: absNotices.filter((l) => l.employee_id === id && (!x || !l.exit_id || l.exit_id === x.id)) };
   }).sort((a, b) => a.lastDay.localeCompare(b.lastDay));
 
   // advances on this project and what payroll recovered (in every month, so the balance is right)

@@ -18,7 +18,7 @@ export const ITEMS: ItemDef[] = [
   { key: "pf", no: 8, label: "PF Challan, ECR copy and payment receipt", kind: "upload", help: "For each month: the challan, the ECR and the payment receipt." },
   { key: "pt", no: 9, label: "Professional Tax payments, challans and receipt", kind: "upload", help: "The PT challan and receipt of each month, attached to the payment in Payroll → Statutory." },
   { key: "bonus", no: 10, label: "Statutory Bonus payment and proof", kind: "fixed", help: "No bonus is paid." },
-  { key: "left", no: 11, label: "Left workmen details with full & final copy", kind: "generated", help: "Who left in these months, with their full and final settlement letter." },
+  { key: "left", no: 11, label: "Left workmen details with full & final copy", kind: "generated", help: "Who left in these months, with their full and final settlement letter (and, for those who left without notice, the absence notices sent to them)." },
   { key: "bonus_register", no: 12, label: "Bonus Register (Form C & D)", kind: "fixed", help: "No bonus is paid." },
 ];
 export const ITEM = Object.fromEntries(ITEMS.map((i) => [i.key, i])) as Record<ItemKey, ItemDef>;

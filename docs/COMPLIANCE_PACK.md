@@ -20,7 +20,7 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 | 8 | PF challan, ECR, receipt | The papers attached to the PF payment in Payroll → Statutory, or uploaded here per month; or a signed exemption note while the company is PF exempt (Company page) |
 | 9 | Professional Tax payments, challans and receipt | The PT statement (made), plus the **challan and payment receipt attached to the PT payment in Payroll → Statutory**. Nothing is uploaded in the pack: each month shows the papers found there, or an "Add in Payroll → Statutory" button that opens that project and month |
 | 10 | Bonus | A signed note (no bonus paid) |
-| 11 | Left workmen and F&F | Made from exits and settlements |
+| 11 | Left workmen and F&F | Made from exits and settlements. For someone who left without notice, the absence notices sent to them come before their settlement |
 | 12 | Bonus register | A signed note |
 
 ## How to use it
@@ -74,3 +74,4 @@ Employer contributions (employer PF, admin charges, employer ESI) are **delibera
 - **18 Dec 2026:** pay slips in the pack show the employee code. Slips for a month where the company bore the PT (October 2026) no longer show it as a deduction with a lower net; they show the payroll's own figures and a one-line note. This applies to the same slips in Payroll, the emailed slip and the payroll register too.
 - **18 Dec 2026:** item 4 starts with a salary summary page per month (gross, deductions, net, paid by mode, not yet paid). No employer contributions.
 - **18 Dec 2026:** PT papers are no longer uploaded in the pack. They are attached to the payment in Payroll → Statutory (challan, payment receipt; for PF also the ECR) and the pack reads them from there (`statutory_payment_files`, migration `2026-12-statutory-files.sql`). PT files uploaded in packs before this stay where they are.
+- **19 Dec 2026:** item 11 includes the notices for unauthorised absence (absconding notices) of each leaver, oldest first, before their full and final settlement.
