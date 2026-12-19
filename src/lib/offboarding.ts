@@ -32,7 +32,7 @@ export const REHIRE: Record<Rehire, string> = { yes: "Yes", conditional: "With c
 export const NO_ITEMS: ItemKey[] = ["assets", "accommodation", "handover"];
 export const NO_AMOUNT: ItemKey[] = ["assets", "accommodation"];
 export const ITEMS: { key: ItemKey; label: string; hint: string }[] = [
-  { key: "assets", label: "Company items returned", hint: "ID card, PPE, tools, SIM, keys." },
+  { key: "assets", label: "Company items returned", hint: "Gate pass (handed back to the client), ID card, PPE, tools, SIM, keys." },
   { key: "handover", label: "Work handed over", hint: "To the Site Engineer or whoever takes over." },
   { key: "accommodation", label: "Accommodation vacated", hint: "Bed freed in the Accommodation module." },
   { key: "advances", label: "Advances settled", hint: "Outstanding advances recovered from the final pay or written off." },

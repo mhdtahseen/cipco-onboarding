@@ -13,7 +13,7 @@ type Row = { doc_type: string; status: string; file_path: string | null; notes: 
 const STATUS = ["pending", "received", "verified", "not_required"];
 
 export default function DocsTab({ emp }: { emp: Employee }) {
-  const [rows, setRows] = useState<Record<string, Row>>({}); const [busy, setBusy] = useState("");
+  const [rows, setRows] = useState<Record<string, Row>>({}); const [busy, setBusy] = useState(""); const [esicMsg, setEsicMsg] = useState("");
   async function load() { const { data } = await supabase().from("employee_documents").select("*").eq("employee_id", emp.id); const m: Record<string, Row> = {}; (data || []).forEach((r: any) => (m[r.doc_type] = r)); setRows(m); }
   useEffect(() => { load(); }, [emp.id]);
   async function upsert(doc_type: string, patch: Partial<Row>) {
@@ -27,6 +27,12 @@ export default function DocsTab({ emp }: { emp: Employee }) {
     const fd = new FormData(); fd.set("file", file); fd.set("employeeId", emp.id); fd.set("docType", doc_type);
     const r = await fetch("/api/docs/upload", { method: "POST", body: fd });
     if (r.ok) { const { path } = await r.json(); await upsert(doc_type, { file_path: path, status: "received" }); } else alert(await r.text()); setBusy("");
+    // an e-Pehchan card: its ESIC Insurance Number is read and saved on the record when it passes the checks (src/lib/esicRead.ts)
+    if (r.ok && doc_type === "esic_card" && !String(emp.esic_no ?? "").trim()) {
+      setEsicMsg("Reading the ESIC Insurance Number from the card…");
+      const x = await fetch("/api/ai/read-esic", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employeeId: emp.id }) }).then((q) => q.json()).catch(() => null);
+      setEsicMsg(!x ? "" : x.status === "saved" ? `ESIC Insurance Number ${x.number} saved from the card ✓` : x.status === "skipped" ? "" : `ESIC number not saved: ${x.reason ?? x.error ?? "could not read it"}${x.number ? ` (read ${x.number})` : ""}. Check the card and type it in.`);
+    }
   }
   // Fix: open a file already uploaded in the scanner and replace it with the cleaned-up version
   async function fix(d: { key: string; label: string }, path: string) {
@@ -47,6 +53,7 @@ export default function DocsTab({ emp }: { emp: Employee }) {
   return (
     <div className="card">
       <div className="flex items-center justify-between mb-3"><h3 className="font-semibold">Document checklist</h3><span className="text-sm text-slate-500">{done}/{types.length} complete{isHeadOffice(emp) ? " · head office: no ESIC or medical documents" : ""}</span></div>
+      {esicMsg && <div className="mb-3 rounded-lg bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm">{esicMsg}</div>}
       <div className="divide-y divide-slate-100">
         {types.map((d) => { const r = rows[d.key]; return (
           <div key={d.key} className="py-3 flex flex-wrap items-center gap-3">

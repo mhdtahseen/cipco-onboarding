@@ -39,6 +39,7 @@ export const DOC_TYPES: { key: string; label: string }[] = [
   { key: "photo", label: "Passport-size photographs" },
   { key: "form32", label: "Medical Form 32" },
   { key: "form33", label: "Medical Form 33" },
+  { key: "fitness_report", label: "Medical fitness report" },
   { key: "esic_medical", label: "ESIC medical acceptance card" },
   { key: "pcc", label: "Police Clearance Certificate (PCC)" },
   { key: "offer_signed", label: "Signed offer letter" },
@@ -48,7 +49,7 @@ export const DOC_TYPES: { key: string; label: string }[] = [
 ];
 
 /** Head-office people need the same documents as the site team for a gate pass, except the ESIC and medical ones. */
-export const HEAD_OFFICE_SKIP_DOCS = new Set(["esic_card", "esic_medical", "form32", "form33"]);
+export const HEAD_OFFICE_SKIP_DOCS = new Set(["esic_card", "esic_medical", "form32", "form33", "fitness_report"]);
 export const isHeadOffice = (e: { stationed_at?: string | null } | null | undefined) => e?.stationed_at === "head_office";
 /** The document checklist that applies to this person. */
 export const docTypesFor = (e: { stationed_at?: string | null } | null | undefined) => (isHeadOffice(e) ? DOC_TYPES.filter((d) => !HEAD_OFFICE_SKIP_DOCS.has(d.key)) : DOC_TYPES);

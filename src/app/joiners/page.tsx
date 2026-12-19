@@ -7,11 +7,13 @@ import { useRole } from "@/lib/roles";
 import { usePerms } from "@/lib/perms";
 import { istToday } from "@/lib/attendance";
 import { PageLoader } from "@/components/Loader";
+import GatePasses from "@/components/gatepass/GatePasses";
 
 // New joiners (2026-12-new-joiners.sql). Supervisors and Site Engineers add the people joining their site and share the self-fill link
 // from their phone; or switch on the site's joining link and show its QR. They only ever see names and where each joiner is: what the joiner
 // fills in goes to the office. The Admin reviews and approves on the joiner's employee page (Employees → From site); an approved joiner goes on the site's attendance from their joining date.
 // Approved and not-approved joiners drop off the site's list 2 days after the decision. Operations see the lists (view only).
+// Below the joiners: the gate passes of everyone at the site (components/gatepass/GatePasses.tsx), which the Supervisor runs to the end.
 type Proj = { id: string; name: string; location: string | null };
 type Row = { id: string; name: string; state: "link_sent" | "expired" | "filled" | "sent_back" | "approved" | "not_approved"; source: string; needs_confirm: boolean; created_at: string;
   submitted_at: string | null; decided_at: string | null; expires_at: string; token: string | null; phone: string | null; note: string;
@@ -116,6 +118,9 @@ export default function Joiners() {
             </li>))}</ul>}
         <p className="text-[11px] text-slate-400">Approved and not-approved joiners leave this list 2 days after the office decides. Approved joiners appear on the attendance sheet from their joining date. If they were approved after joining, their days so far stay open to fill (attendance and meals) for 3 days: the catch-up.</p>
       </section>}
+
+      {/* the gate pass of everyone at this site, run from here by the Supervisor (2026-12-gate-pass.sql) */}
+      {pid && <GatePasses pid={pid} projectName={proj?.name ?? ""} canEdit={canAdd || role === "staff"} office={admin || role === "staff"} startOpen={typeof location !== "undefined" && new URLSearchParams(location.search).has("gp")} />}
 
       {(admin || role === "staff" || role === "viewer") && <p className="text-sm text-slate-500">Joiners who have filled in their details are reviewed and approved on their employee page: <Link className="text-blue-700 underline" href="/employees?site=1">Employees → From site · to approve</Link>.</p>}
     </div>

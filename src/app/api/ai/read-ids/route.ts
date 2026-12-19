@@ -9,8 +9,8 @@ export const maxDuration = 60;
 const MAX_TOTAL = 15 * 1024 * 1024, MAX_FILES = 8;
 const say = (msg: string, status: number) => NextResponse.json({ error: msg }, { status });
 
-// Reads a person's Aadhaar, PAN and bank proof with Gemini in one call (employee page → "Fill in from documents"), and says which file is which.
-// Takes new photos / PDFs (files) and documents already on the person's record (stored = aadhaar, pan, bank: the database rules decide who may read them).
+// Reads a person's Aadhaar, PAN, bank proof and ESIC e-Pehchan card with Gemini in one call (employee page → "Fill in from documents"), and says which file is which.
+// Takes new photos / PDFs (files) and documents already on the person's record (stored = aadhaar, pan, bank, esic_card: the database rules decide who may read them).
 // Nothing is saved here: the page shows what was read next to the record for the person to check. Logged in ai_calls; ai_call_start_ids enforces who and the daily cap.
 export async function POST(req: NextRequest) {
   const key = process.env.GEMINI_CIPCO_KEY; if (!key) return say("Reading with Gemini is not set up on the server (GEMINI_CIPCO_KEY).", 503);
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
     if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(f.type) && f.type !== "application/pdf") return say(`${f.name}: send photos (JPG, PNG, WebP, HEIC) or PDFs.`, 415);
     parts.push({ mime: f.type, bytes: new Uint8Array(await f.arrayBuffer()), source: `new:${f.name}` });
   }
-  const stored = form.getAll("stored").map(String).filter((t) => ["aadhaar", "pan", "bank"].includes(t));
+  const stored = form.getAll("stored").map(String).filter((t) => ["aadhaar", "pan", "bank", "esic_card"].includes(t));
   if (stored.length) {
     const { data } = await sb.from("employee_documents").select("doc_type, file_path").eq("employee_id", employeeId).in("doc_type", stored);
     for (const d of (data ?? []) as { doc_type: string; file_path: string | null }[]) {

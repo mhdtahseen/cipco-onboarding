@@ -10,9 +10,12 @@ import type { Employee } from "@/lib/types";
 // Employee page → "Fill in from documents" (2026-12-read-ids.sql). The Aadhaar, PAN and bank photos a new person sent (on WhatsApp, usually) are
 // dropped here together; Gemini says which is which and reads them; the details are shown next to the record with the checks, the person ticks what to
 // use, and Apply saves those details and files each photo in its slot on Documents (the Aadhaar's front and back as one PDF). Nothing is saved before Apply.
-type Slot = "aadhaar" | "pan" | "bank";
-const SLOTS: Slot[] = ["aadhaar", "pan", "bank"];
-const SLOT_LABEL: Record<DocKind, string> = { aadhaar: "Aadhaar", pan: "PAN", bank: "Bank proof", other: "Not needed" };
+type Slot = "aadhaar" | "pan" | "bank" | "esic";
+const SLOTS: Slot[] = ["aadhaar", "pan", "bank", "esic"];
+/** The Documents slot each kind is filed in (the e-Pehchan card's slot is "esic_card") */
+const DOC: Record<Slot, string> = { aadhaar: "aadhaar", pan: "pan", bank: "bank", esic: "esic_card" };
+const slotOf = (docType: string) => SLOTS.find((s) => DOC[s] === docType);
+const SLOT_LABEL: Record<DocKind, string> = { aadhaar: "Aadhaar", pan: "PAN", bank: "Bank proof", esic: "ESIC e-Pehchan card", other: "Not needed" };
 type Row = Fill & { use: boolean; current: string };
 type Dup = { field: string; id: string; full_name: string; emp_no: string | null };
 const TONE = { ok: "text-green-800", warn: "text-amber-800", bad: "text-red-700" } as const;
@@ -25,8 +28,8 @@ export default function ReadDocs({ emp, onApplied, onClose }: { emp: Employee; o
   const [kinds, setKinds] = useState<DocKind[]>([]); const [replace, setReplace] = useState<Slot[]>([]); const [dups, setDups] = useState<Dup[]>([]);
 
   useEffect(() => {
-    supabase().from("employee_documents").select("doc_type, file_path").eq("employee_id", emp.id).in("doc_type", SLOTS).then(({ data }) => {
-      const m: Partial<Record<Slot, string>> = {}; (data ?? []).forEach((d: { doc_type: string; file_path: string | null }) => { if (d.file_path) m[d.doc_type as Slot] = d.file_path; });
+    supabase().from("employee_documents").select("doc_type, file_path").eq("employee_id", emp.id).in("doc_type", SLOTS.map((s) => DOC[s])).then(({ data }) => {
+      const m: Partial<Record<Slot, string>> = {}; (data ?? []).forEach((d: { doc_type: string; file_path: string | null }) => { const sl = slotOf(d.doc_type); if (d.file_path && sl) m[sl] = d.file_path; });
       setStored(m);
     });
   }, [emp.id]);
@@ -40,7 +43,7 @@ export default function ReadDocs({ emp, onApplied, onClose }: { emp: Employee; o
     try {
       const fd = new FormData(); fd.set("employeeId", emp.id);
       for (const f of files) fd.append("files", f.type.startsWith("image/") ? await prepareUpload(f) : f);
-      useStored.forEach((s) => fd.append("stored", s));
+      useStored.forEach((s) => fd.append("stored", DOC[s]));
       const r = await fetch("/api/ai/read-ids", { method: "POST", body: fd }); const j = await r.json().catch(() => ({}));
       if (!r.ok) { setErr(j.error ?? `Could not read them (${r.status}).`); return; }
       const rd = j.read as IdRead; setRead(rd); setSources(j.sources as string[]);
@@ -49,7 +52,10 @@ export default function ReadDocs({ emp, onApplied, onClose }: { emp: Employee; o
       const cur = emp as unknown as Record<string, unknown>;
       setRows(idFills(rd).map((f) => { const current = String(cur[f.key] ?? "").trim(); return { ...f, current, use: !current }; }));
       const { data } = await supabase().rpc("id_duplicates", { p_employee: emp.id, p_aadhaar: rd.aadhaar.number, p_pan: rd.pan.number, p_account: rd.bank.account_no });
-      setDups((data ?? []) as Dup[]);
+      const dd = (data ?? []) as Dup[];
+      // the same ESIC Insurance Number on another employee (checked here: id_duplicates covers Aadhaar, PAN and account)
+      if (rd.esic?.number) { const { data: o } = await supabase().from("employees").select("id, full_name, emp_no").eq("esic_no", rd.esic.number).neq("id", emp.id); ((o ?? []) as { id: string; full_name: string; emp_no: string | null }[]).forEach((x) => dd.push({ field: "esic_no", id: x.id, full_name: x.full_name, emp_no: x.emp_no })); }
+      setDups(dd);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(""); }
   }
 
@@ -75,10 +81,10 @@ export default function ReadDocs({ emp, onApplied, onClose }: { emp: Employee; o
           file = new File([r.bytes as BlobPart], `${s}.pdf`, { type: "application/pdf" });
         }
         if (file.size > MAX_UPLOAD) throw new Error(`The ${SLOT_LABEL[s]} file is over 5 MB.`);
-        const fd = new FormData(); fd.set("file", file); fd.set("employeeId", emp.id); fd.set("docType", s);
+        const fd = new FormData(); fd.set("file", file); fd.set("employeeId", emp.id); fd.set("docType", DOC[s]);
         const up = await fetch("/api/docs/upload", { method: "POST", body: fd }); if (!up.ok) throw new Error(await up.text());
         const { path } = await up.json();
-        const { error } = await supabase().from("employee_documents").upsert({ employee_id: emp.id, doc_type: s, file_path: path, status: "received", updated_at: new Date().toISOString() }, { onConflict: "employee_id,doc_type" });
+        const { error } = await supabase().from("employee_documents").upsert({ employee_id: emp.id, doc_type: DOC[s], file_path: path, status: "received", updated_at: new Date().toISOString() }, { onConflict: "employee_id,doc_type" });
         if (error) throw new Error(error.message);
       }
       let saved = emp;
@@ -120,7 +126,7 @@ export default function ReadDocs({ emp, onApplied, onClose }: { emp: Employee; o
             <section className="rounded-xl border border-slate-200 p-3 space-y-1">
               <h3 className="font-medium text-sm">Checks</h3>
               {checks.length ? checks.map((c, i) => <p key={i} className={`text-sm ${TONE[c.level]}`}><span className="inline-block w-4 font-bold">{MARK[c.level]}</span>{c.text}</p>) : <p className="text-sm text-slate-500">Nothing to compare.</p>}
-              {dups.map((d, i) => <p key={`d${i}`} className="text-sm text-red-700"><span className="inline-block w-4 font-bold">✕</span>The same {d.field === "account_no" ? "bank account" : d.field === "pan" ? "PAN" : "Aadhaar"} is on <a className="underline" href={`/employees/${d.id}`} target="_blank" rel="noreferrer">{d.full_name}{d.emp_no ? ` (${d.emp_no})` : ""}</a>: a re-joiner, or a misread number.</p>)}
+              {dups.map((d, i) => <p key={`d${i}`} className="text-sm text-red-700"><span className="inline-block w-4 font-bold">✕</span>The same {d.field === "account_no" ? "bank account" : d.field === "esic_no" ? "ESIC Insurance Number" : d.field === "pan" ? "PAN" : "Aadhaar"} is on <a className="underline" href={`/employees/${d.id}`} target="_blank" rel="noreferrer">{d.full_name}{d.emp_no ? ` (${d.emp_no})` : ""}</a>: a re-joiner, or a misread number.</p>)}
             </section>
 
             {/* the details */}
@@ -145,7 +151,7 @@ export default function ReadDocs({ emp, onApplied, onClose }: { emp: Employee; o
               <h3 className="font-medium text-sm">File the photos on Documents</h3>
               <ul className="text-sm space-y-1">{files.map((f, i) => <li key={i} className="flex flex-wrap items-center gap-2"><span className="flex-1 min-w-0 truncate">📄 {f.name}</span>
                 <select className="inp !w-auto !py-1" value={kinds[i] ?? "other"} aria-label={`What ${f.name} is`} onChange={(e) => setKinds((k) => k.map((x, j) => (j === i ? (e.target.value as DocKind) : x)))}>
-                  {(["aadhaar", "pan", "bank", "other"] as DocKind[]).map((k) => <option key={k} value={k}>{SLOT_LABEL[k]}</option>)}</select>
+                  {(["aadhaar", "pan", "bank", "esic", "other"] as DocKind[]).map((k) => <option key={k} value={k}>{SLOT_LABEL[k]}</option>)}</select>
                 {!fresh(i) && <span className="text-xs text-slate-400">(not read)</span>}</li>)}</ul>
               {SLOTS.filter((s) => newBySlot(s).length && stored[s]).map((s) => <label key={s} className="text-sm flex items-center gap-2"><input type="checkbox" checked={replace.includes(s)} onChange={(e) => setReplace((x) => (e.target.checked ? [...x, s] : x.filter((y) => y !== s)))} /> Replace the {SLOT_LABEL[s]} already on Documents</label>)}
               <p className="text-xs text-slate-500">{toFile.length ? `Will be filed: ${toFile.map((s) => `${SLOT_LABEL[s]}${newBySlot(s).length > 1 ? ` (${newBySlot(s).length} pages as one PDF)` : ""}`).join(", ")}.` : "No photos will be filed."}</p>

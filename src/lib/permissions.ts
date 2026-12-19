@@ -103,5 +103,7 @@ export const API_MODULES: [prefix: string, module: string, tab?: string, readPos
   ["/api/bills/bundle", "expenses", "bills", true], ["/api/bills", "expenses", "bills"],
   ["/api/payroll-register", "payroll"], ["/api/payroll-pt", "payroll"], ["/api/payroll-bank-letter", "payroll"], ["/api/payslips", "payroll"],
   ["/api/payments-due", "expenses", "due"], ["/api/vendor-statement", "meals"], ["/api/quotations", "quotations"], ["/api/ai/read-ids", "employees"], ["/api/invoices", "invoices"], ["/api/compliance", "invoices"],
+  // gate passes are run from New joiners; opening it is enough here, because the database decides who may change what for which person (gate_pass_can)
+  ["/api/gate-pass", "joiners", undefined, true],
 ];
 export const apiModuleOf = (path: string) => API_MODULES.find(([p]) => path === p || path.startsWith(p + "/"));

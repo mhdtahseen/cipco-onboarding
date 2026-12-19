@@ -8,8 +8,10 @@ import type { Project } from "@/lib/types";
 import { STAGES, stageIndex, stageLabel } from "@/lib/pipeline";
 import { EXIT_FILTERS, LIST_COLUMNS, PILES, SORT_LABEL, exitMatches, matches, pileOfRow, sortRows, type ExitFilter, type ExitSummary, type ListRow, type Pile, type SortKey } from "@/lib/employeeList";
 import { Icon } from "../NavIcons";
+import { useRole } from "@/lib/roles";
 import { EmployeeCards, EmployeeTable, type SiteState } from "./EmployeeTable";
 import CatchupGaps from "./CatchupGaps";
+import GatePassOverview from "../gatepass/GatePassOverview";
 
 export const LIST_QS_KEY = "cipco_emp_list_qs";   // the employee page reads this so "← Employees" returns to the same filtered list
 const isPile = (x: string | null): x is Pile => x === "process" || x === "onboarded" || x === "offboarded" || x === "rejected";
@@ -34,6 +36,7 @@ export default function EmployeeList() {
   const [loading, setLoading] = useState(!snap); const [err, setErr] = useState(""); const [sel, setSel] = useState<string[]>([]); const [q, setQ] = useState(qParam); const [filters, setFilters] = useState(false);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(""); const [exits, setExits] = useState<Record<string, ExitSummary>>({});
   const [site, setSite] = useState<Record<string, SiteState>>({});
+  const { admin, staff } = useRole();
 
   const load = useCallback(async () => {
     if (!swrGet("employees")) setLoading(true); setErr(""); const sb = supabase();   // with something already on screen there is nothing to wait for
@@ -89,6 +92,22 @@ export default function EmployeeList() {
     }
     window.location.href = `/api/export/excel?ids=${got.map((x) => x.employee_id).join(",")}&codes=client`;
   }
+  // ESIC Insurance Numbers read from the e-Pehchan cards already uploaded (src/lib/esicBatch.ts): a few at a time, until none are left;
+  // only numbers that pass every check are saved, the rest are listed to check by hand
+  async function readEsic() {
+    if (!confirm("Read the ESIC Insurance Number from every uploaded e-Pehchan card, for people with no ESIC number yet?\n\nA number is saved only when the name (and date of birth) on the card match the record; the others are listed for you to check.")) return;
+    setBusy(true); const saved: string[] = [], check: string[] = [];
+    for (let round = 0; round < 20; round++) {
+      setMsg(`Reading ESIC cards… ${saved.length} saved so far`);
+      const r = await fetch("/api/ai/read-esic", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) });
+      if (!r.ok) { check.push(await r.text()); break; }
+      const j = (await r.json()) as { results: { name: string; status: string; number?: string; reason: string }[]; remaining: number };
+      j.results.forEach((x) => (x.status === "saved" ? saved.push(`${x.name} ${x.number}`) : x.status !== "skipped" && check.push(`${x.name}: ${x.reason}`)));
+      if (!j.remaining || !j.results.length) break;
+    }
+    setBusy(false); setMsg(""); swrDrop("employees");
+    alert([saved.length ? `Saved (${saved.length}):\n${saved.join("\n")}` : "No ESIC numbers saved.", check.length ? `\nTo check by hand (${check.length}):\n${check.join("\n")}` : ""].join("\n"));
+  }
   const live = sel.filter((id) => rows.some((r) => r.id === id)); const hidden = live.filter((id) => !shown.some((r) => r.id === id)).length;
   const toApprove = base.filter((r) => pileOfRow(r) === "process" && site[r.id] === "waiting").length;
   const filtersOn = (proj ? 1 : 0) + (stage ? 1 : 0) + (siteOnly ? 1 : 0) + (sort !== "newest" ? 1 : 0);
@@ -140,6 +159,7 @@ export default function EmployeeList() {
             <a className="block rounded-lg px-3 py-2 hover:bg-slate-100" href="/api/export/excel">Excel — all employees (CIP-EMP numbers)</a>
             {live.length > 0 && <button type="button" className="block w-full text-left rounded-lg px-3 py-2 hover:bg-slate-100" onClick={() => exportChosen(live, false)}>Excel — selected ({live.length}), CIP-EMP numbers</button>}
             {live.length > 0 ? <button type="button" className="block w-full text-left rounded-lg px-3 py-2 hover:bg-slate-100 font-medium" onClick={() => exportChosen(live, true)}>Excel for JSL — selected ({live.length}), client employee codes</button> : <span className="block rounded-lg px-3 py-2 text-slate-400">Excel — selected (tick rows first)</span>}
+            {admin && <button type="button" disabled={busy} className="block w-full text-left rounded-lg px-3 py-2 hover:bg-slate-100 border-t border-slate-100" onClick={readEsic}>Read ESIC numbers from uploaded e-Pehchan cards</button>}
           </div>
         </details>
         <Link className="btn btn-primary flex-1 sm:flex-none justify-center" href="/employees/new">+ New candidate</Link>
@@ -173,6 +193,7 @@ export default function EmployeeList() {
         <span><b>{toApprove}</b> new joiner{toApprove === 1 ? "" : "s"} from the sites filled in their details and {toApprove === 1 ? "is" : "are"} waiting for your approval.</span>
         <button type="button" className="btn btn-sm" onClick={() => setParams({ site: "1", stage: null })}>Show {toApprove === 1 ? "them" : "all"}</button></div>}
       {pile === "process" && <CatchupGaps />}
+      <GatePassOverview canEdit={staff} office={staff} />
       {err && <div className="warn !text-sm flex flex-wrap items-center gap-3"><span>Couldn't load the list: {err}</span><button className="btn btn-sm" onClick={load}>Try again</button></div>}
       {live.length > 0 && <div className="card !py-2 !px-3 flex flex-wrap items-center gap-2 text-sm sticky top-14 z-10 border-blue-200 bg-blue-50/60">
         <b>{live.length} selected</b>{hidden > 0 && <span className="text-xs text-slate-500">({hidden} hidden by filters)</span>}

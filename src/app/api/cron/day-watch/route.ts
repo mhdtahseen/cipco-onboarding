@@ -42,6 +42,8 @@ export async function POST(req: NextRequest) {
   const progress = await db.rpc("progress_reminders").then(({ data, error }) => (error ? (/progress_reminders|PGRST202|42883/.test(`${error.code} ${error.message}`) ? "not set up" : error.message) : data), (e) => (e as Error).message);
   // hired machines: documents of machines and operators on an outside hire expiring in 30 / 7 days or today (2026-12-machines-hire.sql; 9 am to 9 pm, once each)
   const machineDocs = await db.rpc("machine_doc_reminders").then(({ data, error }) => (error ? (/machine_doc_reminders|PGRST202|42883/.test(`${error.code} ${error.message}`) ? "not set up" : error.message) : data), (e) => (e as Error).message);
+  // gate passes: a temporary pass running out in 2 days, or run out, with the file not submitted (2026-12-gate-pass.sql; 9 am to 9 pm, once each)
+  const gatePasses = await db.rpc("gate_pass_reminders").then(({ data, error }) => (error ? (/gate_pass_reminders|PGRST202|42883/.test(`${error.code} ${error.message}`) ? "not set up" : error.message) : data), (e) => (e as Error).message);
   const { data, error } = await db.rpc("day_watch_snapshot", { p_date: date });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const sent: { project: string; kind: string; devices: number }[] = [];
@@ -53,5 +55,5 @@ export async function POST(req: NextRequest) {
     for (const m of n.messages) { const r = await sendPush(m.to, { title: m.title, body: m.body, url: n.url, tag: `${n.kind}-${n.project_id}` }); devices += Object.values(r.devices).reduce((s, x) => s + x, 0); }
     sent.push({ project: n.project_id, kind: n.kind, devices });
   }
-  return NextResponse.json({ ok: true, date, minutes, sent, logins_disabled: leavers.disabled, jsl, company_docs: docs, catchups, progress, machine_docs: machineDocs });
+  return NextResponse.json({ ok: true, date, minutes, sent, logins_disabled: leavers.disabled, jsl, company_docs: docs, catchups, progress, machine_docs: machineDocs, gate_passes: gatePasses });
 }
