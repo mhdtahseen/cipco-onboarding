@@ -9,7 +9,7 @@ import { STAGES, stageIndex, stageLabel } from "@/lib/pipeline";
 import { EXIT_FILTERS, LIST_COLUMNS, PILES, SORT_LABEL, exitMatches, matches, pileOfRow, sortRows, type ExitFilter, type ExitSummary, type ListRow, type Pile, type SortKey } from "@/lib/employeeList";
 import { Icon } from "../NavIcons";
 import { useRole } from "@/lib/roles";
-import { EmployeeCards, EmployeeTable, type SiteState } from "./EmployeeTable";
+import { EmployeeCards, EmployeeTable, type OnCallState, type SiteState } from "./EmployeeTable";
 import CatchupGaps from "./CatchupGaps";
 import GatePassOverview from "../gatepass/GatePassOverview";
 
@@ -22,7 +22,7 @@ export default function EmployeeList() {
   // Filters live in the address bar, so Back, refresh and "← Employees" all return to the same view.
   const pile: Pile = isPile(sp.get("pile")) ? (sp.get("pile") as Pile) : "process";
   const exf = (EXIT_FILTERS.find((f) => f.key === sp.get("exit"))?.key ?? "") as ExitFilter;
-  const stage = sp.get("stage") || ""; const siteOnly = sp.get("site") === "1";   // only joiners from the sites waiting for approval
+  const stage = sp.get("stage") || ""; const ocf = sp.get("oc") || ""; const siteOnly = sp.get("site") === "1";   // only joiners from the sites waiting for approval
    const proj = sp.get("project") || ""; const qParam = sp.get("q") || "";
   const sort: SortKey = isSort(sp.get("sort")) ? (sp.get("sort") as SortKey) : "newest"; const dir: "asc" | "desc" = sp.get("dir") === "asc" ? "asc" : sp.get("dir") === "desc" ? "desc" : sort === "newest" || sort === "updated" ? "desc" : "asc";
   const setParams = useCallback((patch: Record<string, string | null>) => {
@@ -36,6 +36,7 @@ export default function EmployeeList() {
   const [loading, setLoading] = useState(!snap); const [err, setErr] = useState(""); const [sel, setSel] = useState<string[]>([]); const [q, setQ] = useState(qParam); const [filters, setFilters] = useState(false);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(""); const [exits, setExits] = useState<Record<string, ExitSummary>>({});
   const [site, setSite] = useState<Record<string, SiteState>>({});
+  const [oncall, setOncall] = useState<Record<string, OnCallState>>({});   // on-call people: on a visit now, or off site (2026-12-on-call.sql)
   const { admin, staff } = useRole();
 
   const load = useCallback(async () => {
@@ -49,6 +50,9 @@ export default function EmployeeList() {
     // joiners added from a site and not decided yet (New joiners: 2026-12-new-joiners.sql); nothing before that migration
     const ji = await sb.from("form_invites").select("employee_id, status").in("source", ["supervisor", "site_link"]).is("decided_at", null).in("status", ["sent", "returned", "submitted", "applied"]);
     if (!ji.error) { const m: Record<string, SiteState> = {}; (ji.data || []).forEach((x: { employee_id: string; status: string }) => { if (m[x.employee_id] !== "waiting") m[x.employee_id] = x.status === "submitted" || x.status === "applied" ? "waiting" : "link"; }); setSite(m); }
+    // on-call people (nothing before the on-call migration): posted to a project = on a visit now
+    const ocq = await sb.from("employees").select("id, project_id").eq("engagement", "on_call");
+    if (!ocq.error) { const m: Record<string, OnCallState> = {}; (ocq.data || []).forEach((x: { id: string; project_id: string | null }) => { m[x.id] = x.project_id ? "on" : "off"; }); setOncall(m); }
     // each person's latest exit, for the Offboarded list (nothing until the offboarding migration is run)
     const [xs, its] = await Promise.all([sb.from("employee_exits").select("id,employee_id,exit_type,status,rehire,created_at").neq("status", "cancelled").order("created_at"), sb.from("employee_exit_items").select("exit_id")]);
     if (!xs.error) {
@@ -67,7 +71,7 @@ export default function EmployeeList() {
   // Everything is filtered by project and search first, so the pile and stage counts always describe what you would see.
   const base = useMemo(() => rows.filter((r) => !proj || r.project_id === proj).filter((r) => matches(r, qParam)), [rows, proj, qParam]);
   const inPile = useMemo(() => base.filter((r) => pileOfRow(r) === pile), [base, pile]);
-  const shown = useMemo(() => sortRows(inPile.filter((r) => (pile !== "process" || !stage || r.stage === stage) && (pile !== "process" || !siteOnly || site[r.id] === "waiting") && (pile !== "offboarded" || exitMatches(exits[r.id], exf))), sort, dir, stageIndex), [inPile, pile, stage, siteOnly, site, sort, dir, exits, exf]);
+  const shown = useMemo(() => sortRows(inPile.filter((r) => (pile !== "process" || !stage || r.stage === stage) && (pile !== "process" || !siteOnly || site[r.id] === "waiting") && (pile !== "offboarded" || exitMatches(exits[r.id], exf)) && (pile !== "onboarded" || !ocf || (ocf === "regular" ? !oncall[r.id] : ocf === "on" || ocf === "off" ? oncall[r.id] === ocf : !!oncall[r.id]))), sort, dir, stageIndex), [inPile, pile, stage, siteOnly, site, sort, dir, exits, exf, ocf, oncall]);
   const exitCount = (f: ExitFilter) => inPile.filter((r) => exitMatches(exits[r.id], f)).length;
   const pileCount = (k: Pile) => base.filter((r) => pileOfRow(r) === k).length;
   const stageCount = (k: string) => base.filter((r) => pileOfRow(r) === "process" && r.stage === k).length;
@@ -114,7 +118,7 @@ export default function EmployeeList() {
 
   const onSort = (k: SortKey) => setParams(k === sort ? { dir: dir === "asc" ? "desc" : "asc" } : { sort: k === "newest" ? null : k, dir: null });
   const empty = qParam ? "Nothing matches your search." : proj || stage || exf || siteOnly ? "Nobody here with these filters." : pile === "offboarded" ? "Nobody has left yet. People appear here the day after their last working day." : pile === "rejected" ? "Nobody has been rejected or declined." : pile === "onboarded" ? "Nobody has been marked Onboarded yet." : "No candidates here yet.";
-  const clearAll = () => { setQ(""); setParams({ q: null, stage: null, project: null, sort: null, dir: null, exit: null, site: null }); };
+  const clearAll = () => { setQ(""); setParams({ q: null, stage: null, project: null, sort: null, dir: null, exit: null, site: null, oc: null }); };
   const emptyAction = qParam || proj || stage || exf || siteOnly ? <button className="btn btn-sm" onClick={clearAll}>Clear search and filters</button> : pile === "process" ? <Link className="btn btn-primary btn-sm" href="/employees/new">+ New candidate</Link> : undefined;
 
   async function bulk(patch: Record<string, any>, done: string, confirmText?: string) {
@@ -185,6 +189,11 @@ export default function EmployeeList() {
         {STAGES.filter((s) => s.key !== "onboarded").map((s) => <button key={s.key} className={`chip ${stage === s.key ? "chip-on" : ""}`} aria-pressed={stage === s.key} onClick={() => setParams({ stage: stage === s.key ? null : s.key, site: null })}>{s.label} <span className="text-slate-500">{stageCount(s.key)}</span></button>)}
       </div>}
 
+      {pile === "onboarded" && inPile.some((r) => oncall[r.id]) && <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap" aria-label="Filter by employment">
+        {([["", "Everyone", inPile.length], ["regular", "Regular", inPile.filter((r) => !oncall[r.id]).length], ["on", "On-call · on site", inPile.filter((r) => oncall[r.id] === "on").length], ["off", "On-call · off site", inPile.filter((r) => oncall[r.id] === "off").length]] as [string, string, number][])
+          .map(([k, label, n]) => <button key={k || "all"} className={`chip ${ocf === k ? "chip-on" : ""}`} aria-pressed={ocf === k} onClick={() => { setParams({ oc: k || null }); setSel([]); }}>{label} <span className="text-slate-500">{n}</span></button>)}
+      </div>}
+
       {pile === "offboarded" && <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap" aria-label="Filter offboarded">
         {EXIT_FILTERS.map((f) => <button key={f.key || "all"} className={`chip ${exf === f.key ? "chip-on" : ""}`} aria-pressed={exf === f.key} onClick={() => setParams({ exit: f.key || null })}>{f.label} <span className="text-slate-500">{exitCount(f.key)}</span></button>)}
       </div>}
@@ -205,8 +214,8 @@ export default function EmployeeList() {
       {msg && <p role="status" className="text-sm text-slate-600">{msg}</p>}
 
       {!loading && !err && <p className="text-xs text-slate-500" aria-live="polite">Showing {shown.length} of {rows.filter((r) => pileOfRow(r) === pile).length}</p>}
-      <EmployeeCards rows={shown} pile={pile} sel={sel} setSel={setSel} docs={docs} exits={exits} loading={loading} empty={empty} emptyAction={emptyAction} site={site} />
-      <EmployeeTable rows={shown} pile={pile} sel={sel} setSel={setSel} docs={docs} exits={exits} loading={loading} empty={empty} emptyAction={emptyAction} site={site} sort={sort} dir={dir} onSort={onSort} />
+      <EmployeeCards rows={shown} pile={pile} sel={sel} setSel={setSel} docs={docs} exits={exits} loading={loading} empty={empty} emptyAction={emptyAction} site={site} oncall={oncall} />
+      <EmployeeTable rows={shown} pile={pile} sel={sel} setSel={setSel} docs={docs} exits={exits} loading={loading} empty={empty} emptyAction={emptyAction} site={site} oncall={oncall} sort={sort} dir={dir} onSort={onSort} />
     </div>
   );
 }

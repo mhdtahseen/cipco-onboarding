@@ -28,6 +28,7 @@ import { stageIndex, stageLabel } from "@/lib/pipeline";
 import LeaveTab from "@/components/employees/LeaveTab";
 import PersonPpe from "@/components/ppe/PersonPpe";
 import ClientCodeField from "@/components/employees/ClientCodeField";
+import VisitsCard from "@/components/employees/VisitsCard";
 
 const TABS = [
   { slug: "details", label: "Details" }, { slug: "salary", label: "Salary" }, { slug: "letters", label: "Letters" }, { slug: "forms", label: "Forms & kit" }, { slug: "documents", label: "Documents" }, { slug: "mail", label: "Mail" },
@@ -46,7 +47,7 @@ function EmployeeScreen() {
   const { id } = useParams<{ id: string }>(); const isNew = id === "new"; const back = useBackHref();
   const router = useRouter(); const path = usePathname(); const sp = useSearchParams();
   const [emp, setEmp0] = useState<Employee | null>(null); const [docsKey, setDocsKey] = useState(0); const [panel, setPanel] = useState(false); const [err, setErr] = useState(""); const [missing, setMissing] = useState(false);
-  const [counts, setCounts] = useState<{ docs: number; letters: number; exits: number; submitted: number; have: string[] }>({ docs: 0, letters: 0, exits: 0, submitted: 0, have: [] }); const { staff } = useRole(); const perms = usePerms(); const [readDocs, setReadDocs] = useState(false);
+  const [counts, setCounts] = useState<{ docs: number; letters: number; exits: number; submitted: number; have: string[] }>({ docs: 0, letters: 0, exits: 0, submitted: 0, have: [] }); const { staff, admin } = useRole(); const perms = usePerms(); const [readDocs, setReadDocs] = useState(false);
   // The employee list is remembered between visits. It is only thrown away if something it shows (a name, stage, project, document count) was changed here.
   const touched = useRef(false); const firstDocs = useRef<number | null>(null);
   const setEmp = useCallback((e: Employee) => { touched.current = true; setEmp0(e); }, []);
@@ -116,7 +117,7 @@ function EmployeeScreen() {
         <div className="space-y-4 min-w-0">
           <div role="tablist" className="flex border-b border-slate-200 overflow-x-auto">{tabs.map((t) => <button key={t.slug} role="tab" aria-selected={slug === t.slug} className={`tab ${slug === t.slug ? "tab-on" : ""}`} onClick={() => goTab(t.slug)}>{t.label}{badge(t.slug) && <span className="ml-1.5 text-xs font-normal text-slate-500">{badge(t.slug)}</span>}</button>)}</div>
           {/* The form stays mounted (just hidden) so edits aren't lost when you look at another tab */}
-          <div className={slug === "details" ? "fade-in" : "hidden"}>{onboarded && <ClientCodeField emp={emp} />}<EmployeeForm initial={emp} onSaved={setEmp} /></div>
+          <div className={slug === "details" ? "fade-in" : "hidden"}>{onboarded && <ClientCodeField emp={emp} />}{onboarded && staff && !left && emp.stationed_at !== "head_office" && <div className="mb-4"><VisitsCard emp={emp} admin={admin} onChanged={loadEmp} /></div>}<EmployeeForm initial={emp} onSaved={setEmp} /></div>
           <div key={slug} className="fade-in space-y-4 empty:hidden">
           {slug === "letters" && <LettersTab emp={emp} onIssued={async (kind) => { loadCounts(); if (emp.outcome === "active" && stageIndex(emp.stage) < stageIndex(kind)) { const { data } = await supabase().from("employees").update({ stage: kind }).eq("id", emp.id).select().single(); if (data) setEmp(data as Employee); } }} />}
           {slug === "forms" && <FormsTab emp={emp} />}

@@ -2,7 +2,7 @@
 import { showCompanyPt } from "./companyPt";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "./supabase/client";
-import { addMonth, monthEnd, monthStart, revisionArrears, OT_DEFAULT, type LeaveCover, type OtInput, type OtPolicy, type Adjustment, type DayStatus, type OwedAdvance, type PastLine, type PayEmp, type RevArrear, type Revision } from "./payroll";
+import { addMonth, isOnCall, monthEnd, monthStart, revisionArrears, OT_DEFAULT, type Visit, type LeaveCover, type OtInput, type OtPolicy, type Adjustment, type DayStatus, type OwedAdvance, type PastLine, type PayEmp, type RevArrear, type Revision } from "./payroll";
 
 export type Run = { id: string; project_id: string; pay_month: string; status: "draft" | "approved"; note: string; approved_by: string | null; approved_at: string | null };
 export type Line = { id: string; run_id: string; employee_id: string; project_id: string; kind: "salaried" | "daily"; days_in_month: number; paid_days: number; lop_days: number; gross: number; deductions: number; net: number; pf_emp: number; pf_er: number; pf_admin: number; esi_emp: number; esi_er: number; pt: number; er_total: number; pay_mode: string; items: { kind: "earning" | "deduction"; label: string; amount: number; advance_id?: string; note?: string }[]; snapshot: Record<string, any>; held: boolean; hold_reason: string };
@@ -39,7 +39,16 @@ export async function fetchPayroll(pid: string, ym: string): Promise<{ d: PayDat
     const rows: { employee_id: string; work_date: string; status: DayStatus }[] = [];
     for (let f = 0; ; f += 1000) { const { data, error } = await sb.from("attendance").select("employee_id, work_date, status").eq("project_id", pid).gte("work_date", from).lte("work_date", to).order("work_date").range(f, f + 999); if (error) { setErr(error.message); break; } rows.push(...((data || []) as typeof rows)); if (!data || data.length < 1000) break; }
     const have = new Set(emps.map((e) => e.id)); const extra = [...new Set(rows.map((r) => r.employee_id))].filter((i) => !have.has(i));   // people who worked here but have since moved project
+    // on-call people (2026-12-on-call.sql; nothing before it is run): their visits to this project. Someone with a visit in the window is paid here even when
+    // nothing is marked yet and they have gone again (no posting between visits). Visit pay already handed over for this month is deducted on their line.
+    const vq = await sb.from("employee_visits").select("id, employee_id, from_date, to_date, arrived_on, left_site_on, pay_month, pay_amount, paid_on").eq("project_id", pid).order("from_date");
+    type VRow = Visit & { employee_id: string; pay_month: string | null; pay_amount: number | null; paid_on: string | null };
+    const visits = (vq.error ? [] : vq.data || []) as VRow[];
+    const visiting = [...new Set(visits.filter((v) => v.from_date <= to && (v.to_date ?? to) >= from).map((v) => v.employee_id))].filter((i) => !have.has(i) && !extra.includes(i));
+    extra.push(...visiting);
     if (extra.length) { const { data } = await sb.from("employees").select("*").in("id", extra).eq("stage", "onboarded"); emps = [...emps, ...((data || []) as PayEmp[])]; }
+    emps = emps.map((e) => (isOnCall(e) ? { ...e, visits: visits.filter((v) => v.employee_id === e.id).map(({ id, from_date, to_date, arrived_on, left_site_on }) => ({ id, from_date, to_date, arrived_on, left_site_on })),
+      visitPaid: visits.filter((v) => v.employee_id === e.id && v.pay_amount != null && v.pay_month === monthStart(ym)).map((v) => ({ visit_id: v.id, amount: Number(v.pay_amount), paid_on: v.paid_on!, from_date: v.from_date > monthStart(ym) ? v.from_date : monthStart(ym), to_date: v.to_date })) } : e));
     const att: Record<string, Record<string, DayStatus>> = {}; rows.forEach((r) => { if (r.status) (att[r.employee_id] ??= {})[r.work_date] = r.status; });
     const ids = emps.map((e) => e.id); const revs: Record<string, Revision[]> = {};
     // payroll follows the live revisions; replaced ones (2026-11-salary-revisions.sql) only matter for spotting changes made after a month was approved

@@ -23,6 +23,7 @@ export async function POST(req: NextRequest) {
   // at any hour: the logins of people whose last working day is over are disabled (src/lib/loginAccess.ts), so this runs just after midnight
   const leavers = await disableLeavers(db);
   if (leavers.failed.length) console.error("day-watch: could not disable", leavers.failed);
+  await db.rpc("visits_sync").then(() => {}, () => {});   // on-call people: a visit that starts or ends today moves their posting (2026-12-on-call.sql)
   await db.rpc("usage_prune").then(() => {}, () => {});
   await db.rpc("notif_prune").then(() => {}, () => {});   // read notifications older than 90 days (2026-12-notifications.sql)
   // updates not yet on phones (normally sent the moment they are saved; this catches any missed, and what waited through quiet hours): src/lib/pushDispatch.ts
