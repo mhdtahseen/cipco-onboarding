@@ -134,7 +134,7 @@ ok((await one(at("23:45"))).n === 0, "after 23:30 nothing");
 ok((await one(at("19:10", "2026-12-20"))).n === 0, "Sunday: no reminders");
 await db.exec(`insert into holidays values ('2026-12-25', null, 'Christmas')`);
 ok((await one(at("17:35", "2026-12-25"))).n === 0, "holiday: no reminders");
-ok((await one(at("19:05", "2026-12-22"))).n === 2, "a missed run at 7 pm sends only 'late' (not due / last)");
+ok((await one(at("19:05", "2030-01-08"))).n === 2, "a missed run at 7 pm (a Tuesday far from today) sends only 'late' (not due / last)");
 ok((await all(`select kind from progress_notices where work_date = '2026-12-22'`)).every((r) => r.kind === "late"), "… and records only 'late'");
 await db.exec(`delete from user_projects where user_id = '${ENG2}'`);
 ok((await one(at("17:35", "2026-12-23"))).n === 1, "a project with no Site Engineer gets no reminders");

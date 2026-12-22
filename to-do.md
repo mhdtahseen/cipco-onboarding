@@ -76,11 +76,12 @@ What it shows today: whether the report comes in on time and whether the site is
 - [ ] **Targets and productivity**: weekly target per work-order item; output per person-day; make quantity in the item's unit the default (% and free text cannot be added up)
 - [ ] **Reported against certified**: per item, the total reported versus what the client certified on the bills (over-reporting or rejected work)
 - [ ] **People per line**: how many of the day's crew were on each work line (idle labour shows)
-- [ ] **Hold-up responsibility**: client side / our side on each hold-up
+- [x] **Hold-up responsibility** (built 2026-12-22, migration `2026-12-progress-side.sql` run 2026-12-22, pushed 2026-12-22): client's side / ours / neither (weather) on each hold-up, pre-filled from the kind (material is client-supplied; Other must be chosen), the office changes it with a reason the Site Engineer sees and is told about, week totals per side. Doc: docs/PROGRESS_REPORT.md
 - [ ] **Quality and safety**: rework, client rejections, inspections, incidents, toolbox talks (with the PPE / HSE work)
 - [ ] **Review with a judgement**: a weekly rating (good / needs attention) and comment, building a track record for appraisals; monthly summary
-- [ ] "Add another" button to enter several work lines quickly
+- [x] **"Add and add another"** on work lines and hold-ups (built and pushed 2026-12-22): keeps the kind of work, quantity way and area / drawing
 - [ ] Later ideas: fill a bill's quantities from progress, a client link to acknowledge reports
+- [ ] **"Tracking from" date per project**: days before it not counted as missing (Progress shown to Site Engineers again 2026-12-22; offered, not built)
 
 Risks to keep in mind:
 - [ ] Not yet tried in a browser on a phone (pages, camera, compression on a real photo)

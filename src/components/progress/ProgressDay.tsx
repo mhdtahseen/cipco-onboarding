@@ -7,8 +7,8 @@ import SitePin, { type Pin } from "./SitePin";
 import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 import { PageLoader } from "@/components/Loader";
 import {
-  addDays, dayLabel, dayState, DUE_TIME, photoFlags, stampLines, HOLDUPS, holdupLabel, lineTitle, MAX_PHOTOS, MIN_PHOTOS, num, qtyText, shareText, stampLabel, STATUS_INFO, timeLabel, weekday,
-  type Crew, type HoldupKind, type Line, type OrderLine, type QtyMode, type Report,
+  addDays, dayLabel, dayState, DUE_TIME, photoFlags, stampLines, HOLDUPS, holdupLabel, lineTitle, MAX_PHOTOS, MIN_PHOTOS, num, qtyText, shareText, sideDefault, sideInfo, SIDES, stampLabel, STATUS_INFO, timeLabel, weekday,
+  type Crew, type HoldupKind, type HoldupSide, type Line, type OrderLine, type QtyMode, type Report,
 } from "@/lib/progress";
 import { crewByDay, crewTotal, engineersOf, holidaysIn, loadDay, names, orderLines, photoUrl, type DayBundle } from "./data";
 
@@ -29,7 +29,8 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
   const [strip, setStrip] = useState<{ reports: Report[]; holidays: Map<string, string> }>({ reports: [], holidays: new Map() });
   const [who, setWho] = useState<Record<string, string>>({}); const [engineers, setEngineers] = useState<string[]>([]);
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(""); const [form, setForm] = useState<LineForm | null>(null);
-  const [hold, setHold] = useState<{ kind: HoldupKind; hours: string; note: string } | null>(null); const [tomorrow, setTomorrow] = useState("");
+  const [hold, setHold] = useState<{ kind: HoldupKind; side: HoldupSide | ""; hours: string; note: string } | null>(null); const [tomorrow, setTomorrow] = useState("");
+  const [sideEdit, setSideEdit] = useState<{ id: string; side: HoldupSide; note: string } | null>(null);   // the office changing whose side a hold-up was on
   const [prompt, setPrompt] = useState<PromptSpec | null>(null); const camRef = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState(""); const [pinOpen, setPinOpen] = useState(false);
   const fixRef = useRef<Promise<PhotoFix> | null>(null);   // the position, started when "Take photo" is pressed
@@ -40,9 +41,9 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
     const [d, it, c, rs, hs, eng] = await Promise.all([loadDay(sb, projectId, date), orderLines(sb, projectId), crewByDay(sb, projectId, date, date),
       sb.from("progress_reports").select("*").eq("project_id", projectId).gte("work_date", from).lte("work_date", to), holidaysIn(sb, projectId, from, to), engineersOf(sb, projectId)]);
     setB(d); setErr(d.error || ""); setItems(it); setCrew(c[date] || []); setStrip({ reports: (rs.data || []) as Report[], holidays: hs }); setTomorrow(d.report?.tomorrow || ""); setEngineers(eng);
-    if (d.report) setWho(await names(sb, [d.report.submitted_by, d.report.reviewed_by, d.report.returned_by]));
+    if (d.report) setWho(await names(sb, [d.report.submitted_by, d.report.reviewed_by, d.report.returned_by, ...d.holdups.map((h) => h.side_by ?? null)]));
   }, [sb, projectId, date, today]);
-  useEffect(() => { setB(null); setForm(null); setHold(null); load(); }, [load]);
+  useEffect(() => { setB(null); setForm(null); setHold(null); setSideEdit(null); load(); }, [load]);
 
   if (!b) return <PageLoader />;
   const r = b.report;
@@ -73,7 +74,8 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
     if (!f.done.trim()) return "Say exactly what was done.";
     return null;
   }
-  async function saveLine() {
+  // "Save and add another": the form opens again for the next line, keeping the kind of work, the way the quantity is given and the area / drawing
+  async function saveLine(again = false) {
     if (!form) return; const bad = lineProblem(form); if (bad) { setErr(bad); return; }
     await act("line", async () => {
       const rep = await ensureReport(); if (!rep) return;
@@ -86,18 +88,22 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
         area: form.area.trim() || null, done: form.done.trim(), note: form.note.trim() || null,
       };
       const { error } = form.id ? await sb.from("progress_lines").update(row).eq("id", form.id) : await sb.from("progress_lines").insert({ ...row, report_id: rep.id, sort: b!.lines.length });
-      if (!fail(error)) setForm(null);
+      if (!fail(error)) setForm(again ? { ...blankLine(form.extra), mode: form.mode, area: form.area } : null);
     });
   }
   const removeLine = (id: string) => { if (confirm("Remove this line?")) act("line", async () => { fail((await sb.from("progress_lines").delete().eq("id", id)).error); }); };
 
   // ---------- hold-ups ----------
-  async function saveHold() {
+  const blankHold = () => ({ kind: "permit" as HoldupKind, side: sideDefault("permit"), hours: "", note: "" });
+  async function saveHold(again = false) {
     if (!hold) return; const h = Number(hold.hours);
     if (!(h >= 0 && h <= 24) || hold.hours === "") { setErr("Enter the hours lost (0 to 24)."); return; }
     if (hold.kind === "other" && !hold.note.trim()) { setErr("Say what the hold-up was."); return; }
-    await act("hold", async () => { const rep = await ensureReport(); if (!rep) return; if (!fail((await sb.from("progress_holdups").insert({ report_id: rep.id, kind: hold.kind, hours: h, note: hold.note.trim() || null })).error)) setHold(null); });
+    if (!hold.side) { setErr("Say whose side it was on: the client's, ours, or neither (weather)."); return; }
+    await act("hold", async () => { const rep = await ensureReport(); if (!rep) return;
+      if (!fail((await sb.from("progress_holdups").insert({ report_id: rep.id, kind: hold.kind, side: hold.side, hours: h, note: hold.note.trim() || null })).error)) setHold(again ? blankHold() : null); });
   }
+  const saveSide = () => { if (!sideEdit) return; act("side", async () => { if (!fail((await sb.rpc("progress_holdup_side", { p_id: sideEdit.id, p_side: sideEdit.side, p_note: sideEdit.note.trim() })).error)) setSideEdit(null); }); };
   const removeHold = (id: string) => act("hold", async () => { fail((await sb.from("progress_holdups").delete().eq("id", id)).error); });
 
   // ---------- photos ----------
@@ -193,21 +199,36 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
               {l.note && <div className="text-slate-500 text-xs mt-0.5">Note: {l.note}</div>}</div>
               {editable && <div className="grid grid-cols-2 sm:flex gap-2 shrink-0"><button type="button" className="btn btn-sm justify-center" onClick={() => editLine(l)}>Edit</button><button type="button" className="btn btn-sm justify-center text-rose-700" onClick={() => removeLine(l.id)}>Remove</button></div>}</div>
           </div>))}
-        {form && <LineEditor form={form} setForm={setForm} items={items} item={formItem} busy={busy === "line"} onSave={saveLine} onCancel={() => setForm(null)} />}
+        {form && <LineEditor form={form} setForm={setForm} items={items} item={formItem} busy={busy === "line"} onSave={() => saveLine()} onSaveAnother={() => saveLine(true)} onCancel={() => setForm(null)} />}
       </section>
 
       {/* hold-ups */}
       <section className="card !p-4 space-y-2">
         <div className="flex items-center gap-2"><h2 className="text-sm font-semibold mr-auto">Hold-ups {b.holdups.length > 0 && <span className="font-normal text-slate-500">· {num(b.holdups.reduce((s, h) => s + Number(h.hours), 0), 1)} h lost</span>}</h2>
-          {(editable || canStart) && !hold && <button type="button" className="btn btn-sm" onClick={() => { setErr(""); setHold({ kind: "permit", hours: "", note: "" }); }}>+ Add hold-up</button>}</div>
+          {(editable || canStart) && !hold && <button type="button" className="btn btn-sm" onClick={() => { setErr(""); setHold(blankHold()); }}>+ Add hold-up</button>}</div>
         {!b.holdups.length && !hold && <p className="text-sm text-slate-500">None.</p>}
-        {b.holdups.map((h) => <div key={h.id} className="flex items-start gap-2 text-sm border-b border-slate-100 last:border-0 py-1.5"><div className="mr-auto"><b>{holdupLabel(h.kind)}</b> · {num(Number(h.hours), 1)} h{h.note && <span className="text-slate-600"> · {h.note}</span>}</div>
-          {editable && <button type="button" className="btn btn-sm shrink-0 text-rose-700" onClick={() => removeHold(h.id)}>Remove</button>}</div>)}
+        {b.holdups.map((h) => { const sd = sideInfo(h.side), was = sideInfo(h.side_was); const canSide = canReview && r?.status !== "draft"; return (
+          <div key={h.id} className="text-sm border-b border-slate-100 last:border-0 py-1.5 space-y-1">
+            <div className="flex items-start gap-2"><div className="mr-auto"><b>{holdupLabel(h.kind)}</b> · {num(Number(h.hours), 1)} h
+              {sd ? <span className={`ml-1.5 text-[11px] rounded-full px-2 py-0.5 ${sd.cls}`}>{sd.label}</span> : <span className="ml-1.5 text-[11px] text-slate-400">side not set</span>}
+              {h.note && <span className="text-slate-600"> · {h.note}</span>}</div>
+              {canSide && sideEdit?.id !== h.id && <button type="button" className="btn btn-sm shrink-0" onClick={() => { setErr(""); setSideEdit({ id: h.id, side: (h.side ?? "client") as HoldupSide, note: "" }); }}>Change side</button>}
+              {editable && <button type="button" className="btn btn-sm shrink-0 text-rose-700" onClick={() => removeHold(h.id)}>Remove</button>}</div>
+            {/* the office's change stays visible to the Site Engineer: his own choice, who changed it, when and why */}
+            {h.side_at && <div className="text-xs text-amber-800">Changed by the office{who[h.side_by || ""] ? ` (${who[h.side_by!]})` : ""} {stampLabel(h.side_at)}{was ? `; the Site Engineer had put ${was.label.toLowerCase()}` : ""}{h.side_note ? `. ${h.side_note}` : ""}</div>}
+            {sideEdit?.id === h.id && <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+              <SideChips value={sideEdit.side} onChange={(v) => setSideEdit({ ...sideEdit, side: v })} />
+              <label className="block"><span className="lbl">Why (the Site Engineer sees this)</span><input className="inp" value={sideEdit.note} onChange={(e) => setSideEdit({ ...sideEdit, note: e.target.value })} placeholder="e.g. We were ready; the client's crane came at 2 pm" /></label>
+              <div className="form-actions flex gap-2"><button type="button" className="btn btn-primary btn-sm" disabled={busy === "side" || sideEdit.side === h.side} onClick={saveSide}>{busy === "side" ? "Saving…" : "Save"}</button><button type="button" className="btn btn-sm" onClick={() => setSideEdit(null)}>Cancel</button></div>
+            </div>}
+          </div>); })}
         {hold && <div className="rounded-lg border border-slate-200 p-3 grid gap-2 sm:grid-cols-[1fr_7rem]">
-          <label><span className="lbl">What held work up</span><select className="inp" value={hold.kind} onChange={(e) => setHold({ ...hold, kind: e.target.value as HoldupKind })}>{HOLDUPS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select></label>
+          <label><span className="lbl">What held work up</span><select className="inp" value={hold.kind} onChange={(e) => { const k = e.target.value as HoldupKind; setHold({ ...hold, kind: k, side: sideDefault(k) }); }}>{HOLDUPS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select></label>
           <label><span className="lbl">Hours lost</span><input className="inp" inputMode="decimal" value={hold.hours} onChange={(e) => setHold({ ...hold, hours: e.target.value })} placeholder="e.g. 2" /></label>
           <label className="sm:col-span-2"><span className="lbl">Details{hold.kind === "other" ? "" : " (optional)"}</span><input className="inp" value={hold.note} onChange={(e) => setHold({ ...hold, note: e.target.value })} placeholder="e.g. Hot work permit came at 11:30" /></label>
-          <div className="sm:col-span-2 form-actions flex gap-2"><button type="button" className="btn btn-primary btn-sm" disabled={busy === "hold"} onClick={saveHold}>{busy === "hold" ? "Saving…" : "Add"}</button><button type="button" className="btn btn-sm" onClick={() => setHold(null)}>Cancel</button></div>
+          <div className="sm:col-span-2"><span className="lbl">Whose side</span><SideChips value={hold.side} onChange={(v) => setHold({ ...hold, side: v })} /></div>
+          <div className="sm:col-span-2 form-actions flex flex-wrap gap-2"><button type="button" className="btn btn-primary btn-sm" disabled={busy === "hold"} onClick={() => saveHold()}>{busy === "hold" ? "Saving…" : "Add"}</button>
+            <button type="button" className="btn btn-sm" disabled={busy === "hold"} onClick={() => saveHold(true)}>Add and add another</button><button type="button" className="btn btn-sm" onClick={() => setHold(null)}>Cancel</button></div>
         </div>}
       </section>
 
@@ -254,7 +275,16 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
   );
 }
 
-function LineEditor({ form, setForm, items, item, busy, onSave, onCancel }: { form: LineForm; setForm: (f: LineForm) => void; items: OrderLine[]; item?: OrderLine; busy: boolean; onSave: () => void; onCancel: () => void }) {
+/** Client's side / Our side / Neither, with what each means under it */
+function SideChips({ value, onChange }: { value: HoldupSide | ""; onChange: (v: HoldupSide) => void }) {
+  const on = sideInfo(value);
+  return <div>
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Whose side">{SIDES.map((x) => <button key={x.key} type="button" role="radio" aria-checked={value === x.key} className={`chip ${value === x.key ? "chip-on" : ""}`} onClick={() => onChange(x.key)}>{x.label}</button>)}</div>
+    <p className="text-[11px] text-slate-500 mt-1">{on ? on.hint : "Choose one. A delay while we were ready is the client's."}</p>
+  </div>;
+}
+
+function LineEditor({ form, setForm, items, item, busy, onSave, onSaveAnother, onCancel }: { form: LineForm; setForm: (f: LineForm) => void; items: OrderLine[]; item?: OrderLine; busy: boolean; onSave: () => void; onSaveAnother: () => void; onCancel: () => void }) {
   const set = (p: Partial<LineForm>) => setForm({ ...form, ...p });
   const modes: [QtyMode, string][] = form.extra ? [["qty", "Quantity"], ["text", "Free text"]] : [["qty", `Quantity${item ? ` (${item.unit})` : ""}`], ["pct", "% done today"], ["text", "Free text"]];
   const groups = useMemo(() => { const m = new Map<string, OrderLine[]>(); items.forEach((i) => { const k = `${i.wo_no} · ${i.wo_title}`; m.set(k, [...(m.get(k) || []), i]); }); return [...m.entries()]; }, [items]);
@@ -277,7 +307,8 @@ function LineEditor({ form, setForm, items, item, busy, onSave, onCancel }: { fo
       <label className="block"><span className="lbl">Area / drawing</span><input className="inp" value={form.area} onChange={(e) => set({ area: e.target.value })} placeholder="e.g. Bay 3, drawing SGL-ST-104 rev 2" /></label>
       <label className="block"><span className="lbl">Exactly what was done</span><textarea className="inp min-h-[4rem]" value={form.done} onChange={(e) => set({ done: e.target.value })} placeholder="e.g. Erected and aligned columns C4 to C6, bolting done, grouting pending" /></label>
       <label className="block"><span className="lbl">Note (optional)</span><input className="inp" value={form.note} onChange={(e) => set({ note: e.target.value })} /></label>
-      <div className="form-actions flex gap-2"><button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onSave}>{busy ? "Saving…" : form.id ? "Save" : "Add"}</button><button type="button" className="btn btn-sm" onClick={onCancel}>Cancel</button></div>
+      <div className="form-actions flex flex-wrap gap-2"><button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onSave}>{busy ? "Saving…" : form.id ? "Save" : "Add"}</button>
+        {!form.id && <button type="button" className="btn btn-sm" disabled={busy} onClick={onSaveAnother}>Add and add another</button>}<button type="button" className="btn btn-sm" onClick={onCancel}>Cancel</button></div>
     </div>
   );
 }

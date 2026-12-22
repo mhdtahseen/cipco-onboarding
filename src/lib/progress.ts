@@ -13,7 +13,12 @@ export type Line = {
   qty_mode: QtyMode; qty: number | string | null; qty_text: string | null; area: string | null; done: string; note: string | null;
 };
 export type HoldupKind = "permit" | "clearance" | "material" | "shutdown" | "rain" | "other";
-export type Holdup = { id: string; report_id: string; kind: HoldupKind; hours: number | string; note: string | null };
+export type HoldupSide = "client" | "ours" | "neither";
+export type Holdup = {
+  id: string; report_id: string; kind: HoldupKind; hours: number | string; note: string | null;
+  // whose side (2026-12-progress-side.sql): the Site Engineer's choice; when the office changed it, his choice (side_was), who, when and why
+  side?: HoldupSide | null; side_was?: HoldupSide | null; side_by?: string | null; side_at?: string | null; side_note?: string | null;
+};
 export type Photo = {
   id: string; report_id: string; path: string; caption: string | null; created_at: string;
   // where and when (2026-12-progress-geo.sql); null on photos from before it
@@ -27,6 +32,20 @@ export const HOLDUPS: { key: HoldupKind; label: string }[] = [
   { key: "shutdown", label: "Plant shutdown" }, { key: "rain", label: "Rain / weather" }, { key: "other", label: "Other" },
 ];
 export const holdupLabel = (k: string) => HOLDUPS.find((h) => h.key === k)?.label ?? k;
+/** Whose side a hold-up was on. A delay while we were ready is the client's; all material is client-supplied. */
+export const SIDES: { key: HoldupSide; label: string; short: string; hint: string; cls: string }[] = [
+  { key: "client", label: "Client's side", short: "client", hint: "Permit, clearance, their shutdown or material, or we were ready and waiting on them", cls: "text-sky-800 bg-sky-50" },
+  { key: "ours", label: "Our side", short: "ours", hint: "Our people, machines, tools or a mistake of ours", cls: "text-rose-700 bg-rose-50" },
+  { key: "neither", label: "Neither (weather)", short: "weather", hint: "Rain or weather", cls: "text-slate-600 bg-slate-100" },
+];
+export const sideInfo = (k: string | null | undefined) => SIDES.find((s) => s.key === k);
+/** The side a kind of hold-up starts on (the same as progress_side_default in the database); Other has none and must be chosen. */
+export const sideDefault = (k: HoldupKind): HoldupSide | "" => (k === "rain" ? "neither" : k === "other" ? "" : "client");
+/** Hours lost per side (and "not set" for old Other hold-ups). */
+export function sideSummary(hs: Holdup[]): { side: HoldupSide | "unset"; hours: number; count: number }[] {
+  const keys: (HoldupSide | "unset")[] = ["client", "ours", "neither", "unset"];
+  return keys.map((k) => { const xs = hs.filter((h) => (h.side ?? "unset") === k); return { side: k, hours: xs.reduce((s, h) => s + n(h.hours), 0), count: xs.length }; }).filter((x) => x.count > 0);
+}
 export const MIN_PHOTOS = 1, MAX_PHOTOS = 5;
 export const DUE_TIME = "7:00 pm";
 
@@ -80,7 +99,7 @@ export function shareText(o: { project: string; date: string; report: Report | n
   const line = (l: Line, i: number) => `${i + 1}. ${l.extra ? "" : `${lineTitle(l)}\n   `}${l.done}${qtyText(l) ? ` (${qtyText(l)})` : ""}${l.area ? `\n   Area / drawing: ${l.area}` : ""}${l.note ? `\n   Note: ${l.note}` : ""}`;
   if (work.length) out.push("", "*Work done*", ...work.map(line));
   if (extra.length) out.push("", "*Extra work (outside the order)*", ...extra.map(line));
-  if (o.holdups.length) out.push("", `*Hold-ups: ${num(o.holdups.reduce((s, h) => s + n(h.hours), 0), 1)} h lost*`, ...o.holdups.map((h) => `• ${holdupLabel(h.kind)}: ${num(n(h.hours), 1)} h${h.note ? `, ${h.note}` : ""}`));
+  if (o.holdups.length) out.push("", `*Hold-ups: ${num(o.holdups.reduce((s, h) => s + n(h.hours), 0), 1)} h lost*`, ...o.holdups.map((h) => `• ${holdupLabel(h.kind)}: ${num(n(h.hours), 1)} h${sideInfo(h.side) ? ` (${sideInfo(h.side)!.short})` : ""}${h.note ? `, ${h.note}` : ""}`));
   if (o.report?.tomorrow?.trim()) out.push("", "*Tomorrow*", o.report.tomorrow.trim());
   return out.join("\n");
 }

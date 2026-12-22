@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { PageLoader } from "@/components/Loader";
 import {
-  addDays, dayLabel, dayState, discipline, photoFlags, holdupLabel, holdupSummary, itemSummary, num, pct, qtyText, STATUS_INFO, weekday,
+  addDays, dayLabel, dayState, discipline, photoFlags, holdupLabel, holdupSummary, itemSummary, sideInfo, sideSummary, num, pct, qtyText, STATUS_INFO, weekday,
   type Crew, type OrderLine, type Photo, type Report, type WeekHoldup, type WeekLine,
 } from "@/lib/progress";
 import { crewByDay, crewTotal, holidaysIn, orderLines, photoUrl } from "./data";
@@ -46,7 +46,7 @@ export default function ProgressWeek({ projectId, projectName, start, today, ope
     return {
       states, disc: discipline(states), items: itemSummary(d.items, d.lines, start, end),
       extra: wk.lines.filter((l) => l.extra).sort((a, b) => a.work_date.localeCompare(b.work_date)),
-      holdKinds: holdupSummary(wk.holds), holds: wk.holds.sort((a, b) => a.work_date.localeCompare(b.work_date)),
+      holdKinds: holdupSummary(wk.holds), sides: sideSummary(wk.holds), sidesBefore: sideSummary(last.holds), holds: wk.holds.sort((a, b) => a.work_date.localeCompare(b.work_date)),
       now: { pd: personDays(start, end), days: workedDays(start, end), lines: wk.lines.length, hold: wk.holds.reduce((s, h) => s + Number(h.hours), 0) },
       before: { pd: personDays(prev, addDays(start, -1)), days: workedDays(prev, addDays(start, -1)), lines: last.lines.length, hold: last.holds.reduce((s, h) => s + Number(h.hours), 0) },
     };
@@ -104,8 +104,14 @@ export default function ProgressWeek({ projectId, projectName, start, today, ope
       <section className="card !p-4 space-y-2">
         <h2 className="text-sm font-semibold">Hold-ups <span className="font-normal text-slate-500">· {num(now.hold, 1)} h lost</span> <span className="text-xs font-normal">{delta(now.hold, before.hold, false)}</span></h2>
         {!view.holdKinds.length ? <p className="text-sm text-slate-500">None this week.</p> : <>
+          {/* whose side: the client's hours back a claim for time or idle charges; ours show where the team loses time */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" data-holdup-sides>{view.sides.map((x) => { const i = sideInfo(x.side), lw = view.sidesBefore.find((y) => y.side === x.side)?.hours ?? 0; return (
+            <div key={x.side} className={`rounded-lg p-2.5 ${i?.cls ?? "text-slate-500 bg-slate-50"}`}><div className="text-xs">{i?.label ?? "Side not set"}</div>
+              <div className="text-base font-semibold tabular-nums">{num(x.hours, 1)} h <span className="text-xs font-normal">({x.count})</span></div>
+              <div className="text-[11px] opacity-80">last week {num(lw, 1)} h</div></div>); })}</div>
           <div className="flex flex-wrap gap-1.5">{view.holdKinds.map((k) => <span key={k.kind} className="pill">{holdupLabel(k.kind)}: {num(k.hours, 1)} h ({k.count})</span>)}</div>
-          <ul className="text-sm space-y-1">{view.holds.map((h) => <li key={h.id}><span className="text-xs text-slate-500">{dayLabel(h.work_date, { weekday: "short", day: "numeric" })} · </span>{holdupLabel(h.kind)}, {num(Number(h.hours), 1)} h{h.note && <span className="text-slate-600"> · {h.note}</span>}</li>)}</ul></>}
+          <ul className="text-sm space-y-1">{view.holds.map((h) => <li key={h.id}><span className="text-xs text-slate-500">{dayLabel(h.work_date, { weekday: "short", day: "numeric" })} · </span>{holdupLabel(h.kind)}, {num(Number(h.hours), 1)} h
+            {sideInfo(h.side) && <span className="text-xs text-slate-500"> · {sideInfo(h.side)!.label}{h.side_at ? " (changed by the office)" : ""}</span>}{h.note && <span className="text-slate-600"> · {h.note}</span>}</li>)}</ul></>}
       </section>
 
       <section className="card !p-4 space-y-2">
