@@ -31,7 +31,8 @@ export async function createDraftBill(woId: string): Promise<{ id?: string; erro
     supply = proj.state_code;
   }
   const today = istToday();
-  const { data: inv, error: e4 } = await sb.from("invoices").insert({ work_order_id: woId, client_id: wo.client_id, project_id: wo.project_id, bill_no: Math.max(0, ...(bills || []).map((b) => b.bill_no)) + 1, invoice_date: today, due_date: addDays(today, Number(wo.payment_days)), sac: wo.sac, gst_rate: wo.gst_rate, place_of_supply_code: supply, retention_pct: wo.retention_pct, tds_pct: wo.tds_pct }).select("id").single();
+  // retention starts off (0%): the bill offers the order's % as a tick
+  const { data: inv, error: e4 } = await sb.from("invoices").insert({ work_order_id: woId, client_id: wo.client_id, project_id: wo.project_id, bill_no: Math.max(0, ...(bills || []).map((b) => b.bill_no)) + 1, invoice_date: today, due_date: addDays(today, Number(wo.payment_days)), sac: wo.sac, gst_rate: wo.gst_rate, place_of_supply_code: supply, retention_pct: 0, tds_pct: wo.tds_pct }).select("id").single();
   if (e4 || !inv) return { error: e4?.message ?? "Could not start the bill." };
   const { error: e5 } = await sb.from("invoice_items").insert((items || []).map((i) => ({ invoice_id: inv.id, work_order_item_id: i.id, sort: i.sort, description: i.description, unit: i.unit, rate: i.rate, prev_qty: prev[i.id] || 0, cum_qty: prev[i.id] || 0, qty: 0, amount: 0 })));
   if (e5) { await sb.from("invoices").delete().eq("id", inv.id); return { error: e5.message }; }

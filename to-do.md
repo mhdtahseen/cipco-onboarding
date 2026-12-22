@@ -26,6 +26,8 @@ inventory and currency) is in git history before this change.
 - [x] JSL employee codes: client employee codes (CIPCO016–018 entered; new ones given when the ImportEmployee sheet is exported for JSL), used on Form IV / Form I; migration `2026-12-client-codes.sql` run 2026-12-18
 - [ ] Company name on letters: "Chandrika Industrial Projects Company Pvt. Ltd." or without "Pvt. Ltd."; signatory always Md. Taaha or chosen per letter
 - [ ] F&F: allow ticking "Final settlement paid" after an exit is closed, or close the exit automatically when the last salary is paid (offered, not decided)
+- [x] **Invoice retention optional** (built and pushed 2026-12-22): "Hold back retention (x%)" tick on each bill, off unless ticked; the live draft (bill 1, ₹1,39,650 at 10%) keeps its tick until unticked. Doc: docs/INVOICE_RETENTION.md
+- [x] **Retention after an invoice is issued** (built 2026-12-22, migration `2026-12-invoice-retention.sql` run 2026-12-22, pushed 2026-12-22): Admin adds / changes / removes it with a reason; only payable changes (number, GST, total unchanged); history kept
 
 ## Suggested next: compliance (highest risk)
 

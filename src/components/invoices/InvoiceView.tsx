@@ -27,13 +27,16 @@ export default function InvoiceView({ id }: { id: string }) {
   const router = useRouter(); const today = istToday();
   const [inv, setInv] = useState<Invoice | null>(null); const [client, setClient] = useState<Client | null>(null); const [wo, setWo] = useState<WorkOrder | null>(null); const [project, setProject] = useState(""); const [projState, setProjState] = useState<string | null>(null);
   const [rows, setRows] = useState<Row[]>([]); const [orderQty, setOrderQty] = useState<Record<string, number>>({}); const [receipts, setReceipts] = useState<Receipt[]>([]); const [lastIssued, setLastIssued] = useState<string | null>(null);
-  const [f, setF] = useState({ invoice_date: "", period_from: "", period_to: "", due_date: "", other_deduction: "0", other_deduction_note: "", notes: "", place_of_supply_code: "27" });
+  const [f, setF] = useState({ invoice_date: "", period_from: "", period_to: "", due_date: "", other_deduction: "0", other_deduction_note: "", notes: "", place_of_supply_code: "27", retention: false });
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [msg, setMsg] = useState("");
   const [rc, setRc] = useState({ received_on: today, amount: "", tds_amount: "", reference: "", note: "" }); const [cancelling, setCancelling] = useState(false);
   const [seal, setSeal] = useState(true);   // seal and signature on the PDF; the choice is remembered on this device
   useEffect(() => { try { if (localStorage.getItem("invoice-seal") === "0") setSeal(false); } catch {} }, []);
   const pickSeal = (on: boolean) => { setSeal(on); try { localStorage.setItem("invoice-seal", on ? "1" : "0"); } catch {} };
   const [reason, setReason] = useState("");
+  // retention on an issued invoice (2026-12-invoice-retention.sql): the Admin adds, changes or removes it with a reason; only what is payable changes
+  type RetChange = { id: string; from_pct: number; from_amount: number; to_pct: number; to_amount: number; reason: string; changed_at: string };
+  const [retHist, setRetHist] = useState<RetChange[]>([]); const [retEdit, setRetEdit] = useState<{ pct: string; reason: string } | null>(null);
   const [pack, setPack] = useState<PackSummary | null>(null); const [dlg, setDlg] = useState<PromptSpec | null>(null);   // the bill's compliance pack (null: no project, or not set up)
 
   const load = useCallback(async () => {
@@ -46,20 +49,25 @@ export default function InvoiceView({ id }: { id: string }) {
       sb.from("work_order_items").select("*").eq("work_order_id", invoice.work_order_id), sb.from("invoices").select("invoice_date").eq("status", "issued").order("invoice_date", { ascending: false }).limit(1),
     ]);
     setClient(c.data as Client | null); setWo(w.data ? ({ ...w.data, payment_days: Number((w.data as any).payment_days) } as WorkOrder) : null); setLastIssued((last.data as any)?.[0]?.invoice_date ?? null);
+    const rh = await sb.from("invoice_retention_changes").select("*").eq("invoice_id", id).order("changed_at");   // (absent before the migration: none shown)
+    setRetHist(((rh.data || []) as any[]).map((x) => ({ ...x, from_pct: Number(x.from_pct), from_amount: Number(x.from_amount), to_pct: Number(x.to_pct), to_amount: Number(x.to_amount) })));
     setReceipts(((rcs.data || []) as any[]).map((r) => ({ ...r, amount: Number(r.amount), tds_amount: Number(r.tds_amount) })) as Receipt[]);
     const oq: Record<string, number> = {}; ((wi.data || []) as any[]).forEach((r) => { oq[r.id] = Number(r.qty); }); setOrderQty(oq);
     setRows(((it.data || []) as any[]).map((r) => ({ key: r.id, id: r.id, woItemId: r.work_order_item_id, description: r.description, unit: r.unit, rate: String(Number(r.rate)), prev: Number(r.prev_qty), cum: String(Number(r.cum_qty)) })));
-    setF({ invoice_date: invoice.invoice_date, period_from: invoice.period_from ?? "", period_to: invoice.period_to ?? "", due_date: invoice.due_date ?? "", other_deduction: String(invoice.other_deduction), other_deduction_note: invoice.other_deduction_note ?? "", notes: invoice.notes ?? "", place_of_supply_code: invoice.place_of_supply_code });
+    setF({ invoice_date: invoice.invoice_date, period_from: invoice.period_from ?? "", period_to: invoice.period_to ?? "", due_date: invoice.due_date ?? "", other_deduction: String(invoice.other_deduction), other_deduction_note: invoice.other_deduction_note ?? "", notes: invoice.notes ?? "", place_of_supply_code: invoice.place_of_supply_code, retention: invoice.retention_pct > 0 });
     if (invoice.project_id) { const { data: p } = await sb.from("projects").select("name,state_code").eq("id", invoice.project_id).maybeSingle(); setProject(p?.name ?? ""); setProjState((p as any)?.state_code ?? null); }
     setLoading(false);
   }, [id]);
   useEffect(() => { load(); }, [load]);
 
   const draft = inv?.status === "draft";
-  const calc = useMemo(() => (inv ? calcInvoice(rows.map((r) => ({ qty: Math.max(0, num(r.cum) - r.prev), rate: num(r.rate) })), { gstRate: inv.gst_rate, retentionPct: inv.retention_pct, otherDeduction: num(f.other_deduction), tdsPct: inv.tds_pct, supplyCode: f.place_of_supply_code }) : null), [inv, rows, f.other_deduction, f.place_of_supply_code]);
+  // retention is optional on each bill: ticked, the bill holds back the order's % (or the % it already had); not ticked, none
+  const orderRet = Number(wo?.retention_pct ?? 0), offerRet = (inv?.retention_pct ?? 0) > 0 ? inv!.retention_pct : orderRet;
+  const retPct = draft ? (f.retention ? offerRet : 0) : inv?.retention_pct ?? 0;
+  const calc = useMemo(() => (inv ? calcInvoice(rows.map((r) => ({ qty: Math.max(0, num(r.cum) - r.prev), rate: num(r.rate) })), { gstRate: inv.gst_rate, retentionPct: retPct, otherDeduction: num(f.other_deduction), tdsPct: inv.tds_pct, supplyCode: f.place_of_supply_code }) : null), [inv, rows, f.other_deduction, f.place_of_supply_code, retPct]);
   const problems = rows.map((r) => (r.woItemId ? checkLine(num(r.cum), r.prev, orderQty[r.woItemId] ?? null) : ""));
   const upd = (key: string, k: keyof Row, v: string) => setRows((r) => r.map((x) => (x.key === key ? { ...x, [k]: v } : x)));
-  const setField = (k: keyof typeof f, v: string) => setF((p) => { const n = { ...p, [k]: v }; if (k === "invoice_date" && wo && v && (!p.due_date || p.due_date === addDays(p.invoice_date, wo.payment_days))) n.due_date = addDays(v, wo.payment_days); return n; });
+  const setField = (k: Exclude<keyof typeof f, "retention">, v: string) => setF((p) => { const n = { ...p, [k]: v }; if (k === "invoice_date" && wo && v && (!p.due_date || p.due_date === addDays(p.invoice_date, wo.payment_days))) n.due_date = addDays(v, wo.payment_days); return n; });
 
   async function save(): Promise<boolean> {
     if (!inv || !calc) return false; setErr(""); setMsg("");
@@ -67,7 +75,7 @@ export default function InvoiceView({ id }: { id: string }) {
     if (rows.some((r, i) => !r.woItemId && (!r.description.trim() || num(r.rate) < 0))) { setErr("Every extra item needs a description."); return false; }
     if (problems.some(Boolean)) { setErr("Fix the quantities marked in red first."); return false; }
     setBusy(true); const sb = supabase();
-    const { error } = await sb.from("invoices").update({ invoice_date: f.invoice_date, period_from: f.period_from || null, period_to: f.period_to || null, due_date: f.due_date || null, other_deduction: num(f.other_deduction), other_deduction_note: f.other_deduction_note.trim() || null, notes: f.notes.trim() || null, place_of_supply_code: f.place_of_supply_code, taxable: calc.taxable, cgst: calc.cgst, sgst: calc.sgst, igst: calc.igst, round_off: calc.roundOff, total: calc.total, retention: calc.retention, payable: calc.payable }).eq("id", id);
+    const { error } = await sb.from("invoices").update({ invoice_date: f.invoice_date, period_from: f.period_from || null, period_to: f.period_to || null, due_date: f.due_date || null, other_deduction: num(f.other_deduction), other_deduction_note: f.other_deduction_note.trim() || null, notes: f.notes.trim() || null, place_of_supply_code: f.place_of_supply_code, retention_pct: retPct, taxable: calc.taxable, cgst: calc.cgst, sgst: calc.sgst, igst: calc.igst, round_off: calc.roundOff, total: calc.total, retention: calc.retention, payable: calc.payable }).eq("id", id);
     if (error) { setBusy(false); setErr(error.message); return false; }
     const del = await sb.from("invoice_items").delete().eq("invoice_id", id); if (del.error) { setBusy(false); setErr(del.error.message); return false; }
     const ins = await sb.from("invoice_items").insert(rows.map((r, i) => { const qty = Math.max(0, num(r.cum) - r.prev); return { invoice_id: id, work_order_item_id: r.woItemId, sort: i, description: r.description.trim(), unit: r.unit.trim() || "Nos", rate: num(r.rate), prev_qty: r.prev, cum_qty: Math.max(num(r.cum), r.prev), qty, amount: lineAmount(qty, num(r.rate)) }; }));
@@ -86,6 +94,14 @@ export default function InvoiceView({ id }: { id: string }) {
     if (!confirm(`Issue this invoice? It gets the next invoice number and can no longer be edited (only cancelled). Total ₹${money(calc?.total ?? 0)}.`)) return;
     setBusy(true); const { data, error } = await supabase().rpc("issue_invoice", { p_id: id }); setBusy(false);
     if (error) { setErr(error.message); return; } swrDrop("invoices", "workorders"); setMsg(`Issued as ${data} ✓`); load();
+  }
+  async function saveRetention() {
+    if (!retEdit) return; const pct = num(retEdit.pct);
+    if (Number.isNaN(pct) || pct < 0 || pct >= 100) { setErr("Enter the retention % (0 to remove it)."); return; }
+    if (retEdit.reason.trim().length < 3) { setErr("Give the reason for the change."); return; }
+    setBusy(true); setErr(""); setMsg(""); const { error } = await supabase().rpc("invoice_set_retention", { p_id: id, p_pct: pct, p_reason: retEdit.reason.trim() }); setBusy(false);
+    if (error) { setErr(error.message); return; }
+    swrDrop("invoices", "workorders"); setRetEdit(null); setMsg(pct > 0 ? `Retention set to ${pct}% ✓ Download the PDF again to send the client the new payable amount.` : "Retention removed ✓"); load();
   }
   async function removeDraft() { if (!confirm("Delete this draft bill? Nothing has been issued, so the number is not used.")) return; setBusy(true); const { error } = await supabase().from("invoices").delete().eq("id", id); setBusy(false); if (error) setErr(error.message); else { swrDrop("invoices", "workorders"); router.push("/invoices"); } }
   async function cancel() { setBusy(true); setErr(""); const { error } = await supabase().rpc("cancel_invoice", { p_id: id, p_reason: reason }); setBusy(false); if (error) { setErr(error.message); return; } swrDrop("invoices", "workorders"); setCancelling(false); setReason(""); setMsg("Invoice cancelled. Its number stays in the register."); load(); }
@@ -139,11 +155,22 @@ export default function InvoiceView({ id }: { id: string }) {
           <div className="grid gap-3 sm:grid-cols-2"><div><label className="lbl">Other deduction (₹)</label>{draft ? <input className="inp" inputMode="decimal" value={f.other_deduction} onChange={(e) => setField("other_deduction", e.target.value)} /> : <div className="text-sm py-2">₹{money(inv.other_deduction)}</div>}</div>
             <div><label className="lbl">What it is for</label>{draft ? <input className="inp" placeholder="Material back-charge…" value={f.other_deduction_note} onChange={(e) => setField("other_deduction_note", e.target.value)} /> : <div className="text-sm py-2">{inv.other_deduction_note || "—"}</div>}</div></div>
           <div><label className="lbl">Note printed on the invoice</label>{draft ? <textarea className="inp" rows={2} value={f.notes} onChange={(e) => setField("notes", e.target.value)} /> : <div className="text-sm py-1">{inv.notes || "—"}</div>}</div>
-          <p className="text-xs text-slate-500">Retention ({inv.retention_pct}%) and other deductions reduce what is payable now; GST is on the full taxable value. The client deducts TDS ({inv.tds_pct}%) when paying, which you record as a receipt.</p></section>
+          {draft && offerRet > 0 && <label className="flex items-start gap-2 text-sm py-1" data-retention><input type="checkbox" className="mt-0.5" checked={f.retention} onChange={(e) => setF((p) => ({ ...p, retention: e.target.checked }))} />
+            <span>Hold back retention ({offerRet}%){f.retention && calc ? <span className="text-slate-500">: ₹{money(calc.retention)} less payable now</span> : <span className="text-slate-500"> (not on this bill)</span>}</span></label>}
+          {!draft && <div className="text-sm py-1 flex flex-wrap items-center gap-2" data-retention-issued><span className="mr-auto">{inv.retention_pct > 0 ? `Retention held back: ${inv.retention_pct}% (₹${money(inv.retention)})` : "No retention on this bill"}</span>
+            {inv.status === "issued" && !retEdit && <button type="button" className="btn btn-sm" onClick={() => { setErr(""); setRetEdit({ pct: String(inv.retention_pct > 0 ? inv.retention_pct : orderRet || ""), reason: "" }); }}>{inv.retention_pct > 0 ? "Change retention" : "Add retention"}</button>}</div>}
+          {retEdit && <div className="rounded-lg border border-slate-200 p-3 space-y-2 text-sm">
+            <p className="text-xs text-slate-500">Only what is payable now changes. The invoice number, taxable value, GST and total stay as issued. The change is recorded with your reason.</p>
+            <div className="grid gap-2 sm:grid-cols-[8rem_1fr]"><label><span className="lbl">Retention %</span><input className="inp" inputMode="decimal" value={retEdit.pct} onChange={(e) => setRetEdit({ ...retEdit, pct: e.target.value })} placeholder="0 to remove" /></label>
+              <label><span className="lbl">Why</span><input className="inp" value={retEdit.reason} onChange={(e) => setRetEdit({ ...retEdit, reason: e.target.value })} placeholder="e.g. Client held 10% when paying" /></label></div>
+            {num(retEdit.pct) >= 0 && num(retEdit.pct) < 100 && <p className="text-xs text-slate-600">Payable on this bill becomes ₹{money(r2(inv.total - r2((inv.taxable * num(retEdit.pct)) / 100) - inv.other_deduction))} (now ₹{money(inv.payable)}).</p>}
+            <div className="form-actions flex gap-2"><button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={saveRetention}>{busy ? "Saving…" : "Save"}</button><button type="button" className="btn btn-sm" onClick={() => setRetEdit(null)}>Cancel</button></div></div>}
+          {retHist.length > 0 && <ul className="text-xs text-slate-600 space-y-0.5" data-retention-history>{retHist.map((h) => <li key={h.id}>{fmtD(h.changed_at)}: retention {h.from_pct}% (₹{money(h.from_amount)}) → {h.to_pct}% (₹{money(h.to_amount)}) · {h.reason}</li>)}</ul>}
+          <p className="text-xs text-slate-500">Retention{retPct > 0 ? ` (${retPct}%)` : ", when ticked,"} and other deductions reduce what is payable now; GST is on the full taxable value. The client deducts TDS ({inv.tds_pct}%) when paying, which you record as a receipt.</p></section>
         <section className="card"><h2 className="font-semibold mb-2">Totals</h2>
           {([["Taxable value", show.taxable], ...(show.igst > 0 ? [[`IGST @ ${inv.gst_rate}%`, show.igst]] : [[`CGST @ ${inv.gst_rate / 2}%`, show.cgst], [`SGST @ ${inv.gst_rate / 2}%`, show.sgst]]), ...(show.roundOff !== 0 ? [["Round off", show.roundOff]] : [])] as [string, number][]).map(([l, v]) => <div key={l} className="flex justify-between text-sm py-0.5"><span>{l}</span><span className="tabular-nums">{money(v)}</span></div>)}
           <div className="flex justify-between text-base font-semibold border-t border-slate-200 mt-1 pt-1.5"><span>Invoice total</span><span className="tabular-nums text-[#1e4fa3]">₹{money(show.total)}</span></div>
-          {(show.retention > 0 || num(f.other_deduction) > 0) && <><div className="flex justify-between text-sm text-slate-500 pt-1"><span>Less retention ({inv.retention_pct}%)</span><span className="tabular-nums">- {money(show.retention)}</span></div><div className="flex justify-between text-sm text-slate-500"><span>Less other deduction</span><span className="tabular-nums">- {money(draft ? num(f.other_deduction) : inv.other_deduction)}</span></div><div className="flex justify-between text-sm font-medium"><span>Payable on this bill</span><span className="tabular-nums">₹{money(show.payable)}</span></div></>}
+          {(show.retention > 0 || num(f.other_deduction) > 0) && <><div className="flex justify-between text-sm text-slate-500 pt-1"><span>Less retention ({retPct}%)</span><span className="tabular-nums">- {money(show.retention)}</span></div><div className="flex justify-between text-sm text-slate-500"><span>Less other deduction</span><span className="tabular-nums">- {money(draft ? num(f.other_deduction) : inv.other_deduction)}</span></div><div className="flex justify-between text-sm font-medium"><span>Payable on this bill</span><span className="tabular-nums">₹{money(show.payable)}</span></div></>}
           <div className="flex justify-between text-xs text-slate-500 pt-2"><span>TDS the client is expected to deduct ({inv.tds_pct}% of taxable)</span><span className="tabular-nums">₹{money(show.tds)}</span></div>
           {draft && <div className="pt-3"><button className="btn btn-danger btn-sm" disabled={busy} onClick={removeDraft}>Delete this draft</button></div>}</section></div>
 
