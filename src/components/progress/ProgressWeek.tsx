@@ -13,7 +13,7 @@ import { crewByDay, crewTotal, holidaysIn, orderLines, photoUrl } from "./data";
 type Data = { reports: Report[]; lines: WeekLine[]; holds: WeekHoldup[]; photos: (Photo & { work_date: string })[]; items: OrderLine[]; holidays: Map<string, string>; crew: Record<string, Crew[]> };
 type Embedded = { progress_reports: { work_date: string; status: string; project_id: string } };
 
-export default function ProgressWeek({ projectId, projectName, start, today, openDay }: { projectId: string; projectName: string; start: string; today: string; openDay: (d: string) => void }) {
+export default function ProgressWeek({ projectId, projectName, start, today, from, openDay }: { projectId: string; projectName: string; start: string; today: string; from?: string | null; openDay: (d: string) => void }) {
   const [d, setD] = useState<Data | null>(null); const [err, setErr] = useState("");
   const end = addDays(start, 6), prev = addDays(start, -7);
   useEffect(() => { let alive = true; setD(null); (async () => {
@@ -38,7 +38,7 @@ export default function ProgressWeek({ projectId, projectName, start, today, ope
     if (!d) return null;
     const rep = (day: string) => d.reports.find((r) => r.work_date === day);
     const days = Array.from({ length: 7 }, (_, i) => addDays(start, i)).filter((day) => weekday(day) !== 0 || !!rep(day));
-    const states = days.map((day) => ({ date: day, state: dayState(day, today, rep(day), d.holidays.has(day)), late: !!rep(day)?.late, report: rep(day) }));
+    const states = days.map((day) => ({ date: day, state: dayState(day, today, rep(day), d.holidays.has(day), from), late: !!rep(day)?.late, report: rep(day) }));
     const inWeek = <T extends { work_date: string }>(xs: T[], a: string, b: string) => xs.filter((x) => x.work_date >= a && x.work_date <= b);
     const personDays = (a: string, b: string) => Object.entries(d.crew).filter(([day]) => day >= a && day <= b).reduce((s, [, c]) => s + crewTotal(c), 0);
     const workedDays = (a: string, b: string) => Object.entries(d.crew).filter(([day, c]) => day >= a && day <= b && crewTotal(c) > 0).length;
@@ -50,7 +50,7 @@ export default function ProgressWeek({ projectId, projectName, start, today, ope
       now: { pd: personDays(start, end), days: workedDays(start, end), lines: wk.lines.length, hold: wk.holds.reduce((s, h) => s + Number(h.hours), 0) },
       before: { pd: personDays(prev, addDays(start, -1)), days: workedDays(prev, addDays(start, -1)), lines: last.lines.length, hold: last.holds.reduce((s, h) => s + Number(h.hours), 0) },
     };
-  }, [d, start, end, prev, today]);
+  }, [d, start, end, prev, today, from]);
 
   if (err) return <p className="warn !text-sm">{err}</p>;
   if (!d || !view) return <PageLoader />;

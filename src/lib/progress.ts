@@ -49,7 +49,7 @@ export function sideSummary(hs: Holdup[]): { side: HoldupSide | "unset"; hours: 
 export const MIN_PHOTOS = 1, MAX_PHOTOS = 5;
 export const DUE_TIME = "7:00 pm";
 
-export const STATUS_INFO: Record<ReportStatus | "missing" | "off" | "none", { label: string; cls: string }> = {
+export const STATUS_INFO: Record<ReportStatus | "missing" | "off" | "none" | "before", { label: string; cls: string }> = {
   draft: { label: "Draft", cls: "text-amber-800 bg-amber-50" },
   submitted: { label: "Submitted", cls: "text-blue-700 bg-blue-50" },
   reviewed: { label: "Reviewed", cls: "text-emerald-700 bg-emerald-50" },
@@ -57,6 +57,7 @@ export const STATUS_INFO: Record<ReportStatus | "missing" | "off" | "none", { la
   missing: { label: "Missing", cls: "text-rose-700 bg-rose-50" },
   none: { label: "Not started", cls: "text-slate-500 bg-slate-100" },
   off: { label: "Off", cls: "text-slate-400 bg-slate-50" },
+  before: { label: "Not tracked", cls: "text-slate-400 bg-slate-50" },
 };
 
 const n = (v: number | string | null | undefined) => (v === null || v === undefined || v === "" ? 0 : Number(v));
@@ -81,9 +82,11 @@ export const dayLabel = (iso: string, opts: Intl.DateTimeFormatOptions = { weekd
 export const timeLabel = (ts: string | null) => (ts ? new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }) : "");
 export const stampLabel = (ts: string | null) => (ts ? new Date(ts).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }) : "");
 
-/** A day's state for the calendar strip and the week: off (Sunday / holiday) with no report, the report's status, missing (a past working day with nothing submitted), or not started (today). */
-export function dayState(iso: string, today: string, report: Pick<Report, "status"> | undefined, holiday: boolean): ReportStatus | "missing" | "off" | "none" {
+/** A day's state for the calendar strip and the week: off (Sunday / holiday) with no report, the report's status, missing (a past working day with nothing submitted),
+ *  not started (today), or not tracked: before the project's "tracking from" date, or no date set (2026-12-progress-from.sql). A report made anyway still shows. */
+export function dayState(iso: string, today: string, report: Pick<Report, "status"> | undefined, holiday: boolean, from?: string | null): ReportStatus | "missing" | "off" | "none" | "before" {
   if (report && report.status !== "draft") return report.status;
+  if (from !== undefined && (!from || iso < from)) return report ? "draft" : "before";
   if (weekday(iso) === 0 || holiday) return report ? "draft" : "off";
   if (iso < today) return "missing";
   return report ? "draft" : "none";
@@ -131,7 +134,7 @@ export function holdupSummary(hs: WeekHoldup[]): { kind: HoldupKind; hours: numb
 }
 /** On time / late / missing / reviewed over the working days of the week (Mon–Sat, not holidays, not after today). */
 export function discipline(days: { date: string; state: ReturnType<typeof dayState>; late: boolean }[]) {
-  const work = days.filter((d) => d.state !== "off" && d.state !== "none");
+  const work = days.filter((d) => d.state !== "off" && d.state !== "none" && d.state !== "before");
   const sent = work.filter((d) => d.state === "submitted" || d.state === "reviewed" || d.state === "returned");
   return { working: work.length, onTime: sent.filter((d) => !d.late).length, late: sent.filter((d) => d.late).length, missing: work.filter((d) => d.state === "missing" || d.state === "draft").length, reviewed: work.filter((d) => d.state === "reviewed").length };
 }

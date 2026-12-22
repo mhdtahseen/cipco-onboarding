@@ -74,9 +74,10 @@ export default function ProgressPage() {
         <ErrorBoundary key={`${view}-${pid}`} label="Progress">
           {view === "all" && <ProgressOverview projects={projects} date={date} today={today} open={(p) => openDay(p)} />}
           {view === "day" && project && <ProgressDay key={`${pid}-${date}`} projectId={pid} projectName={project.name} date={date} today={today} setDate={setDate} canWrite={canWrite} canReview={canReview} admin={admin}
-            pin={{ site_lat: project.site_lat ?? null, site_lng: project.site_lng ?? null, site_radius_m: project.site_radius_m ?? 500 }} canPin={staff}
+            pin={{ site_lat: project.site_lat ?? null, site_lng: project.site_lng ?? null, site_radius_m: project.site_radius_m ?? 500 }} canPin={staff} from={project.progress_from}
+            onFromSaved={(f) => setProjects((ps) => ps && ps.map((x) => (x.id === pid ? { ...x, progress_from: f } : x)))}
             onPinSaved={(p) => setProjects((ps) => ps && ps.map((x) => (x.id === pid ? { ...x, ...p } : x)))} />}
-          {view === "week" && project && <ProgressWeek projectId={pid} projectName={project.name} start={ws} today={today} openDay={(d) => openDay(pid, d)} />}
+          {view === "week" && project && <ProgressWeek projectId={pid} projectName={project.name} start={ws} today={today} from={project.progress_from} openDay={(d) => openDay(pid, d)} />}
           {view !== "all" && !project && <p className="card text-sm text-slate-500">No projects.</p>}
         </ErrorBoundary>
       </>}

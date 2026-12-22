@@ -14,7 +14,8 @@ import { crewByDay, crewTotal, engineersOf, holidaysIn, loadDay, names, orderLin
 
 // One project's report for one day: read it, fill it (the Site Engineer, or an Admin at any time), submit it, review it or send it back (the office), share it on WhatsApp.
 type Props = { projectId: string; projectName: string; date: string; today: string; setDate: (d: string) => void; canWrite: boolean; canReview: boolean; admin: boolean;
-  pin: Pin; canPin: boolean; onPinSaved: (p: Pin) => void };
+  pin: Pin; canPin: boolean; onPinSaved: (p: Pin) => void;
+  from?: string | null; onFromSaved: (f: string | null) => void };   // the project's "tracking from" date (undefined before 2026-12-progress-from.sql)
 type LineForm = { id?: string; extra: boolean; wo_item_id: string; mode: QtyMode; qty: string; unit: string; qty_text: string; area: string; done: string; note: string };
 const STRIP = 14;
 /** The days in the strip: two weeks up to the chosen day, and up to 3 days after it (not past today) so the next days are a tap away. */
@@ -24,7 +25,7 @@ function stripOf(date: string, today: string): string[] {
   return out;
 }
 
-export default function ProgressDay({ projectId, projectName, date, today, setDate, canWrite, canReview, admin, pin, canPin, onPinSaved }: Props) {
+export default function ProgressDay({ projectId, projectName, date, today, setDate, canWrite, canReview, admin, pin, canPin, onPinSaved, from, onFromSaved }: Props) {
   const [b, setB] = useState<DayBundle | null>(null); const [items, setItems] = useState<OrderLine[]>([]); const [crew, setCrew] = useState<Crew[]>([]);
   const [strip, setStrip] = useState<{ reports: Report[]; holidays: Map<string, string> }>({ reports: [], holidays: new Map() });
   const [who, setWho] = useState<Record<string, string>>({}); const [engineers, setEngineers] = useState<string[]>([]);
@@ -141,7 +142,12 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   }
 
-  const st = r ? STATUS_INFO[r.status] : STATUS_INFO[off ? "off" : date < today ? "missing" : "none"];
+  const st = STATUS_INFO[dayState(date, today, r ?? undefined, !!holiday, from)];
+  // "Tracking from": the Admin or Operations sets the first day a report is expected (days before it are not counted as missing, and no reminders)
+  const setFrom = () => setPrompt({ title: "Progress tracking from", label: "First day a report is expected", type: "date", initial: from || today, max: addDays(today, 60),
+    hint: "Days before it are not counted as missing and get no reminders. Leave empty to stop tracking this project.", confirmLabel: "Save",
+    resolve: (v) => { setPrompt(null); if (v === null) return; act("from", async () => { const f = v || null;
+      if (!fail((await sb.from("projects").update({ progress_from: f }).eq("id", projectId)).error)) onFromSaved(f); }); } });
   const missingForSubmit = [b.photos.length < MIN_PHOTOS && "a photo", workCount < 1 && "what was done (or a hold-up)"].filter(Boolean) as string[];
   const stripDays = stripOf(date, today);
 
@@ -150,7 +156,7 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
       <PromptDialog spec={prompt} />
       {/* the last two weeks: tap a day */}
       <div className="tabs-scroll flex gap-1 overflow-x-auto pb-1" aria-label="Days">
-        {stripDays.map((d) => { const rep = strip.reports.find((x) => x.work_date === d); const s = dayState(d, today, rep, strip.holidays.has(d)); const on = d === date; return (
+        {stripDays.map((d) => { const rep = strip.reports.find((x) => x.work_date === d); const s = dayState(d, today, rep, strip.holidays.has(d), from); const on = d === date; return (
           <button key={d} type="button" onClick={() => setDate(d)} title={`${dayLabel(d)}: ${STATUS_INFO[s].label}${rep?.late ? " (late)" : ""}${strip.holidays.get(d) ? ` · ${strip.holidays.get(d)}` : ""}`}
             className={`shrink-0 w-11 rounded-lg border text-center py-1 ${on ? "border-[#1e4fa3] ring-2 ring-[#1e4fa3]/30" : "border-slate-200"} ${STATUS_INFO[s].cls}`}>
             <div className="text-[10px] uppercase opacity-70">{dayLabel(d, { weekday: "short" }).slice(0, 2)}</div><div className="text-sm font-semibold tabular-nums">{Number(d.slice(8))}</div>
@@ -164,6 +170,8 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
             <div className="text-xs text-slate-500">{engineers.length ? `Site Engineer: ${engineers.join(", ")}` : "No Site Engineer assigned to this project"}{holiday ? ` · Holiday: ${holiday}` : weekday(date) === 0 ? " · Sunday" : ""}</div></div>
           <span className={`text-xs rounded-full px-2.5 py-1 ${st.cls}`}>{st.label}{r?.late ? " · late" : ""}</span>
         </div>
+        {canPin && from !== undefined && <div className="text-xs text-slate-500">{from ? <>Tracking from {dayLabel(from, { day: "numeric", month: "short", year: "numeric" })} · </> : <span className="text-amber-800">Progress not tracked for this project yet: no reminders, nothing counted as missing · </span>}
+          <button type="button" className="underline text-[#1e4fa3]" disabled={!!busy} onClick={setFrom}>{from ? "Change" : "Start tracking"}</button></div>}
         {canPin && <div className="text-xs text-slate-500">{pin.site_lat !== null ? <>Site pin set · photos beyond {pin.site_radius_m} m are flagged · </> : <span className="text-amber-800">No site pin: photos cannot be checked for distance · </span>}
           <button type="button" className="underline text-[#1e4fa3]" onClick={() => setPinOpen(true)}>{pin.site_lat !== null ? "Change pin" : "Set site pin"}</button></div>}
         {pinOpen && <SitePin projectId={projectId} projectName={projectName} pin={pin} onClose={() => setPinOpen(false)} onSaved={(p) => { setPinOpen(false); onPinSaved(p); load(); }} />}
@@ -172,7 +180,7 @@ export default function ProgressDay({ projectId, projectName, date, today, setDa
           {r.reviewed_at && <div className="text-emerald-700">Reviewed {stampLabel(r.reviewed_at)}{who[r.reviewed_by || ""] ? ` by ${who[r.reviewed_by!]}` : ""}</div>}
         </div>}
         {r?.status === "returned" && <div className="rounded-lg bg-rose-50 text-rose-800 text-sm p-3"><b>Sent back</b>{who[r.returned_by || ""] ? ` by ${who[r.returned_by!]}` : ""} {timeLabel(r.returned_at)}: {r.return_note}</div>}
-        {!r && date === today && !off && canWrite && <p className="text-sm text-slate-600">Due by {DUE_TIME} today: what was done, any hold-ups, and {MIN_PHOTOS}–{MAX_PHOTOS} photos.</p>}
+        {!r && date === today && !off && canWrite && (from === undefined || (!!from && from <= today)) && <p className="text-sm text-slate-600">Due by {DUE_TIME} today: what was done, any hold-ups, and {MIN_PHOTOS}–{MAX_PHOTOS} photos.</p>}
         {!r && date > today && <p className="text-sm text-slate-500">This day has not come yet.</p>}
         {!r && date <= today && !canWrite && <p className="text-sm text-slate-500">{off ? "Day off: no report expected." : "No report for this day."}</p>}
       </div>

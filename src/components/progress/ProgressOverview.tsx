@@ -42,14 +42,14 @@ export default function ProgressOverview({ projects, date, today, open }: { proj
       {!cards.length && !err && <p className="card text-center text-sm text-slate-500">No active projects.</p>}
       {cards.length > 0 && <p className="text-sm text-slate-500">{sent} of {cards.length} submitted{date === today ? ` · due by ${DUE_TIME}` : ""}</p>}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {cards.map((c) => { const s = dayState(date, today, c.report ?? undefined, !!c.holiday); const st = STATUS_INFO[s]; return (
+        {cards.map((c) => { const s = dayState(date, today, c.report ?? undefined, !!c.holiday, c.p.progress_from); const st = STATUS_INFO[s]; return (
           <button key={c.p.id} type="button" onClick={() => open(c.p.id)} className="text-left rounded-2xl bg-white border border-slate-200/80 p-4 hover:border-slate-300 flex gap-3 min-w-0">
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex items-start gap-2"><div className="min-w-0"><div className="font-medium text-slate-900 truncate">{c.p.name}</div><div className="text-xs text-slate-400 truncate">{c.p.location || "—"}</div></div>
                 <span className={`ml-auto shrink-0 text-xs rounded-full px-2.5 py-1 ${st.cls}`}>{st.label}{c.report?.late ? " · late" : ""}</span></div>
               <div className="text-sm text-slate-600"><b className="text-slate-900 tabular-nums">{num(c.people, 1)}</b> working · <b className="text-slate-900 tabular-nums">{c.lines}</b> {c.lines === 1 ? "line" : "lines"}{c.extra > 0 && <> · {c.extra} extra</>}
                 {c.holdHours > 0 && <> · <span className="text-rose-700">{num(c.holdHours, 1)} h held up</span></>}</div>
-              <div className="text-xs text-slate-400">{c.holiday ? `Holiday: ${c.holiday}` : c.report?.submitted_at ? `Submitted ${timeLabel(c.report.submitted_at)}` : s === "off" ? "Sunday" : date === today ? `Due by ${DUE_TIME}` : dayLabel(date)}</div>
+              <div className="text-xs text-slate-400">{c.holiday ? `Holiday: ${c.holiday}` : c.report?.submitted_at ? `Submitted ${timeLabel(c.report.submitted_at)}` : s === "off" ? "Sunday" : s === "before" ? (c.p.progress_from ? `Tracking starts ${dayLabel(c.p.progress_from)}` : "Progress not tracked yet") : date === today ? `Due by ${DUE_TIME}` : dayLabel(date)}</div>
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {c.photo && <img src={photoUrl(c.photo)} alt="" loading="lazy" className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0 self-center" />}

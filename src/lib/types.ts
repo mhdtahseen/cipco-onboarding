@@ -62,6 +62,8 @@ export type Project = { id: string; name: string; location: string; description:
   code?: string | null;
   /** 2026-12-progress-geo.sql: the site pin; progress photos farther than site_radius_m (500 unless changed) are flagged */
   site_lat?: number | null; site_lng?: number | null; site_radius_m?: number;
+  /** 2026-12-progress-from.sql: the first day a progress report is expected; empty = not tracked yet */
+  progress_from?: string | null;
   /** 2026-11-tea-settings.sql: the default tea vendor and the rounds served (none = tea off) */
   tea_vendor_id?: string | null; tea_rounds?: ("morning" | "evening")[];
   police_verification?: boolean; unit_name?: string | null; unit_location?: string | null; unit_border_distance?: string | null; unit_sensitive?: string | null; contract_until?: string | null; site_incharge_phone?: string | null };   // PCC form (2026-11-pcc-form.sql)

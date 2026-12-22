@@ -81,7 +81,7 @@ What it shows today: whether the report comes in on time and whether the site is
 - [ ] **Review with a judgement**: a weekly rating (good / needs attention) and comment, building a track record for appraisals; monthly summary
 - [x] **"Add and add another"** on work lines and hold-ups (built and pushed 2026-12-22): keeps the kind of work, quantity way and area / drawing
 - [ ] Later ideas: fill a bill's quantities from progress, a client link to acknowledge reports
-- [ ] **"Tracking from" date per project**: days before it not counted as missing (Progress shown to Site Engineers again 2026-12-22; offered, not built)
+- [x] **"Tracking from" date per project** (built 2026-12-22, migration `2026-12-progress-from.sql` run 2026-12-22, pushed 2026-12-22): days before it "Not tracked" (not missing, no reminders); no date = not tracked; set on Progress → Day; all active projects from Mon 21 Dec 2026
 
 Risks to keep in mind:
 - [ ] Not yet tried in a browser on a phone (pages, camera, compression on a real photo)

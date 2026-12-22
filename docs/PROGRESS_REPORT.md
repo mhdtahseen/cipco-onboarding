@@ -41,6 +41,17 @@ Reminders: 5:30 pm and 6:30 pm to the Site Engineer; at 7:00 pm, if nothing is s
 - **Week**: on time / late / missing, quantities per work-order line for the week and to date, extra work, hold-ups, and this week against last week.
 - **Site pin** (Admin / Operations): Progress → Day → Set site pin.
 
+## Tracking from (the first day a report is expected)
+
+**Why:** without it, every past working day with no report counts as missing, including the weeks before the Site Engineer could even see Progress.
+
+Each project has a **Tracking from** date (`projects.progress_from`):
+
+- Days **before** it show as **Not tracked** (grey): not missing, not in the week's on time / late / missing, and no reminders. A report made for such a day anyway still shows.
+- **No date** means the project is not tracked yet: no reminders at all, nothing counted as missing. On Progress → Day the office sees "Progress not tracked for this project yet · Start tracking".
+- The Admin or Operations sets or changes it on **Progress → Day → Tracking from … · Change** (next to the site pin). Clearing the date stops tracking.
+- Every active project started on **Monday 21 December 2026** (`2026-12-progress-from.sql`), the week Progress was shown to the Site Engineers again. A new project starts with no date: set it when its Site Engineer begins.
+
 ## Hold-up responsibility (whose side)
 
 **Why:** hours lost on the client's side are the evidence when asking the client for more time or for idle charges; hours lost on our side show where the team loses time.
@@ -71,7 +82,8 @@ There is no "shared": if we were ready, it is the client's.
 
 ## Engineering
 
-- Migrations, in order: `2026-12-progress.sql`, `2026-12-progress-geo.sql`, `2026-12-progress-hidden.sql`, `2026-12-progress-side.sql`.
+- Migrations, in order: `2026-12-progress.sql`, `2026-12-progress-geo.sql`, `2026-12-progress-hidden.sql`, `2026-12-progress-side.sql`, `2026-12-progress-from.sql`.
+- `projects.progress_from` (2026-12-progress-from.sql): `progress_reminders` skips a project without a date or before it. On the screen, `dayState(…, from)` returns "before" for those days and `discipline` leaves them out; when the column is not there yet (`from` undefined) everything works as before.
 - Tables: `progress_reports` (draft → submitted → reviewed / returned), `progress_lines`, `progress_holdups`, `progress_photos`, `progress_notices` (reminders sent).
 - `progress_holdups` (2026-12-progress-side.sql): `side` ('client' | 'ours' | 'neither'), and the office's change: `side_was` (the Site Engineer's choice), `side_by`, `side_at`, `side_note`.
   - `progress_side_default(kind)`: the pre-filled side; the screen's `sideDefault` in `src/lib/progress.ts` must match it.
@@ -79,9 +91,11 @@ There is no "shared": if we were ready, it is the client's.
   - `progress_holdup_side(p_id, p_side, p_note)`: office only (`progress_can_review`), not on a draft, not to the same side; passes the submitted-report lock through the `cipco.progress_side` setting, which `progress_child_guard` checks only for hold-up updates; notifies whoever submitted and the project's Site Engineers.
   - Hold-ups already entered got the side of their kind; old "Other" ones show "side not set".
 - Screens: `src/app/progress/page.tsx`, `src/components/progress/ProgressDay.tsx` (the day, `SideChips`, "Add and add another"), `ProgressWeek.tsx` (side totals), `ProgressOverview.tsx`; maths and text in `src/lib/progress.ts` (`SIDES`, `sideInfo`, `sideDefault`, `sideSummary`, `shareText`).
-- Tests: `tests/db/progress.test.mjs`, `tests/db/progress-geo.test.mjs`, `tests/db/progress-side.test.mjs`, `tests/payroll/progress-side.test.ts`.
+- Tests: `tests/db/progress.test.mjs`, `tests/db/progress-geo.test.mjs`, `tests/db/progress-side.test.mjs`, `tests/db/progress-from.test.mjs`, `tests/payroll/progress-side.test.ts`, `tests/payroll/progress-from.test.ts`.
 
 ## Cases covered
+
+- Days before the tracking date, or with no date, are never missing and get no reminders; a report made for them still shows; a holiday stays off; re-running the migration keeps a date the office changed.
 
 - A hold-up without a side is refused; Other must be chosen.
 - Material, permit, clearance and shutdown start on the client's side; rain as neither.
@@ -94,7 +108,6 @@ There is no "shared": if we were ready, it is the client's.
 
 ## Not done / limits
 
-- No "tracking from" date yet: every past working day without a report counts as missing, including the days before Progress was shown to the Site Engineer.
 - One report per project per day: two Site Engineers or two shifts share it.
 - Reminders reach a Site Engineer only if he is assigned to the project in Users.
 - Not yet tried on a phone in the browser (camera, compression, the new side chips).
