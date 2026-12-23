@@ -8,6 +8,8 @@ export type LetterRequest = {
   employee_id: string; kind: "offer" | "appointment"; clause_ids: string[];
   overrides?: Record<string, Section>; extra_sections?: Section[]; with_seal?: boolean;
   include_annexure?: boolean; annexure_notes?: string[]; preview?: boolean; accept_mode?: AcceptMode;
+  /** appointment letters: dated the day they arrived on site (employees.arrived_on, read on the server) instead of today */
+  date_from_arrival?: boolean;
 };
 
 /** Turns the picked clauses (+ per-letter edits, custom sections, annexure) into a final letter snapshot. */

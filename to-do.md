@@ -28,6 +28,9 @@ inventory and currency) is in git history before this change.
 - [ ] F&F: allow ticking "Final settlement paid" after an exit is closed, or close the exit automatically when the last salary is paid (offered, not decided)
 - [x] **Invoice retention optional** (built and pushed 2026-12-22): "Hold back retention (x%)" tick on each bill, off unless ticked; the live draft (bill 1, ₹1,39,650 at 10%) keeps its tick until unticked. Doc: docs/INVOICE_RETENTION.md
 - [x] **Retention after an invoice is issued** (built 2026-12-22, migration `2026-12-invoice-retention.sql` run 2026-12-22, pushed 2026-12-22): Admin adds / changes / removes it with a reason; only payable changes (number, GST, total unchanged); history kept
+- [x] **Appointment letter dated the day they arrived** (built 2026-12-23, no migration, pushed 2026-12-23): tick on the appointment letter, on by default; unticked or no arrival date = today. Doc: docs/APPOINTMENT_LETTER.md
+- [x] **Seven optional appointment-letter clauses** (built 2026-12-23, migration `2026-12-appointment-clauses.sql` run 2026-12-23, pushed 2026-12-23): nature of employment ({{employment_type}}), hours / overtime / holidays, leave, safety & PPE, conduct & 3-day absence, documents, termination & F&F (30 days). Old Termination clause (60 days) still on by default: untick when using the new one
+- [ ] **Invoices without a work order** ("direct invoice" for one-off jobs like VK Engineering; 101 / 102 made in Excel): option A (dummy work order per PO) or B (build direct invoices), and how to number 101 / 102; asked 2026-12-22, not decided
 
 ## Suggested next: compliance (highest risk)
 

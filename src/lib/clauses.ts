@@ -22,6 +22,8 @@ export function buildVars(e: Employee, opts: { annexure?: boolean; accept_mode?:
     designation: e.designation || "", department: e.department || "", project: e.project || "",
     site_location: e.site_location || "", base_location: e.base_location || "",
     join_date: fmtDateLong(e.join_date), probation: probationText(e.probation_months),
+    // Regular / On-call (the Employment card; 2026-12-on-call.sql), for the appointment letter's "Nature of Employment"
+    employment_type: e.engagement === "on_call" ? "On-call (engaged for site visits as required)" : "Regular (full-time)",
     // --- compensation wording (follows the basis you chose: CTC / in-hand / gross) ---
     comp_label: basis === "daily" ? "Daily wage" : basis === "inhand" ? "Net In-Hand salary" : basis === "gross" ? "Gross salary" : "Cost to Company (CTC)",
     comp_figure: target ? inrDash(target) : "", comp_words: target ? rupeesWords(target) : "",

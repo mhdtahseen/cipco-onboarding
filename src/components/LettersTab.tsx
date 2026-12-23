@@ -4,13 +4,16 @@ import { openViewer } from "@/lib/viewer";
 import { supabase } from "@/lib/supabase/client";
 import { buildVars, isSuggested, renderSections, salaryFor, type AcceptMode } from "@/lib/clauses";
 import { annexureNotes, annexureRows } from "@/lib/salary";
+import { fmtDateLong } from "@/lib/format";
 import type { Clause, Employee, LetterRow, Section } from "@/lib/types";
 
 export default function LettersTab({ emp, onIssued }: { emp: Employee; onIssued?: (kind: "offer" | "appointment") => void }) {
   const [kind, setKind] = useState<"offer" | "appointment">("offer");
   const [clauses, setClauses] = useState<Clause[]>([]); const [picked, setPicked] = useState<Set<string>>(new Set());
   const [overrides, setOverrides] = useState<Record<string, Section>>({}); const [editing, setEditing] = useState<string | null>(null);
-  const [letters, setLetters] = useState<LetterRow[]>([]); const [seal, setSeal] = useState(true); const [busy, setBusy] = useState(""); const [msg, setMsg] = useState("");
+  const [letters, setLetters] = useState<LetterRow[]>([]); const [seal, setSeal] = useState(true);
+  // appointment letters: dated the day they arrived on site (ticked), or today (unticked)
+  const arrivedOn = emp.arrived_on ?? null; const [fromArrival, setFromArrival] = useState(true); const [busy, setBusy] = useState(""); const [msg, setMsg] = useState("");
   const [extras, setExtras] = useState<{ title: string; body: string }[]>([]);
   const calc = useMemo(() => salaryFor(emp), [emp]);
   const [acceptMode, setAcceptMode] = useState<AcceptMode>("email"); const [annexure, setAnnexure] = useState(true); const [notesText, setNotesText] = useState(""); const [notesEdited, setNotesEdited] = useState(false);
@@ -34,7 +37,7 @@ export default function LettersTab({ emp, onIssued }: { emp: Employee; onIssued?
   }, [clauses, picked, vars, overrides]);
 
   const payload = (preview: boolean) => ({
-    employee_id: emp.id, kind, clause_ids: [...picked], overrides, with_seal: seal, preview, accept_mode: acceptMode,
+    employee_id: emp.id, kind, clause_ids: [...picked], overrides, with_seal: seal, preview, accept_mode: acceptMode, date_from_arrival: kind === "appointment" && fromArrival && !!arrivedOn,
     extra_sections: extras.filter((x) => x.title && x.body), include_annexure: annexure && !!calc, annexure_notes: notesText.split("\n").map((x) => x.trim()).filter(Boolean),
   });
   async function previewPdf() {
@@ -111,6 +114,8 @@ export default function LettersTab({ emp, onIssued }: { emp: Employee; onIssued?
 
         {missing.length > 0 && <p className="warn">Employee record is missing: {missing.join(", ")} — these will print blank. Fill them in the Details tab first.</p>}
         <div className="flex items-center gap-3 flex-wrap">
+          {kind === "appointment" && <label className="text-sm flex items-center gap-2" data-date-arrival><input type="checkbox" checked={fromArrival && !!arrivedOn} disabled={!arrivedOn} onChange={(e) => setFromArrival(e.target.checked)} />
+            {arrivedOn ? <>Date it the day they arrived ({fmtDateLong(arrivedOn)}){!fromArrival && <span className="text-slate-500"> · dated today instead</span>}</> : <span className="text-slate-500">Date it the day they arrived (no arrival date recorded: dated today)</span>}</label>}
           <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={seal} onChange={(e) => setSeal(e.target.checked)} /> Stamp seal & signature</label>
           <button className="btn" disabled={!!busy} onClick={previewPdf}>{busy === "preview" ? "Preparing…" : "Preview PDF (nothing saved)"}</button>
           <button className="btn btn-primary" disabled={!!busy} onClick={issue}>{busy === "issue" ? "Generating…" : `Issue ${kind} letter & download`}</button>

@@ -15,6 +15,7 @@ export type Employee = {
   native_police_station?: string | null;   // PCC form (2026-11-pcc-form.sql)
   stationed_at?: "site" | "head_office";
   arrived_on?: string | null;               // 2026-12-site-dates.sql: on site (meals) from this day; duty and salary from join_date    // 2026-11-stationed-at.sql: head office has no site posting, only project links
+  engagement?: "regular" | "on_call" | null;   // 2026-12-on-call.sql: Regular (on site every day) or On-call (only for visits)
   stage: string; outcome: "active" | "rejected"; closed_reason: string | null; closed_note: string | null; closed_stage: string | null; closed_at: string | null;
 };
 
