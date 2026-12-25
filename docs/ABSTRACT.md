@@ -61,7 +61,7 @@ An issued invoice cannot be edited. **Cancel** it (its number stays in the regis
 Landscape A4 (the abstract of quantities has twelve columns), in the layout of the sample approved on 2026-12-24.
 
 1. **Abstract of quantities**: the two parties and the PO, the bill's details (invoice, work, period, taxable value), then one row per billed line: PO line, description (with its service code), unit, PO quantity, earlier, this bill, to date, balance, rate, amount, measured, and the sheet letter with a tag: **Supported**, **Short x**, **Over x** or **No measurements**. The total row states that it equals the invoice's taxable value (or prints the difference).
-2. **One measurement sheet per line**: ruled like a measurement book, with only the columns the line needs (sizes for plates and sections, references where given, diameter and length for pipe), the total measured, and a result box: measured, billed this bill, the tag, and the continuation: earlier bills, to date, PO quantity, balance. Notes print under it.
+2. **One measurement sheet per line**: ruled like a measurement book (long item names and references wrap inside their column; a sheet that runs onto another page repeats its heading as "continued"), with only the columns the line needs (sizes for plates and sections, references where given, diameter and length for pipe), the total measured, and a result box (kept on the same page as its notes): measured, billed this bill, the tag, and the continuation: earlier bills, to date, PO quantity, balance. Notes print under it.
 3. **Certification**: Prepared by (Site Engineer), Checked by (the company, with seal and signature unless switched off), Verified by (the client's engineer in charge).
 
 A draft prints DRAFT, a cancelled bill CANCELLED.

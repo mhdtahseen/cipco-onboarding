@@ -60,14 +60,18 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
       txt(t, c.right ? x + c.w - 5 - tw : x + 5, y - 11.5, s, f.bold, ink); x += c.w; });
     y -= h;
   };
-  const row = (cols: Col[], cells: Cell[], wrapCol: number, onBreak: () => void, opts: { total?: boolean } = {}) => {
-    const wf = cells[wrapCol].bold ? f.bold : f.reg; const lines = wrapPlain(wf, cells[wrapCol].t || " ", 8.2, cols[wrapCol].w - 10); const h = Math.max(lines.length, 1) * 10.5 + 7;
+  /** one row; every text column wraps onto as many lines as it needs (numbers and tags stay on one line, shrunk to fit), so nothing runs into the next column */
+  const row = (cols: Col[], cells: Cell[], _wrapCol: number, onBreak: () => void, opts: { total?: boolean } = {}) => {
+    const fontOf = (ce: Cell) => (ce.bold || opts.total ? f.bold : f.reg);
+    const wrapped = cells.map((ce, i) => (cols[i].right || ce.tag || !ce.t ? null : wrapPlain(fontOf(ce), ce.t, 8.2, cols[i].w - 10)));
+    const h = Math.max(1, ...wrapped.map((w) => (w ? w.length : 1))) * 10.5 + 7;
     if (y - h < BOTTOM) { newPage(); onBreak(); }
     let x = M;
-    cols.forEach((c, i) => { const ce = cells[i]; const font = ce.bold || opts.total ? f.bold : f.reg; page.drawRectangle({ x, y: y - h, width: c.w, height: h, borderColor: grid, borderWidth: 0.6 });
-      if (i === wrapCol) lines.forEach((ln, k) => txt(ln, x + 5, y - 11.5 - k * 10.5, 8.2, font, ce.color ?? ink));
-      else if (ce.tag) { const lw = ce.lead ? f.bold.widthOfTextAtSize(ce.lead, 8.2) + 5 : 0; if (ce.lead) txt(ce.lead, x + 5, y - 11.5, 8.2, f.bold); tag(ce.t, ce.tag, x + 5 + lw, y - 11.5, 6.5); }
-      else if (ce.t) { let s = 8.2; while (s > 5.8 && font.widthOfTextAtSize(ce.t, s) > c.w - 8) s -= 0.2; const tw = font.widthOfTextAtSize(ce.t, s); txt(ce.t, c.right ? x + c.w - 5 - tw : x + 5, y - 11.5, s, font, ce.color ?? ink); }
+    cols.forEach((c, i) => { const ce = cells[i]; const font = fontOf(ce); page.drawRectangle({ x, y: y - h, width: c.w, height: h, borderColor: grid, borderWidth: 0.6 });
+      const ls = wrapped[i];
+      if (ce.tag) { const lw = ce.lead ? f.bold.widthOfTextAtSize(ce.lead, 8.2) + 5 : 0; if (ce.lead) txt(ce.lead, x + 5, y - 11.5, 8.2, f.bold); tag(ce.t, ce.tag, x + 5 + lw, y - 11.5, 6.5); }
+      else if (ls) ls.forEach((ln, k) => { let sz = 8.2; while (sz > 5.8 && font.widthOfTextAtSize(ln, sz) > c.w - 8) sz -= 0.2; txt(ln, x + 5, y - 11.5 - k * 10.5, sz, font, ce.color ?? ink); })   // (a single word wider than the column still shrinks)
+      else if (ce.t) { let sz = 8.2; while (sz > 5.8 && font.widthOfTextAtSize(ce.t, sz) > c.w - 8) sz -= 0.2; const tw = font.widthOfTextAtSize(ce.t, sz); txt(ce.t, c.right ? x + c.w - 5 - tw : x + 5, y - 11.5, sz, font, ce.color ?? ink); }
       x += c.w; });
     if (opts.total) page.drawLine({ start: { x: M, y }, end: { x: M + CW, y }, thickness: 1.4, color: ink });
     y -= h;
@@ -85,7 +89,7 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
 
   const S: Col[] = [{ head: "PO line", w: 40 }, { head: "Description", w: 170 }, { head: "Unit", w: 32 }, { head: "PO qty", w: 56, right: true }, { head: "Earlier", w: 50, right: true }, { head: "This bill", w: 56, right: true },
     { head: "To date", w: 56, right: true }, { head: "Balance", w: 56, right: true }, { head: "Rate ₹", w: 56, right: true }, { head: "Amount ₹", w: 76, right: true }, { head: "Measured", w: 52, right: true }, { head: "Sheet", w: 69.89 }];
-  const sHead = () => head(S); sHead();
+  const sHead = () => { caption("Abstract of quantities, continued"); head(S); }; head(S);
   for (const l of d.lines) {
     const p = splitLine(l.item.description), toDate = l.earlier + l.thisBill, tg = lineTag(l);
     row(S, [{ t: p.no }, { t: p.text }, { t: l.item.unit }, { t: l.item.poQty ? q3(l.item.poQty) : "—" }, { t: q3(l.earlier) }, { t: q3(l.thisBill), bold: true }, { t: q3(toDate) }, { t: l.item.poQty ? q3(l.item.poQty - toDate) : "—" },
@@ -115,22 +119,22 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
       ? [...(sized ? [{ head: "L mm", w: 58, right: true }, { head: "B mm", w: 58, right: true }, { head: "T mm", w: 48, right: true }] : []), { head: "Nos", w: 46, right: true }, { head: "Unit kg", w: 74, right: true },
           ...(anyPct ? [{ head: "Share %", w: 48, right: true }] : []), { head: "Weight kg", w: 92, right: true }]
       : [{ head: "Dia inch", w: 64, right: true }, { head: "Length m", w: 74, right: true }, ...(manyNos ? [{ head: "Nos", w: 46, right: true }] : []), ...(anyPct ? [{ head: "Share %", w: 48, right: true }] : []), { head: l.item.unit === "ind" || /in/i.test(l.item.unit) ? "inch-dia-m" : `Qty ${l.item.unit}`, w: 92, right: true }];
-    const refW = anyRef ? 190 : 0, itemW = CW - 28 - refW - fixed.reduce((s, c) => s + c.w, 0);
+    const refW = anyRef ? (rows.some((m) => (m.ref || "").length > 48) ? 262 : 190) : 0, itemW = CW - 28 - refW - fixed.reduce((s, c) => s + c.w, 0);
     const C: Col[] = [{ head: "#", w: 28 }, { head: byWeight ? (sized ? "Item" : "Equipment / material") : "Line", w: itemW }, ...(anyRef ? [{ head: "Reference", w: refW }] : []), ...fixed];
-    const cHead = () => head(C);
+    const cHead = () => { caption(`Sheet ${l.sheet} · Measurement, continued · ${p.no ? `PO line ${p.no}` : p.text}`); head(C); };   // on a new page of the same sheet
     if (!rows.length) { txt("No measurements have been entered for this line.", M, y - 4, 9, f.ital, TAG.short.fg); y -= 22; }
     else {
-      cHead(); let n = 0;
+      head(C); let n = 0;
       for (const m of rows) {
         const num = m.is_part ? "" : String(++n); const item = `${m.is_part ? "· " : ""}${m.label}${m.kind === "length" ? ` (${d3(m.unit_wt)} kg/m)` : ""}`; const col = m.is_part ? mute : ink;
         const cells: Cell[] = [{ t: num }, { t: item, color: col }, ...(anyRef ? [{ t: m.ref || "", color: col }] : [])];
         if (byWeight) {
           if (sized) cells.push({ t: m.kind === "weight" ? "—" : dim(m.l_mm), color: col }, { t: m.kind === "plate" ? dim(m.b_mm) : "—", color: col }, { t: m.kind === "plate" ? dim(m.t_mm) : "—", color: col });
           cells.push({ t: dim(m.nos), color: col }, { t: m.kind === "weight" ? dim(unitKg(m)) : d3(unitKg(m)), color: col }); if (anyPct) cells.push({ t: Number(m.pct) < 100 ? dim(m.pct) : "", color: col });
-          cells.push({ t: m.is_part ? "part of the row above" : kg(m.weight_kg), color: col });
+          cells.push({ t: m.is_part ? "in the row above" : kg(m.weight_kg), color: col });
         } else {
           cells.push({ t: m.kind === "pipe" ? dim(m.dia_in) : "—", color: col }, { t: m.kind === "pipe" ? dim(m.length_m) : "—", color: col }); if (manyNos) cells.push({ t: dim(m.nos), color: col }); if (anyPct) cells.push({ t: Number(m.pct) < 100 ? dim(m.pct) : "", color: col });
-          cells.push({ t: m.is_part ? "part of the row above" : qtyText(Number(m.qty)), color: col });
+          cells.push({ t: m.is_part ? "in the row above" : qtyText(Number(m.qty)), color: col });
         }
         row(C, cells, 1, cHead);
       }
@@ -141,13 +145,14 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
       right(byWeight ? kg(rows.filter((m) => !m.is_part).reduce((s, m) => s + Number(m.weight_kg || 0), 0)) : qtyText(l.measured), M + CW - 5, y - 12.5, 8.5, f.bold); y -= h;
     }
     // the result box: measured against billed, then how this bill continues the earlier ones
-    y -= 12; if (y - 44 < BOTTOM) newPage();
+    const noteLines = notes.flatMap((nt) => wrapPlain(f.reg, nt.label, 8.5, CW)); const LOW = 34;   // the footer is at 24
+    y -= 12; if (y - 52 - noteLines.length * 11.5 < LOW - 11.5 && rows.length) newPage();
     const tg = lineTag(l), u = l.item.unit; page.drawRectangle({ x: M, y: y - 40, width: CW, height: 40, borderColor: grid, borderWidth: 0.8 });
     let x = M + 10; const pair = (k: string, v: string) => { txt(k, x, y - 15, 9, f.reg); x += f.reg.widthOfTextAtSize(k, 9) + 5; txt(v, x, y - 15, 9, f.bold); x += f.bold.widthOfTextAtSize(v, 9) + 26; };
     pair("Measured", `${q3(l.measured)} ${u}`); pair("Billed this bill", `${q3(l.thisBill)} ${u}`); tag(tg.kind === "ok" ? "Supported" : tg.kind === "wait" ? tg.text : `${tg.text} ${u}`, tg.kind, x, y - 15, 7.5);
     txt(`Earlier bills ${q3(l.earlier)} ${u}  ·  To date ${q3(l.earlier + l.thisBill)} ${u}${l.item.poQty ? `  ·  PO quantity ${q3(l.item.poQty)} ${u}  ·  Balance ${q3(l.item.poQty - l.earlier - l.thisBill)} ${u}` : ""}`, M + 10, y - 31, 8, f.reg, mute);
     y -= 52;
-    for (const nt of notes) for (const ln of wrapPlain(f.reg, nt.label, 8.5, CW)) { if (y < BOTTOM + 6) newPage(); txt(ln, M, y, 8.5, f.reg, mute); y -= 11.5; }
+    for (const ln of noteLines) { if (y < LOW) newPage(); txt(ln, M, y, 8.5, f.reg, mute); y -= 11.5; }
   }
 
   // ── certification ──
