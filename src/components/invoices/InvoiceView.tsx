@@ -13,6 +13,7 @@ import { DEFAULT_UNIT } from "@/lib/units";
 import UnitSelect from "@/components/UnitSelect";
 import { PageLoader } from "@/components/Loader";
 import CompliancePack, { type PackSummary } from "@/components/invoices/CompliancePack";
+import Measurements from "./Measurements";
 import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 
 type Row = { key: string; id?: string; woItemId: string | null; description: string; unit: string; rate: string; prev: number; cum: string };
@@ -22,6 +23,11 @@ const BADGE = { draft: "bg-amber-50 text-amber-800", issued: "bg-green-50 text-g
 
 // One running bill. A draft is editable (quantities done to date, deductions, dates); issuing gives it its number and freezes it.
 // After that only receipts can be added, or the invoice cancelled with a reason.
+/** rows of wo_measurements → the measured total per work-order line, to the 3 decimals a bill carries */
+function sumMeasured(list: { work_order_item_id: string; qty: number | string }[]): Record<string, number> {
+  const m: Record<string, number> = {}; list.forEach((x) => { m[x.work_order_item_id] = (m[x.work_order_item_id] || 0) + Number(x.qty); }); Object.keys(m).forEach((k) => { m[k] = Math.round(m[k] * 1000) / 1000; }); return m;
+}
+
 export default function InvoiceView({ id }: { id: string }) {
   useCompany();   // the details saved on the Company page
   const router = useRouter(); const today = istToday();
@@ -36,6 +42,8 @@ export default function InvoiceView({ id }: { id: string }) {
   const [reason, setReason] = useState("");
   // retention on an issued invoice (2026-12-invoice-retention.sql): the Admin adds, changes or removes it with a reason; only what is payable changes
   type RetChange = { id: string; from_pct: number; from_amount: number; to_pct: number; to_amount: number; reason: string; changed_at: string };
+  // measurements behind the bill (2026-12-abstract.sql): per work-order line, what this bill's measurement rows add up to; null before the migration
+  const [meas, setMeas] = useState<Record<string, number> | null>(null);
   const [retHist, setRetHist] = useState<RetChange[]>([]); const [retEdit, setRetEdit] = useState<{ pct: string; reason: string } | null>(null);
   const [pack, setPack] = useState<PackSummary | null>(null); const [dlg, setDlg] = useState<PromptSpec | null>(null);   // the bill's compliance pack (null: no project, or not set up)
 
@@ -49,6 +57,8 @@ export default function InvoiceView({ id }: { id: string }) {
       sb.from("work_order_items").select("*").eq("work_order_id", invoice.work_order_id), sb.from("invoices").select("invoice_date").eq("status", "issued").order("invoice_date", { ascending: false }).limit(1),
     ]);
     setClient(c.data as Client | null); setWo(w.data ? ({ ...w.data, payment_days: Number((w.data as any).payment_days) } as WorkOrder) : null); setLastIssued((last.data as any)?.[0]?.invoice_date ?? null);
+    const mm = await sb.from("wo_measurements").select("work_order_item_id,qty").eq("invoice_id", id);
+    if (mm.error) setMeas(null); else setMeas(sumMeasured((mm.data || []) as any[]));
     const rh = await sb.from("invoice_retention_changes").select("*").eq("invoice_id", id).order("changed_at");   // (absent before the migration: none shown)
     setRetHist(((rh.data || []) as any[]).map((x) => ({ ...x, from_pct: Number(x.from_pct), from_amount: Number(x.from_amount), to_pct: Number(x.to_pct), to_amount: Number(x.to_amount) })));
     setReceipts(((rcs.data || []) as any[]).map((r) => ({ ...r, amount: Number(r.amount), tds_amount: Number(r.tds_amount) })) as Receipt[]);
@@ -69,21 +79,30 @@ export default function InvoiceView({ id }: { id: string }) {
   const upd = (key: string, k: keyof Row, v: string) => setRows((r) => r.map((x) => (x.key === key ? { ...x, [k]: v } : x)));
   const setField = (k: Exclude<keyof typeof f, "retention">, v: string) => setF((p) => { const n = { ...p, [k]: v }; if (k === "invoice_date" && wo && v && (!p.due_date || p.due_date === addDays(p.invoice_date, wo.payment_days))) n.due_date = addDays(v, wo.payment_days); return n; });
 
-  async function save(): Promise<boolean> {
+  async function save(rowsArg?: Row[]): Promise<boolean> {
     if (!inv || !calc) return false; setErr(""); setMsg("");
+    const rs = rowsArg ?? rows;   // the rows as just set from the measurements, or the ones on screen
+    const c = rowsArg ? calcInvoice(rs.map((r) => ({ qty: Math.max(0, num(r.cum) - r.prev), rate: num(r.rate) })), { gstRate: inv.gst_rate, retentionPct: retPct, otherDeduction: num(f.other_deduction), tdsPct: inv.tds_pct, supplyCode: f.place_of_supply_code }) : calc;
+    const probs = rowsArg ? rs.map((r) => (r.woItemId ? checkLine(num(r.cum), r.prev, orderQty[r.woItemId] ?? null) : "")) : problems;
     if (!f.invoice_date) { setErr("Enter the invoice date."); return false; }
-    if (rows.some((r, i) => !r.woItemId && (!r.description.trim() || num(r.rate) < 0))) { setErr("Every extra item needs a description."); return false; }
-    if (problems.some(Boolean)) { setErr("Fix the quantities marked in red first."); return false; }
+    if (rs.some((r, i) => !r.woItemId && (!r.description.trim() || num(r.rate) < 0))) { setErr("Every extra item needs a description."); return false; }
+    if (probs.some(Boolean)) { setErr("Fix the quantities marked in red first."); return false; }
     setBusy(true); const sb = supabase();
-    const { error } = await sb.from("invoices").update({ invoice_date: f.invoice_date, period_from: f.period_from || null, period_to: f.period_to || null, due_date: f.due_date || null, other_deduction: num(f.other_deduction), other_deduction_note: f.other_deduction_note.trim() || null, notes: f.notes.trim() || null, place_of_supply_code: f.place_of_supply_code, retention_pct: retPct, taxable: calc.taxable, cgst: calc.cgst, sgst: calc.sgst, igst: calc.igst, round_off: calc.roundOff, total: calc.total, retention: calc.retention, payable: calc.payable }).eq("id", id);
+    const { error } = await sb.from("invoices").update({ invoice_date: f.invoice_date, period_from: f.period_from || null, period_to: f.period_to || null, due_date: f.due_date || null, other_deduction: num(f.other_deduction), other_deduction_note: f.other_deduction_note.trim() || null, notes: f.notes.trim() || null, place_of_supply_code: f.place_of_supply_code, retention_pct: retPct, taxable: c.taxable, cgst: c.cgst, sgst: c.sgst, igst: c.igst, round_off: c.roundOff, total: c.total, retention: c.retention, payable: c.payable }).eq("id", id);
     if (error) { setBusy(false); setErr(error.message); return false; }
     const del = await sb.from("invoice_items").delete().eq("invoice_id", id); if (del.error) { setBusy(false); setErr(del.error.message); return false; }
-    const ins = await sb.from("invoice_items").insert(rows.map((r, i) => { const qty = Math.max(0, num(r.cum) - r.prev); return { invoice_id: id, work_order_item_id: r.woItemId, sort: i, description: r.description.trim(), unit: r.unit.trim() || "Nos", rate: num(r.rate), prev_qty: r.prev, cum_qty: Math.max(num(r.cum), r.prev), qty, amount: lineAmount(qty, num(r.rate)) }; }));
+    const ins = await sb.from("invoice_items").insert(rs.map((r, i) => { const qty = Math.max(0, num(r.cum) - r.prev); return { invoice_id: id, work_order_item_id: r.woItemId, sort: i, description: r.description.trim(), unit: r.unit.trim() || "Nos", rate: num(r.rate), prev_qty: r.prev, cum_qty: Math.max(num(r.cum), r.prev), qty, amount: lineAmount(qty, num(r.rate)) }; }));
     setBusy(false); if (ins.error) { setErr(ins.error.message + " The bill header was saved, but its items were not. Save again."); return false; }
     swrDrop("invoices", "workorders"); setMsg("Draft saved ✓"); await load(); return true;
   }
   async function issue() {
     if (!inv) return; if (!(await save())) return;
+    // the abstract: the quantities billed should be what the measurements add up to; otherwise the Admin says why
+    if (mismatches.length) {
+      const why = await new Promise<string | null>((res) => setDlg({ title: "The bill does not match its measurements", label: "Reason to issue it anyway", hint: `${mismatches.join("; ")}. The abstract will show the difference.`, confirmLabel: "Continue", validate: (v) => (v.length < 5 ? "Give the reason, or cancel and use “Set quantities from the measurements”." : null), resolve: (x) => { setDlg(null); res(x); } }));
+      if (!why) return;
+      const { error } = await supabase().from("invoices").update({ abstract_reason: why }).eq("id", id); if (error) { setErr(error.message); return; }
+    }
     // the compliance pack: issued only when complete, or with the Admin's reason for issuing without it (checked again by the database)
     if (pack && !pack.complete && !pack.override_reason) {
       const why = await new Promise<string | null>((res) => setDlg({ title: "Compliance pack not complete", label: "Reason to issue without it", hint: `Missing: ${pack.missing.join(", ")}. The bill is tagged “Pack incomplete” until they are added.`, confirmLabel: "Continue", validate: (v) => (v.length < 5 ? "Give the reason, e.g. “PF challan to follow”" : null), resolve: (x) => { setDlg(null); res(x); } }));
@@ -94,6 +113,20 @@ export default function InvoiceView({ id }: { id: string }) {
     if (!confirm(`Issue this invoice? It gets the next invoice number and can no longer be edited (only cancelled). Total ₹${money(calc?.total ?? 0)}.`)) return;
     setBusy(true); const { data, error } = await supabase().rpc("issue_invoice", { p_id: id }); setBusy(false);
     if (error) { setErr(error.message); return; } swrDrop("invoices", "workorders"); setMsg(`Issued as ${data} ✓`); load();
+  }
+  // a draft takes the measurements not billed yet, and its quantities are set from what they add up to: the bill and its abstract then match
+  const hasMeas = !!meas && Object.keys(meas).length > 0;
+  const mismatches = hasMeas ? rows.map((r, i) => { const billedQty = Math.max(0, num(r.cum) - r.prev), m = r.woItemId ? meas![r.woItemId] : undefined;
+    if (!(billedQty > 0) && !(m && m > 0)) return ""; if (m === undefined) return `Item ${i + 1}: no measurements for the ${qtyText(billedQty)} ${r.unit} billed`;
+    return Math.abs(m - billedQty) < 0.0005 ? "" : `Item ${i + 1}: measured ${qtyText(m)} ${r.unit}, billed ${qtyText(billedQty)}`; }).filter(Boolean) : [];
+  const applyMeasured = (m: Record<string, number>) => setRows((rs) => rs.map((r) => (r.woItemId && m[r.woItemId] !== undefined ? { ...r, cum: String(Math.round((r.prev + m[r.woItemId]) * 1000) / 1000) } : r)));
+  /** After a measurement is added, changed or removed below: the bill takes the rows that count, its quantities are set from them, and the draft is saved. */
+  async function syncMeasurements() {
+    const sb = supabase(); const { error } = await sb.rpc("invoice_take_measurements", { p_invoice: id }); if (error) { setErr(error.message); return; }
+    const { data } = await sb.from("wo_measurements").select("work_order_item_id,qty").eq("invoice_id", id); const m = sumMeasured((data || []) as any[]); const before = meas || {};
+    // a line set from measurements follows them; a line whose measurements are all gone goes back to nothing on this bill
+    const next = rows.map((r) => (!r.woItemId ? r : m[r.woItemId] !== undefined ? { ...r, cum: String(Math.round((r.prev + m[r.woItemId]) * 1000) / 1000) } : before[r.woItemId] !== undefined ? { ...r, cum: String(r.prev) } : r));
+    setMeas(m); setRows(next); if (await save(next)) setMsg("Measurements saved. The bill's quantities follow them ✓");
   }
   async function saveRetention() {
     if (!retEdit) return; const pct = num(retEdit.pct);
@@ -126,7 +159,8 @@ export default function InvoiceView({ id }: { id: string }) {
         <span className="text-sm text-slate-500 sm:mr-auto">{client.short_name || client.name} · <Link className="underline" href={`/work-orders/${wo.id}`}>{wo.wo_no}</Link>{project ? ` · ${project}` : ""} · Bill {inv.bill_no}</span>
         <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={seal} onChange={(e) => pickSeal(e.target.checked)} />Seal and signature on the PDF</label>
         <a className="btn" href={`/api/invoices/${id}${seal ? "" : "?seal=0"}`} target="_blank">{draft ? "Preview PDF (saved draft)" : "PDF"}</a>
-        {draft && <><button className="btn" disabled={busy} onClick={save}>Save draft</button><button className="btn btn-primary" disabled={busy} onClick={issue}>Issue invoice</button></>}</div>
+        {hasMeas && <a className="btn" href={`/api/invoices/${id}/abstract${seal ? "" : "?seal=0"}`} target="_blank" data-abstract-link>{draft ? "Abstract (saved draft)" : "Abstract"}</a>}
+        {draft && <><button className="btn" disabled={busy} onClick={() => save()}>Save draft</button><button className="btn btn-primary" disabled={busy} onClick={issue}>Issue invoice</button></>}</div>
       {err && <p className="warn">{err}</p>}{msg && <p className="text-sm text-green-700">{msg}</p>}
       {inv.status === "cancelled" && <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-700">Cancelled {fmtD(inv.cancelled_at)}: {inv.cancel_reason}. The number {inv.invoice_no} stays in the register.</p>}
       {draft && warnings.length > 0 && <ul className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-1">{warnings.map((w) => <li key={w}>⚠ {w}</li>)}</ul>}
@@ -146,9 +180,16 @@ export default function InvoiceView({ id }: { id: string }) {
               <td className="p-1 pt-2.5 text-right tabular-nums">{draft && extra ? <input className="inp text-right" inputMode="decimal" aria-label={`Extra item ${i + 1} rate`} value={r.rate} onChange={(e) => upd(r.key, "rate", e.target.value)} /> : money(num(r.rate))}</td>
               <td className="p-1 pt-2.5 text-right tabular-nums text-slate-500">{qtyText(r.prev)}</td>
               <td className="p-1 text-right">{draft ? <input className={`inp text-right ${problems[i] ? "!border-red-400" : ""}`} inputMode="decimal" aria-label={`Item ${i + 1} quantity done to date`} value={r.cum} onChange={(e) => upd(r.key, "cum", e.target.value)} /> : <span className="inline-block pt-1.5 tabular-nums">{qtyText(num(r.cum))}</span>}{!extra && <div className="text-[11px] text-slate-400">of {qtyText(orderQty[r.woItemId!] ?? 0)}</div>}</td>
-              <td className="p-1 pt-2.5 text-right tabular-nums">{qtyText(qty)}</td><td className="p-1 pt-2.5 text-right tabular-nums font-medium">{money(lineAmount(qty, num(r.rate)))}</td>
+              <td className="p-1 pt-2.5 text-right tabular-nums">{qtyText(qty)}{hasMeas && r.woItemId && meas![r.woItemId] !== undefined && <div className={`text-[11px] ${Math.abs(meas![r.woItemId] - qty) < 0.0005 ? "text-emerald-700" : "text-red-700"}`}>measured {qtyText(meas![r.woItemId])}</div>}</td><td className="p-1 pt-2.5 text-right tabular-nums font-medium">{money(lineAmount(qty, num(r.rate)))}</td>
               {draft && <td className="p-1 pt-1.5 text-right">{extra && <button type="button" className="text-slate-400 hover:text-red-700 px-1" aria-label={`Remove extra item ${i + 1}`} onClick={() => setRows((x) => x.filter((y) => y.key !== r.key))}>✕</button>}</td>}</tr>); })}</tbody></table></div>
-        {draft && <button className="btn btn-sm" onClick={() => setRows((r) => [...r, { key: newKey(), woItemId: null, description: "", unit: DEFAULT_UNIT, rate: "", prev: 0, cum: "" }])}>+ Add extra item (not in the order)</button>}</section>
+        {draft && <button className="btn btn-sm" onClick={() => setRows((r) => [...r, { key: newKey(), woItemId: null, description: "", unit: DEFAULT_UNIT, rate: "", prev: 0, cum: "" }])}>+ Add extra item (not in the order)</button>}
+        {hasMeas && (mismatches.length > 0 || (!draft && inv.abstract_reason)) && <div className="rounded-lg border border-red-200 bg-red-50/50 p-3 space-y-2 text-sm" data-bill-measurements>
+          {mismatches.length > 0 && <><ul className="text-red-700 space-y-0.5">{mismatches.map((m) => <li key={m}>⚠ {m}</li>)}</ul>
+            {draft && <button className="btn btn-sm" disabled={busy} onClick={() => { applyMeasured(meas!); setMsg("Quantities set from the measurements: Save draft."); }}>Set quantities from the measurements</button>}</>}
+          {!draft && inv.abstract_reason && <p className="text-xs text-slate-600">Issued with a difference: {inv.abstract_reason}</p>}
+        </div>}</section>
+
+      {meas !== null && inv.status !== "cancelled" && <Measurements woId={wo.id} invoiceId={id} billNo={inv.bill_no} editable={draft} onChanged={syncMeasurements} />}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card space-y-2"><h2 className="font-semibold">Deductions and notes</h2>

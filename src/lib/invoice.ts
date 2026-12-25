@@ -12,6 +12,7 @@ export type Invoice = {
   id: string; invoice_no: string | null; work_order_id: string; client_id: string; project_id: string | null; bill_no: number; status: InvoiceStatus; invoice_date: string; period_from: string | null; period_to: string | null; due_date: string | null;
   sac: string; gst_rate: number; place_of_supply_code: string; taxable: number; cgst: number; sgst: number; igst: number; round_off: number; total: number; retention_pct: number; retention: number; other_deduction: number; other_deduction_note: string | null; payable: number; tds_pct: number; notes: string | null;
   issued_at: string | null; cancelled_at: string | null; cancel_reason: string | null; created_at: string;
+  abstract_reason?: string | null;   // 2026-12-abstract.sql: why it was issued with quantities that differ from its measurements
 };
 export type InvoiceItem = { id: string; invoice_id: string; work_order_item_id: string | null; sort: number; description: string; unit: string; rate: number; prev_qty: number; cum_qty: number; qty: number; amount: number };
 export type Receipt = { id: string; invoice_id: string; received_on: string; amount: number; tds_amount: number; reference: string | null; note: string | null; voided_at: string | null };
