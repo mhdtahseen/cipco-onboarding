@@ -11,7 +11,7 @@ export const ITEMS: ItemDef[] = [
   { key: "undertaking", no: 1, label: "HR Undertaking", kind: "upload", help: "The signed undertaking (the client's format)." },
   { key: "form4", no: 2, label: "Employees Register (Form IV)", kind: "generated", help: "Everyone who worked on the project in these months, including those who left." },
   { key: "form1", no: 3, label: "Wages Register (Form I)", kind: "generated", help: "From the approved payroll of each month." },
-  { key: "payment_proof", no: 4, label: "Payment Proof", kind: "upload", help: "The bank statement or transfer confirmation of each month's salaries." },
+  { key: "payment_proof", no: 4, label: "Payment Proof", kind: "upload", help: "The bank statement or transfer confirmation of each month's salaries. Uploaded once for a month and used by every bill of the project that covers it." },
   { key: "payslips", no: 5, label: "Pay slip / Salary Slip", kind: "generated", help: "Every salary slip of these months." },
   { key: "recoveries", no: 6, label: "Register for Loan / Recoveries", kind: "generated", help: "Advances given and recovered from salaries." },
   { key: "attendance", no: 7, label: "Attendance Register", kind: "generated", help: "The month's attendance, day by day." },

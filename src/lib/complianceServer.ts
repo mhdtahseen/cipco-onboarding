@@ -78,6 +78,15 @@ export async function ensurePack(sb: SupabaseClient, invoiceId: string): Promise
   return { invoice: inv as any, pack: made as Pack };
 }
 
+/** The pack's files: its own (the undertaking and the like), and the payment proofs of its project for the months it covers. A payment proof is uploaded
+ *  once for a project and month and used by every bill covering it (2026-12-payment-proof-shared.sql); before that migration, only the pack's own files. */
+async function packFiles(sb: SupabaseClient, packId: string, projectId: string, months: string[]) {
+  const cols = "id,item,month,path,name,created_at";
+  const shared = await sb.from("compliance_files").select(`${cols},pack_id,project_id`).or(`pack_id.eq.${packId},and(pack_id.is.null,project_id.eq.${projectId},item.eq.payment_proof)`).order("created_at");
+  if (shared.error) return sb.from("compliance_files").select(cols).eq("pack_id", packId).order("created_at");
+  return { ...shared, data: (shared.data || []).filter((f: { pack_id: string | null; month: string | null }) => f.pack_id === packId || (!!f.month && months.includes(String(f.month)))) };
+}
+
 export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], pack: Pack): Promise<PackData> {
   const months = monthsOf(pack.from_month, pack.to_month);
   const windowFrom = months[0] ?? null, windowTo = months.length ? monthEndOf(months[months.length - 1]) : null;
@@ -85,7 +94,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   const [{ data: proj }, { data: runs }, filesRes, company, { data: cl }] = await Promise.all([
     sb.from("projects").select("id,name,location").eq("id", pid).single(),
     months.length ? sb.from("payroll_runs").select("id,pay_month,status").eq("project_id", pid).in("pay_month", months) : Promise.resolve({ data: [] as any[] }),
-    sb.from("compliance_files").select("id,item,month,path,name,created_at").eq("pack_id", pack.id).order("created_at"),
+    packFiles(sb, pack.id, pid, months),
     companyData(),
     sb.from("clients").select("name").eq("id", invoice.client_id).maybeSingle(),
   ]);

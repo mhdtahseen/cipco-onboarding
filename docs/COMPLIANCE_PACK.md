@@ -13,7 +13,7 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 | 1 | Undertaking | Upload the signed copy |
 | 2 | Form IV (employee register) | Made from Employees (PDF and Excel) |
 | 3 | Form I (wages register) | Made from the approved payroll (PDF and Excel) |
-| 4 | Proof of salary payment | A **salary summary per month**, then the payments table from Payroll, then the uploaded bank proofs (blacked out before upload) |
+| 4 | Proof of salary payment | A **salary summary per month**, then the payments table from Payroll, then the uploaded bank proofs (blacked out before upload). A proof is **uploaded once for the project and month** and every bill that covers the month uses it |
 | 5 | Pay slips | Made from the approved payroll |
 | 6 | Recoveries | Made from advances and deductions |
 | 7 | Attendance | Made from the attendance sheet |
@@ -27,6 +27,7 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 1. Open the bill and go to **Compliance pack**. The salary months are set from the bill (the month after the project's previous pack, up to the month before this bill) and can be changed.
 2. Each item shows **Ready**, **Missing** or **Not applicable**, with what is missing.
 3. Upload what is asked for, month by month. Click a file to open it in the viewer; the arrows step through that item's other files.
+   - **Payment proofs are shared.** A proof belongs to the project and the salary month, not to one bill. A bill raised again after a cancellation, or a second bill covering the same month, already has it. Replacing or removing a proof changes it for every bill that covers that month (the pack says so before removing). The signed undertaking stays with its own bill.
 4. **View all (PDF)** on an uploaded item opens that item as a whole in one PDF:
    - **Item 9 (PT):** the PT statement for the pack's months, then every PT challan and receipt (from Payroll → PF / ESI and from the uploads here), month after month.
    - **Item 4:** the payments table, then every proof.
@@ -75,3 +76,4 @@ Employer contributions (employer PF, admin charges, employer ESI) are **delibera
 - **18 Dec 2026:** item 4 starts with a salary summary page per month (gross, deductions, net, paid by mode, not yet paid). No employer contributions.
 - **18 Dec 2026:** PT papers are no longer uploaded in the pack. They are attached to the payment in Payroll → Statutory (challan, payment receipt; for PF also the ECR) and the pack reads them from there (`statutory_payment_files`, migration `2026-12-statutory-files.sql`). PT files uploaded in packs before this stay where they are.
 - **19 Dec 2026:** item 11 includes the notices for unauthorised absence (absconding notices) of each leaver, oldest first, before their full and final settlement.
+- **25 Dec 2026:** payment proofs are no longer tied to one bill. `2026-12-payment-proof-shared.sql` gives `compliance_files` a `project_id`, lets `pack_id` be empty for a payment proof, and moves the proofs already uploaded to their project and month. A pack shows its own files plus its project's proofs for the months it covers (`packFiles` in `src/lib/complianceServer.ts`); a new proof is saved on the project and month (`/api/compliance/upload`). A proof now survives a deleted draft bill. Before the migration is run the pack works as before. Found when Bill 1 was cancelled and raised again: its proofs stayed on the cancelled bill. Test: `tests/db/payment-proof-shared.test.mjs` (9).

@@ -63,7 +63,7 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
       const b = await res.blob(); setRedact({ item: f.item, month: f.month, file: new File([b], f.name || "file.pdf", { type: b.type }), replace: f });
     } catch (e) { setErr((e as Error).message); } finally { setBusy(""); }
   }
-  async function remove(f: PFile) { if (!confirm(`Remove ${f.name || "this file"} from the pack?`)) return; const { error } = await supabase().from("compliance_files").delete().eq("id", f.id); if (error) setErr(error.message); else load(); }
+  async function remove(f: PFile) { if (!confirm(f.item === "payment_proof" ? `Remove ${f.name || "this payment proof"}? It is shared: it goes from every bill of this project that covers ${f.month ? monthShort(f.month) : "that month"}.` : `Remove ${f.name || "this file"} from the pack?`)) return; const { error } = await supabase().from("compliance_files").delete().eq("id", f.id); if (error) setErr(error.message); else load(); }
   async function markNa(k: ItemKey) {
     const why = await ask({ title: "Not applicable", label: `Why does “${ITEMS.find((i) => i.key === k)!.label}” not apply?`, hint: "Printed on a signed note in the pack, in place of the item.", confirmLabel: "Mark not applicable", validate: (v) => (v.length < 5 ? "Give the reason" : null) });
     if (!why) return; const { error } = await supabase().from("compliance_packs").update({ na: { ...(pack.na || {}), [k]: why } }).eq("id", pack.id); if (error) setErr(error.message); else load();
@@ -92,7 +92,8 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
   const uploads = (k: ItemKey) => {
     const s = st(k); if (s.state === "na" && !(k === "pt" && pack.na?.pt)) return null;
     if (k === "undertaking") return <div className="flex flex-wrap items-center gap-2">{fileChips("undertaking", null)}{upBtn("undertaking", null, files.some((f) => f.item === "undertaking") ? "Add another" : "Upload signed copy")}</div>;
-    if (k === "payment_proof") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fileChips("payment_proof", m)}{upBtn("payment_proof", m)}</div>)}</div>;
+    if (k === "payment_proof") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fileChips("payment_proof", m)}{upBtn("payment_proof", m)}</div>)}
+      <p className="text-[11px] text-slate-500">Uploaded once for each month: every bill of this project that covers the month uses the same proof.</p></div>;
     if (k === "pf") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pf", m)}{PF_PARTS.map((p) => <span key={p.key} className="inline-flex flex-wrap items-center gap-1">{fileChips(p.key, m)}{upBtn(p.key, m, p.label)}</span>)}</div>)}</div>;
     if (k === "pt") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pt", m)}{fileChips("pt", m)}{ptMonth(m)}</div>)}<p className="text-xs text-slate-400">The PT challan and receipt are attached to the payment in Payroll → Statutory; the pack takes them from there.</p></div>;
     return null;
