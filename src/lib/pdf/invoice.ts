@@ -28,7 +28,7 @@ export async function buildInvoice(d: InvoicePdfInput): Promise<Uint8Array> {
 
   // ── invoice / order details (two columns) and the party billed ──
   const meta: [string, string][][] = [
-    [["Invoice no.", inv.invoice_no ?? "DRAFT"], ["Invoice date", dmy(inv.invoice_date)], ["Due date", dmy(inv.due_date)], ["Bill period", inv.period_from || inv.period_to ? `${dmy(inv.period_from)} to ${dmy(inv.period_to)}` : "—"]],
+    [["Invoice no.", inv.invoice_no ? `${inv.invoice_no}${Number(inv.revision) > 0 ? ` (Rev. ${inv.revision})` : ""}` : "DRAFT"], ["Invoice date", dmy(inv.invoice_date)], ["Due date", dmy(inv.due_date)], ["Bill period", inv.period_from || inv.period_to ? `${dmy(inv.period_from)} to ${dmy(inv.period_to)}` : "—"]],
     [["Work order no.", wo.wo_no], ["Work order date", dmy(wo.wo_date)], ["Project", d.projectName || "—"], ["Place of supply", `${stateName(inv.place_of_supply_code)} (${inv.place_of_supply_code})`]],
   ];
   const half = (W - 2 * M) / 2; const top = y; page.drawRectangle({ x: M, y: top - 4 * 14 - 4, width: W - 2 * M, height: 4 * 14 + 8, color: soft });
@@ -89,7 +89,7 @@ export async function buildInvoice(d: InvoicePdfInput): Promise<Uint8Array> {
   if (d.withSeal !== false) await drawStamp(doc, page, { x: W - M - 150, top: H - 168, signW: 70, signMaxH: 34, sealW: 48 });
   const forTxt = `For ${COMPANY.name}`; page.drawText(forTxt, { x: W - M - f.bold.widthOfTextAtSize(forTxt, 8), y: 176, size: 8, font: f.bold, color: ink });
   page.drawText(COMPANY.signatoryLabel, { x: W - M - 150, y: 110, size: 8, font: f.reg, color: mute });
-  const pages = doc.getPages(); pages.forEach((p, i) => { p.drawText(`Page ${i + 1} of ${pages.length}${inv.invoice_no ? `  ·  ${inv.invoice_no}` : "  ·  DRAFT"}`, { x: M, y: 30, size: 7.5, font: f.reg, color: mute }); });
+  const pages = doc.getPages(); pages.forEach((p, i) => { p.drawText(`Page ${i + 1} of ${pages.length}${inv.invoice_no ? `  ·  ${inv.invoice_no}${Number(inv.revision) > 0 ? ` Rev. ${inv.revision}` : ""}` : "  ·  DRAFT"}`, { x: M, y: 30, size: 7.5, font: f.reg, color: mute }); });
   if (inv.status === "cancelled") pages.forEach((p) => p.drawText("CANCELLED", { x: 150, y: 400, size: 80, font: f.bold, color: rgb(0.85, 0.2, 0.2), opacity: 0.18, rotate: degrees(30) }));
   if (inv.status === "draft") pages.forEach((p) => p.drawText("DRAFT", { x: 180, y: 400, size: 90, font: f.bold, color: rgb(0.4, 0.45, 0.55), opacity: 0.15, rotate: degrees(30) }));
   return doc.save();

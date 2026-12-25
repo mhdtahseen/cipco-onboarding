@@ -49,6 +49,9 @@ export default function InvoiceView({ id }: { id: string }) {
   type RetChange = { id: string; from_pct: number; from_amount: number; to_pct: number; to_amount: number; reason: string; changed_at: string };
   // measurements behind the bill (2026-12-abstract.sql): per work-order line, what this bill's measurement rows add up to; null before the migration
   const [meas, setMeas] = useState<Record<string, number> | null>(null);
+  // reopenings of this invoice (2026-12-invoice-reopen.sql): back to a draft with the same number, to correct it and issue it again as the next revision
+  type Reopen = { id: string; revision: number; reason: string; taxable: number; total: number; reopened_at: string };
+  const [reopens, setReopens] = useState<Reopen[]>([]);
   const catchUp = useRef<Row[] | null>(null);   // the stored draft is behind its abstract: these rows are saved as soon as the page has loaded
   const [retHist, setRetHist] = useState<RetChange[]>([]); const [retEdit, setRetEdit] = useState<{ pct: string; reason: string } | null>(null);
   const [pack, setPack] = useState<PackSummary | null>(null); const [dlg, setDlg] = useState<PromptSpec | null>(null);   // the bill's compliance pack (null: no project, or not set up)
@@ -65,6 +68,8 @@ export default function InvoiceView({ id }: { id: string }) {
     setClient(c.data as Client | null); setWo(w.data ? ({ ...w.data, payment_days: Number((w.data as any).payment_days) } as WorkOrder) : null); setLastIssued((last.data as any)?.[0]?.invoice_date ?? null);
     const mm = await sb.from("wo_measurements").select("work_order_item_id,qty").eq("invoice_id", id);
     const measured = mm.error ? null : sumMeasured((mm.data || []) as any[]); setMeas(measured);
+    const ro = await sb.from("invoice_reopens").select("id,revision,reason,taxable,total,reopened_at").eq("invoice_id", id).order("reopened_at");   // (absent before the migration: none shown)
+    setReopens(((ro.data || []) as any[]).map((x) => ({ ...x, taxable: Number(x.taxable), total: Number(x.total) })));
     const rh = await sb.from("invoice_retention_changes").select("*").eq("invoice_id", id).order("changed_at");   // (absent before the migration: none shown)
     setRetHist(((rh.data || []) as any[]).map((x) => ({ ...x, from_pct: Number(x.from_pct), from_amount: Number(x.from_amount), to_pct: Number(x.to_pct), to_amount: Number(x.to_amount) })));
     setReceipts(((rcs.data || []) as any[]).map((r) => ({ ...r, amount: Number(r.amount), tds_amount: Number(r.tds_amount) })) as Receipt[]);
@@ -125,7 +130,7 @@ export default function InvoiceView({ id }: { id: string }) {
       const { error } = await supabase().from("compliance_packs").update({ override_reason: why }).eq("id", pack.id); if (error) { setErr(error.message); return; }
       setPack({ ...pack, override_reason: why });
     }
-    if (!confirm(`Issue this invoice? It gets the next invoice number and can no longer be edited (only cancelled). Total ₹${money(calc?.total ?? 0)}.`)) return;
+    if (!confirm(inv.invoice_no ? `Issue ${inv.invoice_no} again as revision ${inv.revision ?? 1}? It keeps its number. Total ₹${money(calc?.total ?? 0)}.` : `Issue this invoice? It gets the next invoice number and is then locked: to correct it you reopen it (same number, a new revision) or cancel it. Total ₹${money(calc?.total ?? 0)}.`)) return;
     setBusy(true); const { data, error } = await supabase().rpc("issue_invoice", { p_id: id }); setBusy(false);
     if (error) { setErr(error.message); return; } swrDrop("invoices", "workorders"); setMsg(`Issued as ${data} ✓`); load();
   }
@@ -150,6 +155,13 @@ export default function InvoiceView({ id }: { id: string }) {
     if (error) { setErr(error.message); return; }
     swrDrop("invoices", "workorders"); setRetEdit(null); setMsg(pct > 0 ? `Retention set to ${pct}% ✓ Download the PDF again to send the client the new payable amount.` : "Retention removed ✓"); load();
   }
+  async function reopen() {
+    if (!inv) return;
+    const why = await new Promise<string | null>((res) => setDlg({ title: `Reopen ${inv.invoice_no} to correct it`, label: "Why it is being reopened", hint: "It goes back to a draft and keeps its number. Its items and abstract can be changed, and it is issued again as the next revision. The copy already sent is then out of date: send the revised one. If the month's GST return is filed or the client has booked this invoice, use a credit or debit note instead.", confirmLabel: "Reopen", validate: (v) => (v.length < 5 ? "Give the reason, e.g. “Engineer in charge reduced the erection weight”" : null), resolve: (x) => { setDlg(null); res(x); } }));
+    if (!why) return;
+    setBusy(true); setErr(""); setMsg(""); const { data, error } = await supabase().rpc("reopen_invoice", { p_id: id, p_reason: why }); setBusy(false);
+    if (error) { setErr(error.message); return; } swrDrop("invoices", "workorders"); setMsg(`Reopened: correct it and issue it again as revision ${data}. The number ${inv.invoice_no} stays.`); load();
+  }
   async function removeDraft() { if (!confirm("Delete this draft bill? Nothing has been issued, so the number is not used.")) return; setBusy(true); const { error } = await supabase().from("invoices").delete().eq("id", id); setBusy(false); if (error) setErr(error.message); else { swrDrop("invoices", "workorders"); router.push("/invoices"); } }
   async function cancel() { setBusy(true); setErr(""); const { error } = await supabase().rpc("cancel_invoice", { p_id: id, p_reason: reason }); setBusy(false); if (error) { setErr(error.message); return; } swrDrop("invoices", "workorders"); setCancelling(false); setReason(""); setMsg("Invoice cancelled. Its number stays in the register."); load(); }
   async function addReceipt() {
@@ -169,6 +181,7 @@ export default function InvoiceView({ id }: { id: string }) {
     <div className="space-y-4">
       <PromptDialog spec={dlg} />
       <div className="flex flex-wrap items-center gap-2"><h1 className="text-xl font-bold">{inv.invoice_no ?? `Draft · Bill ${inv.bill_no}`}</h1><span className={`text-xs rounded-full px-2 py-0.5 capitalize ${BADGE[inv.status]}`}>{inv.status}</span>
+        {Number(inv.revision) > 0 && <span className="text-xs rounded-full px-2 py-0.5 bg-slate-100 text-slate-700">{draft ? `revision ${inv.revision}, not issued yet` : `revision ${inv.revision}`}</span>}
         {inv.status === "issued" && pack && !pack.complete && <span className="text-xs rounded-full px-2 py-0.5 bg-amber-50 text-amber-800" title={pack.override_reason ?? ""}>Pack incomplete</span>}
         <span className="text-sm text-slate-500 sm:mr-auto">{client.short_name || client.name} · <Link className="underline" href={`/work-orders/${wo.id}`}>{wo.wo_no}</Link>{project ? ` · ${project}` : ""} · Bill {inv.bill_no}</span>
         <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={seal} onChange={(e) => pickSeal(e.target.checked)} />Seal and signature on the PDF</label>
@@ -177,6 +190,8 @@ export default function InvoiceView({ id }: { id: string }) {
         {draft && <><button className="btn" disabled={busy} onClick={() => save()}>Save draft</button><button className="btn btn-primary" disabled={busy} onClick={issue}>Issue invoice</button></>}</div>
       {err && <p className="warn">{err}</p>}{msg && <p className="text-sm text-green-700">{msg}</p>}
       {inv.status === "cancelled" && <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-700">Cancelled {fmtD(inv.cancelled_at)}: {inv.cancel_reason}. The number {inv.invoice_no} stays in the register.</p>}
+      {draft && inv.invoice_no && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-reopened>Reopened for correction. Change the items or the abstract, then <b>Issue invoice</b>: it comes back as <b>revision {inv.revision}</b> under the same number, {inv.invoice_no}. Until then this invoice is not issued.</p>}
+      {reopens.length > 0 && <ul className="text-xs text-slate-600 space-y-0.5" data-reopen-history>{reopens.map((h) => <li key={h.id}>{fmtD(h.reopened_at)}: {h.revision === 0 ? "the invoice as first issued" : `revision ${h.revision}`} (₹{money(h.taxable)} taxable) was reopened · {h.reason}</li>)}</ul>}
       {draft && warnings.length > 0 && <ul className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-1">{warnings.map((w) => <li key={w}>⚠ {w}</li>)}</ul>}
 
       <section className="card"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -228,7 +243,11 @@ export default function InvoiceView({ id }: { id: string }) {
           <div className="flex justify-between text-base font-semibold border-t border-slate-200 mt-1 pt-1.5"><span>Invoice total</span><span className="tabular-nums text-[#1e4fa3]">₹{money(show.total)}</span></div>
           {(show.retention > 0 || num(f.other_deduction) > 0) && <><div className="flex justify-between text-sm text-slate-500 pt-1"><span>Less retention ({retPct}%)</span><span className="tabular-nums">- {money(show.retention)}</span></div><div className="flex justify-between text-sm text-slate-500"><span>Less other deduction</span><span className="tabular-nums">- {money(draft ? num(f.other_deduction) : inv.other_deduction)}</span></div><div className="flex justify-between text-sm font-medium"><span>Payable on this bill</span><span className="tabular-nums">₹{money(show.payable)}</span></div></>}
           <div className="flex justify-between text-xs text-slate-500 pt-2"><span>TDS the client is expected to deduct ({inv.tds_pct}% of taxable)</span><span className="tabular-nums">₹{money(show.tds)}</span></div>
-          {draft && <div className="pt-3"><button className="btn btn-danger btn-sm" disabled={busy} onClick={removeDraft}>Delete this draft</button></div>}</section></div>
+          {draft && !inv.invoice_no && <div className="pt-3"><button className="btn btn-danger btn-sm" disabled={busy} onClick={removeDraft}>Delete this draft</button></div>}
+          {draft && inv.invoice_no && <div className="pt-3 space-y-2">{!cancelling ? <button className="btn btn-danger btn-sm" onClick={() => setCancelling(true)}>Cancel this invoice…</button>
+            : <div className="space-y-2"><label className="block"><span className="lbl">Reason for cancelling (kept on record)</span><input className="inp" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+              <div className="flex flex-wrap gap-2"><button className="btn btn-danger btn-sm" disabled={busy || reason.trim().length < 3} onClick={cancel}>Cancel {inv.invoice_no}</button><button className="btn btn-sm" onClick={() => setCancelling(false)}>Keep it</button></div></div>}
+            <p className="text-xs text-slate-500">It has an invoice number, so it cannot be deleted: issue it again, or cancel it (the number stays in the register).</p></div>}</section></div>
 
       {inv.status !== "cancelled" && inv.project_id && <CompliancePack invoiceId={id} seal={seal} onChange={setPack} />}
 
@@ -244,7 +263,9 @@ export default function InvoiceView({ id }: { id: string }) {
         <ul className="divide-y divide-slate-100 text-sm">{receipts.map((r) => <li key={r.id} className={`py-2 flex flex-wrap items-center gap-x-4 ${r.voided_at ? "text-slate-400 line-through" : ""}`}><span className="w-28 tabular-nums">{fmtD(r.received_on)}</span><span className="w-32 tabular-nums">₹{money(r.amount)}</span><span className="w-32 tabular-nums">TDS ₹{money(r.tds_amount)}</span><span className="flex-1 text-xs text-slate-500 truncate">{r.reference}{r.note ? ` · ${r.note}` : ""}</span>{r.voided_at ? <span className="text-xs">void</span> : <button className="text-xs text-red-700 underline" onClick={() => voidReceipt(r)}>Void</button>}</li>)}</ul>
         {!receipts.length && <p className="text-sm text-slate-400">No receipts yet.</p>}
         <div className="border-t border-slate-100 pt-3">{!cancelling ? <button className="btn btn-danger btn-sm" onClick={() => setCancelling(true)}>Cancel this invoice…</button> : <div className="flex flex-wrap items-end gap-2"><div className="flex-1 min-w-64"><label className="lbl">Reason for cancelling (kept on record)</label><input className="inp" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} /></div><button className="btn btn-danger" disabled={busy || !reason.trim()} onClick={cancel}>Cancel the invoice</button><button className="btn" onClick={() => setCancelling(false)}>Keep it</button></div>}
-          <p className="text-xs text-slate-500 mt-2">An issued invoice is never edited. To correct it, cancel it (void its receipts first) and raise a new bill, or ask your CA about a credit note.</p></div></section>}
+          <div className="mt-3 flex flex-wrap items-center gap-2"><button className="btn btn-sm" disabled={busy || receipts.some((r) => !r.voided_at)} title={receipts.some((r) => !r.voided_at) ? "Void the receipts first" : ""} onClick={reopen} data-reopen>Reopen to correct…</button>
+            <span className="text-xs text-slate-500">Back to a draft with the same number; issued again as the next revision.</span></div>
+          <p className="text-xs text-slate-500 mt-2">An issued invoice is locked. To correct it, reopen it (not once a receipt is recorded or a later bill exists), or cancel it and raise a new bill. If the month&apos;s GST return is filed or the client has booked it, ask your CA about a credit or debit note.</p></div></section>}
     </div>
   );
 }

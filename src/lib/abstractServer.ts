@@ -26,7 +26,7 @@ export async function invoiceAbstract(sb: SupabaseClient, invoiceId: string, wit
     if (l.work_order_item_id) { billed[l.work_order_item_id] = { earlier: Number(l.prev_qty), thisBill: Number(l.qty) }; const it = items.find((x) => x.id === l.work_order_item_id); if (it) it.rate = Number(l.rate); }   // the rate the bill was raised at
     else { const id = `extra:${l.id}`; items.push({ id, description: `${l.description} (extra, not in the order)`, unit: l.unit, poQty: 0, rate: Number(l.rate) }); billed[id] = { earlier: 0, thisBill: Number(l.qty) }; } });
   return { name: (inv.invoice_no ?? `Draft bill ${inv.bill_no}`).replace(/[^\w.\- ]/g, "-"), input: {
-    billNo: Number(inv.bill_no), invoiceNo: inv.invoice_no, status: inv.status, invoiceDate: dmy(inv.invoice_date), period: inv.period_from || inv.period_to ? `${dmy(inv.period_from)} to ${dmy(inv.period_to)}` : "—",
+    billNo: Number(inv.bill_no), invoiceNo: inv.invoice_no, revision: Number(inv.revision || 0), status: inv.status, invoiceDate: dmy(inv.invoice_date), period: inv.period_from || inv.period_to ? `${dmy(inv.period_from)} to ${dmy(inv.period_to)}` : "—",
     work: b.wo.title, poNo: b.wo.wo_no, poDate: b.wo.wo_date ? dmy(b.wo.wo_date) : "", client: b.client, project: b.project, withSeal, invoiceTaxable: Number(inv.taxable),
     lines: abstractLines(items, ((ms || []) as Row[]).map(toMeasurement), billed) } };
 }

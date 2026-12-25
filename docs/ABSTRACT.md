@@ -56,7 +56,7 @@ Start the next running bill. Its abstract opens with the rows carried over (equi
 
 ### 4. Correcting an issued bill
 
-An issued invoice cannot be edited. **Cancel** it (its number stays in the register): its measurements are released. Start the bill again and they are on the new draft, where they can be corrected.
+An issued invoice is locked. **Reopen to correct…** takes it back to a draft with the same number: its measurements unlock, you correct them, and it is issued again as the next revision (docs/INVOICE_REOPEN.md). Or **Cancel** it (its number stays in the register): its measurements are released, and they are on the next bill you start.
 
 ## What the abstract prints
 

@@ -9,7 +9,7 @@ import { abstractValue, isWeightUnit, unitKg, type AbstractLine, type Measuremen
 // (ruled like a measurement book, with a result box: measured against billed, and what earlier bills claimed), then the certification. Landscape A4,
 // because the abstract of quantities has twelve columns.
 export type AbstractPdfInput = {
-  billNo: number; invoiceNo: string | null; status: "draft" | "issued" | "cancelled";
+  billNo: number; invoiceNo: string | null; revision?: number; status: "draft" | "issued" | "cancelled";
   invoiceDate: string; period: string; work: string; poNo: string; poDate: string;
   client: string; project: string;
   lines: AbstractLine[];
@@ -82,7 +82,7 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
   txt(COMPANY.name, M, y, 13, f.bold); right(d.client, W - M, y, 13, f.bold); y -= 13;
   txt(`Abstract of work done, with Running Account Bill ${d.billNo}`, M, y, 8.5, f.reg, mute); right(`PO ${d.poNo}${d.poDate ? ` dated ${d.poDate}` : ""}`, W - M, y, 8.5, f.reg, mute); y -= 9;
   page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 2, color: brand }); y -= 18;
-  const meta: [string, string][] = [["Invoice", `${d.invoiceNo ?? `Bill ${d.billNo} (draft)`}, dated ${d.invoiceDate}`], ["Work", d.work], ["Period", d.period], ["Taxable value", `₹${money(d.invoiceTaxable)}`]];
+  const meta: [string, string][] = [["Invoice", `${d.invoiceNo ? `${d.invoiceNo}${Number(d.revision) > 0 ? ` (Rev. ${d.revision})` : ""}` : `Bill ${d.billNo} (draft)`}, dated ${d.invoiceDate}`], ["Work", d.work], ["Period", d.period], ["Taxable value", `₹${money(d.invoiceTaxable)}`]];
   const mw = CW / 4; let mh = 0;
   meta.forEach(([k, v], i) => { const x = M + i * mw; txt(k.toUpperCase(), x, y, 6.8, f.reg, mute); const ls = wrapPlain(f.reg, v, 9, mw - 14); ls.forEach((ln, kk) => txt(ln, x, y - 12 - kk * 11, 9, f.reg, ink)); mh = Math.max(mh, ls.length); });
   y -= 12 + mh * 11 + 10;
@@ -163,7 +163,7 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
     txt(a, bx + 10, y - 16, 9, f.bold); let s = 8; while (s > 6 && f.reg.widthOfTextAtSize(b, s) > bw - 20) s -= 0.25; txt(b, bx + 10, by + 20, s, f.reg, mute); txt(i === 1 ? "Name · Signature · Seal · Date" : "Name · Signature · Date", bx + 10, by + 9, 8, f.reg, mute); });
   if (d.withSeal !== false) await drawStamp(doc, page, { x: M + bw + 14 + bw - 132, top: H - (by + bh - 8), signW: 62, signMaxH: 30, sealW: 44 });
 
-  const pages = doc.getPages(); const tagLine = `${d.invoiceNo ?? `Bill ${d.billNo}, draft`}  ·  Abstract`;
+  const pages = doc.getPages(); const tagLine = `${d.invoiceNo ? `${d.invoiceNo}${Number(d.revision) > 0 ? ` Rev. ${d.revision}` : ""}` : `Bill ${d.billNo}, draft`}  ·  Abstract`;
   pages.forEach((pg, i) => pg.drawText(`Page ${i + 1} of ${pages.length}  ·  ${tagLine}`, { x: M, y: 24, size: 7.5, font: f.reg, color: mute }));
   if (d.status === "cancelled") pages.forEach((pg) => pg.drawText("CANCELLED", { x: 250, y: 220, size: 80, font: f.bold, color: rgb(0.85, 0.2, 0.2), opacity: 0.18, rotate: degrees(25) }));
   if (d.status === "draft") pages.forEach((pg) => pg.drawText("DRAFT", { x: 260, y: 220, size: 90, font: f.bold, color: rgb(0.4, 0.45, 0.55), opacity: 0.1, rotate: degrees(25) }));
