@@ -31,6 +31,8 @@ Weight kinds are offered on lines billed in MT or kg; Pipe and Quantity on the o
 
 **Every change sets the bill's quantity for that line and saves the draft.** The line shows PO quantity, earlier bills, this bill, to date and balance.
 
+**The invoice always follows its abstract.** In the items table a line with measurements shows its quantity as text marked "from the abstract": it is not typed. To change it, change the measurements. A line without measurements is typed as before. If the stored draft is ever behind its abstract, opening the invoice updates and saves it, with a message.
+
 On any row:
 
 - **Reference**: the drawing or mark number, packing list, alignment protocol.
@@ -44,7 +46,7 @@ On any row:
 
 ### 2. Issue and download
 
-**Issue invoice** checks the bill against its measurements. If a quantity was changed by hand so that it differs, or a billed line has no measurements, it asks for a reason; the abstract then shows the line as Short, Over or No measurements. **Set quantities from the measurements** puts the quantities back.
+**Issue invoice** checks the bill against its measurements. If a billed line has no measurements, it asks for a reason, and the abstract shows that line as No measurements.
 
 After issuing, **Abstract** (next to PDF) downloads it, and the bill's measurements are locked.
 
@@ -78,7 +80,7 @@ A draft prints DRAFT, a cancelled bill CANCELLED.
 - `src/lib/abstract.ts`: kinds, `calcRow` (the same sums as the database, for the form), `measuredTotal`, `lineStatus`, `abstractLines`, `abstractValue`.
 - `src/lib/abstractServer.ts`: gathers an invoice's abstract. `src/lib/pdf/abstract.ts`: the PDF (`splitLine`, `lineTag`).
 - Route: `/api/invoices/[id]/abstract` (`?seal=0` leaves the seal off).
-- Screen: `src/components/invoices/Measurements.tsx`, shown on the invoice by `InvoiceView.tsx`. After each change `syncMeasurements` calls `invoice_take_measurements`, sets the quantities of the measured lines and saves the draft; a line whose measurements are all removed goes back to nothing on the bill. Per-line "measured", the Abstract button and the issue check are in `InvoiceView.tsx`.
+- Screen: `src/components/invoices/Measurements.tsx`, shown on the invoice by `InvoiceView.tsx`. After each change `syncMeasurements` calls `invoice_take_measurements`, sets the quantities of the measured lines and saves the draft; a line whose measurements are all removed goes back to nothing on the bill. So that the bill cannot fall behind its abstract: `save` reads the measurement totals from the database at the moment of saving and lays them over the rows (`withMeasured`), whatever the page shows, and `load` does the same and saves once if the stored draft differs (`catchUp`). This closes the case found on 2026-12-25, when a page opened earlier saved its old quantities over newer ones. Per-line "measured", the Abstract button and the issue check are in `InvoiceView.tsx`.
 - Tests: `tests/db/abstract.test.mjs` (26), `tests/payroll/abstract.test.ts` (22, including the site notebook's trench cover sheet: 2,682.97 kg).
 
 ## Cases covered
@@ -88,7 +90,8 @@ A draft prints DRAFT, a cancelled bill CANCELLED.
 - A draft takes the unbilled rows that count; kept-back rows, unweighed equipment and lines with nothing measured wait and carry to the next bill.
 - Issued: rows locked, nothing can be added. Cancelled or draft deleted: rows released.
 - The next bill carries the earlier bills' quantity on each line.
-- A bill that differs from its measurements needs a reason and prints the difference.
+- A billed line without measurements needs a reason at issue and prints as No measurements.
+- A page opened before the measurements changed cannot save old quantities over them; a draft found behind its abstract is brought up to date when opened.
 - Extra items on a bill (not in the order) appear in the abstract without measurements.
 - Before the migration is run, the Abstract section does not show and the route says the migration is needed.
 

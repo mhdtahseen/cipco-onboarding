@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { istToday } from "@/lib/attendance";
 import { BANK } from "@/lib/company";
@@ -28,6 +28,11 @@ function sumMeasured(list: { work_order_item_id: string; qty: number | string }[
   const m: Record<string, number> = {}; list.forEach((x) => { m[x.work_order_item_id] = (m[x.work_order_item_id] || 0) + Number(x.qty); }); Object.keys(m).forEach((k) => { m[k] = Math.round(m[k] * 1000) / 1000; }); return m;
 }
 
+/** A line with measurements takes its quantity from them: to date = billed earlier + measured on this bill. Other lines are left as they are. */
+function withMeasured<T extends { woItemId: string | null; prev: number; cum: string }>(rows: T[], m: Record<string, number>): T[] {
+  return rows.map((r) => (r.woItemId && m[r.woItemId] !== undefined ? { ...r, cum: String(Math.round((r.prev + m[r.woItemId]) * 1000) / 1000) } : r));
+}
+
 export default function InvoiceView({ id }: { id: string }) {
   useCompany();   // the details saved on the Company page
   const router = useRouter(); const today = istToday();
@@ -44,6 +49,7 @@ export default function InvoiceView({ id }: { id: string }) {
   type RetChange = { id: string; from_pct: number; from_amount: number; to_pct: number; to_amount: number; reason: string; changed_at: string };
   // measurements behind the bill (2026-12-abstract.sql): per work-order line, what this bill's measurement rows add up to; null before the migration
   const [meas, setMeas] = useState<Record<string, number> | null>(null);
+  const catchUp = useRef<Row[] | null>(null);   // the stored draft is behind its abstract: these rows are saved as soon as the page has loaded
   const [retHist, setRetHist] = useState<RetChange[]>([]); const [retEdit, setRetEdit] = useState<{ pct: string; reason: string } | null>(null);
   const [pack, setPack] = useState<PackSummary | null>(null); const [dlg, setDlg] = useState<PromptSpec | null>(null);   // the bill's compliance pack (null: no project, or not set up)
 
@@ -58,12 +64,16 @@ export default function InvoiceView({ id }: { id: string }) {
     ]);
     setClient(c.data as Client | null); setWo(w.data ? ({ ...w.data, payment_days: Number((w.data as any).payment_days) } as WorkOrder) : null); setLastIssued((last.data as any)?.[0]?.invoice_date ?? null);
     const mm = await sb.from("wo_measurements").select("work_order_item_id,qty").eq("invoice_id", id);
-    if (mm.error) setMeas(null); else setMeas(sumMeasured((mm.data || []) as any[]));
+    const measured = mm.error ? null : sumMeasured((mm.data || []) as any[]); setMeas(measured);
     const rh = await sb.from("invoice_retention_changes").select("*").eq("invoice_id", id).order("changed_at");   // (absent before the migration: none shown)
     setRetHist(((rh.data || []) as any[]).map((x) => ({ ...x, from_pct: Number(x.from_pct), from_amount: Number(x.from_amount), to_pct: Number(x.to_pct), to_amount: Number(x.to_amount) })));
     setReceipts(((rcs.data || []) as any[]).map((r) => ({ ...r, amount: Number(r.amount), tds_amount: Number(r.tds_amount) })) as Receipt[]);
     const oq: Record<string, number> = {}; ((wi.data || []) as any[]).forEach((r) => { oq[r.id] = Number(r.qty); }); setOrderQty(oq);
-    setRows(((it.data || []) as any[]).map((r) => ({ key: r.id, id: r.id, woItemId: r.work_order_item_id, description: r.description, unit: r.unit, rate: String(Number(r.rate)), prev: Number(r.prev_qty), cum: String(Number(r.cum_qty)) })));
+    const stored: Row[] = ((it.data || []) as any[]).map((r) => ({ key: r.id, id: r.id, woItemId: r.work_order_item_id, description: r.description, unit: r.unit, rate: String(Number(r.rate)), prev: Number(r.prev_qty), cum: String(Number(r.cum_qty)) }));
+    // a draft's measured lines always show what the abstract adds up to; if the stored bill has fallen behind (saved from a page opened earlier), it is saved again
+    const shown = invoice.status === "draft" && measured ? withMeasured(stored, measured) : stored;
+    catchUp.current = shown.some((r, k) => r.cum !== stored[k].cum) ? shown : null;
+    setRows(shown);
     setF({ invoice_date: invoice.invoice_date, period_from: invoice.period_from ?? "", period_to: invoice.period_to ?? "", due_date: invoice.due_date ?? "", other_deduction: String(invoice.other_deduction), other_deduction_note: invoice.other_deduction_note ?? "", notes: invoice.notes ?? "", place_of_supply_code: invoice.place_of_supply_code, retention: invoice.retention_pct > 0 });
     if (invoice.project_id) { const { data: p } = await sb.from("projects").select("name,state_code").eq("id", invoice.project_id).maybeSingle(); setProject(p?.name ?? ""); setProjState((p as any)?.state_code ?? null); }
     setLoading(false);
@@ -71,6 +81,9 @@ export default function InvoiceView({ id }: { id: string }) {
   useEffect(() => { load(); }, [load]);
 
   const draft = inv?.status === "draft";
+  useEffect(() => { if (loading || !catchUp.current || !inv) return; const r = catchUp.current; catchUp.current = null; save(r).then((ok) => { if (ok) setMsg("The bill was behind its abstract: its quantities are updated and saved ✓"); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, inv]);
   // retention is optional on each bill: ticked, the bill holds back the order's % (or the % it already had); not ticked, none
   const orderRet = Number(wo?.retention_pct ?? 0), offerRet = (inv?.retention_pct ?? 0) > 0 ? inv!.retention_pct : orderRet;
   const retPct = draft ? (f.retention ? offerRet : 0) : inv?.retention_pct ?? 0;
@@ -81,9 +94,11 @@ export default function InvoiceView({ id }: { id: string }) {
 
   async function save(rowsArg?: Row[]): Promise<boolean> {
     if (!inv || !calc) return false; setErr(""); setMsg("");
-    const rs = rowsArg ?? rows;   // the rows as just set from the measurements, or the ones on screen
-    const c = rowsArg ? calcInvoice(rs.map((r) => ({ qty: Math.max(0, num(r.cum) - r.prev), rate: num(r.rate) })), { gstRate: inv.gst_rate, retentionPct: retPct, otherDeduction: num(f.other_deduction), tdsPct: inv.tds_pct, supplyCode: f.place_of_supply_code }) : calc;
-    const probs = rowsArg ? rs.map((r) => (r.woItemId ? checkLine(num(r.cum), r.prev, orderQty[r.woItemId] ?? null) : "")) : problems;
+    // measured lines are saved from the measurements as they are in the database now, never from what an old page shows
+    const fresh = meas === null ? null : await supabase().from("wo_measurements").select("work_order_item_id,qty").eq("invoice_id", id);
+    const rs = fresh && !fresh.error ? withMeasured(rowsArg ?? rows, sumMeasured((fresh.data || []) as any[])) : rowsArg ?? rows;
+    const c = calcInvoice(rs.map((r) => ({ qty: Math.max(0, num(r.cum) - r.prev), rate: num(r.rate) })), { gstRate: inv.gst_rate, retentionPct: retPct, otherDeduction: num(f.other_deduction), tdsPct: inv.tds_pct, supplyCode: f.place_of_supply_code });
+    const probs = rs.map((r) => (r.woItemId ? checkLine(num(r.cum), r.prev, orderQty[r.woItemId] ?? null) : ""));
     if (!f.invoice_date) { setErr("Enter the invoice date."); return false; }
     if (rs.some((r, i) => !r.woItemId && (!r.description.trim() || num(r.rate) < 0))) { setErr("Every extra item needs a description."); return false; }
     if (probs.some(Boolean)) { setErr("Fix the quantities marked in red first."); return false; }
@@ -99,7 +114,7 @@ export default function InvoiceView({ id }: { id: string }) {
     if (!inv) return; if (!(await save())) return;
     // the abstract: the quantities billed should be what the measurements add up to; otherwise the Admin says why
     if (mismatches.length) {
-      const why = await new Promise<string | null>((res) => setDlg({ title: "The bill does not match its measurements", label: "Reason to issue it anyway", hint: `${mismatches.join("; ")}. The abstract will show the difference.`, confirmLabel: "Continue", validate: (v) => (v.length < 5 ? "Give the reason, or cancel and use “Set quantities from the measurements”." : null), resolve: (x) => { setDlg(null); res(x); } }));
+      const why = await new Promise<string | null>((res) => setDlg({ title: "The bill does not match its measurements", label: "Reason to issue it anyway", hint: `${mismatches.join("; ")}. The abstract will show the difference.`, confirmLabel: "Continue", validate: (v) => (v.length < 5 ? "Give the reason, or cancel and add the measurements in the Abstract." : null), resolve: (x) => { setDlg(null); res(x); } }));
       if (!why) return;
       const { error } = await supabase().from("invoices").update({ abstract_reason: why }).eq("id", id); if (error) { setErr(error.message); return; }
     }
@@ -119,13 +134,12 @@ export default function InvoiceView({ id }: { id: string }) {
   const mismatches = hasMeas ? rows.map((r, i) => { const billedQty = Math.max(0, num(r.cum) - r.prev), m = r.woItemId ? meas![r.woItemId] : undefined;
     if (!(billedQty > 0) && !(m && m > 0)) return ""; if (m === undefined) return `Item ${i + 1}: no measurements for the ${qtyText(billedQty)} ${r.unit} billed`;
     return Math.abs(m - billedQty) < 0.0005 ? "" : `Item ${i + 1}: measured ${qtyText(m)} ${r.unit}, billed ${qtyText(billedQty)}`; }).filter(Boolean) : [];
-  const applyMeasured = (m: Record<string, number>) => setRows((rs) => rs.map((r) => (r.woItemId && m[r.woItemId] !== undefined ? { ...r, cum: String(Math.round((r.prev + m[r.woItemId]) * 1000) / 1000) } : r)));
   /** After a measurement is added, changed or removed below: the bill takes the rows that count, its quantities are set from them, and the draft is saved. */
   async function syncMeasurements() {
     const sb = supabase(); const { error } = await sb.rpc("invoice_take_measurements", { p_invoice: id }); if (error) { setErr(error.message); return; }
     const { data } = await sb.from("wo_measurements").select("work_order_item_id,qty").eq("invoice_id", id); const m = sumMeasured((data || []) as any[]); const before = meas || {};
     // a line set from measurements follows them; a line whose measurements are all gone goes back to nothing on this bill
-    const next = rows.map((r) => (!r.woItemId ? r : m[r.woItemId] !== undefined ? { ...r, cum: String(Math.round((r.prev + m[r.woItemId]) * 1000) / 1000) } : before[r.woItemId] !== undefined ? { ...r, cum: String(r.prev) } : r));
+    const next = withMeasured(rows.map((r) => (r.woItemId && m[r.woItemId] === undefined && before[r.woItemId] !== undefined ? { ...r, cum: String(r.prev) } : r)), m);
     setMeas(m); setRows(next); if (await save(next)) setMsg("Measurements saved. The bill's quantities follow them ✓");
   }
   async function saveRetention() {
@@ -179,13 +193,14 @@ export default function InvoiceView({ id }: { id: string }) {
               <td className="p-1 pt-2.5">{draft && extra ? <UnitSelect ariaLabel={`Extra item ${i + 1} unit`} value={r.unit} onChange={(u) => upd(r.key, "unit", u)} /> : r.unit}</td>
               <td className="p-1 pt-2.5 text-right tabular-nums">{draft && extra ? <input className="inp text-right" inputMode="decimal" aria-label={`Extra item ${i + 1} rate`} value={r.rate} onChange={(e) => upd(r.key, "rate", e.target.value)} /> : money(num(r.rate))}</td>
               <td className="p-1 pt-2.5 text-right tabular-nums text-slate-500">{qtyText(r.prev)}</td>
-              <td className="p-1 text-right">{draft ? <input className={`inp text-right ${problems[i] ? "!border-red-400" : ""}`} inputMode="decimal" aria-label={`Item ${i + 1} quantity done to date`} value={r.cum} onChange={(e) => upd(r.key, "cum", e.target.value)} /> : <span className="inline-block pt-1.5 tabular-nums">{qtyText(num(r.cum))}</span>}{!extra && <div className="text-[11px] text-slate-400">of {qtyText(orderQty[r.woItemId!] ?? 0)}</div>}</td>
-              <td className="p-1 pt-2.5 text-right tabular-nums">{qtyText(qty)}{hasMeas && r.woItemId && meas![r.woItemId] !== undefined && <div className={`text-[11px] ${Math.abs(meas![r.woItemId] - qty) < 0.0005 ? "text-emerald-700" : "text-red-700"}`}>measured {qtyText(meas![r.woItemId])}</div>}</td><td className="p-1 pt-2.5 text-right tabular-nums font-medium">{money(lineAmount(qty, num(r.rate)))}</td>
+              <td className="p-1 text-right">{draft && hasMeas && r.woItemId && meas![r.woItemId] !== undefined ? <span className="inline-block pt-1.5 tabular-nums" title="From the abstract below: change the measurements to change it">{qtyText(num(r.cum))}</span>
+                : draft ? <input className={`inp text-right ${problems[i] ? "!border-red-400" : ""}`} inputMode="decimal" aria-label={`Item ${i + 1} quantity done to date`} value={r.cum} onChange={(e) => upd(r.key, "cum", e.target.value)} /> : <span className="inline-block pt-1.5 tabular-nums">{qtyText(num(r.cum))}</span>}{!extra && <div className="text-[11px] text-slate-400">of {qtyText(orderQty[r.woItemId!] ?? 0)}</div>}</td>
+              <td className="p-1 pt-2.5 text-right tabular-nums">{qtyText(qty)}{hasMeas && r.woItemId && meas![r.woItemId] !== undefined && <div className="text-[11px] text-emerald-700">from the abstract</div>}</td><td className="p-1 pt-2.5 text-right tabular-nums font-medium">{money(lineAmount(qty, num(r.rate)))}</td>
               {draft && <td className="p-1 pt-1.5 text-right">{extra && <button type="button" className="text-slate-400 hover:text-red-700 px-1" aria-label={`Remove extra item ${i + 1}`} onClick={() => setRows((x) => x.filter((y) => y.key !== r.key))}>✕</button>}</td>}</tr>); })}</tbody></table></div>
         {draft && <button className="btn btn-sm" onClick={() => setRows((r) => [...r, { key: newKey(), woItemId: null, description: "", unit: DEFAULT_UNIT, rate: "", prev: 0, cum: "" }])}>+ Add extra item (not in the order)</button>}
         {hasMeas && (mismatches.length > 0 || (!draft && inv.abstract_reason)) && <div className="rounded-lg border border-red-200 bg-red-50/50 p-3 space-y-2 text-sm" data-bill-measurements>
           {mismatches.length > 0 && <><ul className="text-red-700 space-y-0.5">{mismatches.map((m) => <li key={m}>⚠ {m}</li>)}</ul>
-            {draft && <button className="btn btn-sm" disabled={busy} onClick={() => { applyMeasured(meas!); setMsg("Quantities set from the measurements: Save draft."); }}>Set quantities from the measurements</button>}</>}
+            {draft && <p className="text-xs text-slate-600">Add their measurements in the Abstract below, or give a reason when issuing.</p>}</>}
           {!draft && inv.abstract_reason && <p className="text-xs text-slate-600">Issued with a difference: {inv.abstract_reason}</p>}
         </div>}</section>
 
