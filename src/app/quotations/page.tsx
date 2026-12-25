@@ -62,7 +62,7 @@ export default function QuotationsPage() {
         {shown.map((r) => (
           <Link key={r.id} href={`/quotations/${r.id}`} className="card !p-3 flex flex-wrap items-center gap-x-4 gap-y-1 hover:bg-slate-50">
             <div className="min-w-0 flex-1 basis-64"><div className="font-semibold text-blue-800 truncate">{r.client_name}</div><div className="text-sm text-slate-600 truncate">{r.subject || "—"}</div>{r.project_id && projects[r.project_id] && <div className="text-xs text-slate-400 truncate">Project: {projects[r.project_id]}</div>}</div>
-            <div className="text-sm text-slate-500">{r.ref_no ?? "—"}</div>
+            <div className="text-sm text-slate-500">{r.ref_no ? `${r.ref_no}${Number(r.revision) > 0 ? ` Rev. ${r.revision}` : ""}` : "—"}{r.ref_no && r.status === "draft" && <span className="ml-1 text-amber-800">(being revised)</span>}</div>
             <div className="text-sm text-slate-500">{date(r.quote_date)}</div>
             <div className="text-sm font-medium w-28 sm:text-right">₹{amt(r)}</div>
             <span className={`text-xs rounded-full px-2 py-0.5 ${r.status === "issued" ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-800"}`}>{r.status === "issued" ? "Issued" : "Draft"}</span>{r.id && won[r.id] && <span className="text-xs rounded-full px-2 py-0.5 bg-blue-50 text-blue-800" title="A work order was created from this quotation">Won · {won[r.id]}</span>}

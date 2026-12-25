@@ -4,7 +4,9 @@ import { openViewer } from "@/lib/viewer";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
-import { BLANK_ITEM, emptyQuote, inr, itemAmount, totals, type QItem, type QLib, type Quote } from "@/lib/quote";
+import { BLANK_ITEM, emptyQuote, inr, itemAmount, quoteRef, totals, type QItem, type QLib, type Quote } from "@/lib/quote";
+import { fmtDateLong } from "@/lib/format";
+import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 import { todayISO } from "@/lib/format";
 import { useRole } from "@/lib/roles";
 import { swrDrop } from "@/lib/swr";
@@ -21,6 +23,10 @@ export default function QuoteEditor({ id }: { id: string }) {
   const router = useRouter(); const isNew = id === "new"; const { admin } = useRole();
   const [clients, setClients] = useState<Client[]>([]); const [projects, setProjects] = useState<Project[]>([]); const [wo, setWo] = useState<{ id: string; wo_no: string } | null>(null);
   const [q, setQ] = useState<Quote | null>(null); const [lib, setLib] = useState<QLib[]>([]); const [busy, setBusy] = useState(""); const [msg, setMsg] = useState(""); const [dirty, setDirty] = useState(false); const [tag, setTag] = useState("");
+  // changing an issued quotation (2026-12-quotation-revise.sql): the versions issued before, the quotations that supersede this one, and the reason prompt
+  const [revs, setRevs] = useState<{ id: string; revision: number; reason: string; revised_at: string }[]>([]); const [later, setLater] = useState<{ id: string; ref_no: string | null; status: string }[]>([]); const [dlg, setDlg] = useState<PromptSpec | null>(null);
+  const loadHistory = async (qid: string) => { const sb = supabase(); const [r, n] = await Promise.all([sb.from("quotation_revisions").select("id,revision,reason,revised_at").eq("quotation_id", qid).order("revision"), sb.from("quotations").select("id,ref_no,status").eq("supersedes_id", qid)]);
+    setRevs(r.error ? [] : ((r.data || []) as typeof revs)); setLater(n.error ? [] : ((n.data || []) as typeof later)); };   // (before the migration: none)
   const loadLib = async () => { const { data } = await supabase().from("quote_library").select("*").eq("active", true).order("sort_order"); setLib((data || []) as QLib[]); return (data || []) as QLib[]; };
   useEffect(() => { (async () => {
     const l = await loadLib();
@@ -28,7 +34,7 @@ export default function QuoteEditor({ id }: { id: string }) {
     if (!isNew) { const { data: w } = await sb.from("work_orders").select("id,wo_no").eq("quotation_id", id).limit(1); setWo((w as any)?.[0] ?? null); }   // staff cannot see work orders, so this stays empty for them
     if (isNew) { const e = emptyQuote(todayISO()); e.client_supply = l.filter((x) => x.kind === "client_supply" && x.default_on).map((x) => x.body); e.our_supply = l.filter((x) => x.kind === "our_supply" && x.default_on).map((x) => x.body); e.notes = l.filter((x) => x.kind === "note" && x.default_on).map((x) => x.body); setQ(e); return; }
     const { data, error } = await supabase().from("quotations").select("*").eq("id", id).single();
-    if (error || !data) { setMsg(error?.message || "Quotation not found"); return; } setQ(data as Quote);
+    if (error || !data) { setMsg(error?.message || "Quotation not found"); return; } setQ(data as Quote); loadHistory(id);
   })(); }, [id]);
   const tags = useMemo(() => [...new Set(lib.filter((l) => l.kind === "scope" && l.tag).map((l) => l.tag!))], [lib]);
   useEffect(() => { if (!tag && tags.length) setTag(tags[0]); }, [tags]);
@@ -80,17 +86,38 @@ export default function QuoteEditor({ id }: { id: string }) {
   }
   async function issue() {
     if (!q!.items.some((i) => i.desc.trim())) { setMsg("Add at least one line item with a description."); return; }
-    if (!confirm("Issue this quotation? It gets the next reference number and can no longer be edited (you can duplicate it to make changes).")) return;
+    if (!confirm(q!.ref_no ? `Issue ${q!.ref_no} again as Rev. ${q!.revision ?? 1}? It keeps its number.` : "Issue this quotation? It gets the next reference number and is then locked. To change it later you revise it (same number) or rework it as a new quotation.")) return;
     const sid = await save(false); if (!sid) return;
     setBusy("issue");
     const r = await fetch("/api/quotations/issue", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: sid }) }); const j = await r.json(); setBusy("");
     if (!r.ok) { setMsg(j.error || "Failed"); return; }
-    swrDrop("quotations"); setQ({ ...q!, id: sid, status: "issued", ref_no: j.ref_no }); setMsg(`Issued ${j.ref_no}`); openViewer({ src: `/api/quotations/${sid}/pdf` }); if (isNew) router.replace(`/quotations/${sid}`);
+    swrDrop("quotations"); setQ({ ...q!, id: sid, status: "issued", ref_no: j.ref_no }); setDirty(false); setMsg(`Issued ${quoteRef({ ref_no: j.ref_no, status: "issued", revision: q!.revision })}`); loadHistory(sid); openViewer({ src: `/api/quotations/${sid}/pdf` }); if (isNew) router.replace(`/quotations/${sid}`);
   }
   async function duplicate() {
     setBusy("dup");
     const { data, error } = await supabase().from("quotations").insert({ ...pick(q!), quote_date: todayISO(), status: "draft" }).select("id").single(); setBusy(""); swrDrop("quotations");
     if (error) { setMsg(error.message); return; } router.push(`/quotations/${data.id}`);
+  }
+  const reloadQuote = async () => { const { data } = await supabase().from("quotations").select("*").eq("id", q!.id!).single(); if (data) { setQ(data as Quote); setDirty(false); } await loadHistory(q!.id!); swrDrop("quotations"); };
+  /** Small changes under the same number: the issued version is kept, and this becomes a draft again, to be issued as the next revision. */
+  async function revise() {
+    const why = await new Promise<string | null>((res) => setDlg({ title: `Revise ${q!.ref_no}`, label: "What is changing (kept on record)", hint: "For small changes. The quotation keeps its number and is issued again as the next revision (Rev. 1, Rev. 2…). The version issued before is kept, and you can discard the revision to put it back. For an offer redone as a whole, use Rework as a new quotation.", confirmLabel: "Revise", validate: (v) => (v.length < 3 ? "Say what is changing, e.g. “Rate for item 2 corrected”" : null), resolve: (x) => { setDlg(null); res(x); } }));
+    if (!why) return; setBusy("revise"); setMsg("");
+    const { data, error } = await supabase().rpc("quotation_reopen", { p_id: q!.id, p_reason: why }); setBusy("");
+    if (error) { setMsg(/quotation_reopen|schema cache|does not exist/i.test(error.message) ? "Revising needs the 2026-12-quotation-revise.sql migration." : error.message); return; }
+    await reloadQuote(); setMsg(`Make the changes, then issue it again as Rev. ${data}.`);
+  }
+  async function discardRevision() {
+    if (!confirm(`Discard this revision? ${q!.ref_no} goes back to the version that was issued${Number(q!.revision) > 1 ? ` (Rev. ${Number(q!.revision) - 1})` : ""}, and the changes made since are lost.`)) return;
+    setBusy("discard"); setMsg(""); const { error } = await supabase().rpc("quotation_restore", { p_id: q!.id }); setBusy("");
+    if (error) { setMsg(error.message); return; } await reloadQuote(); setMsg("The issued version is back.");
+  }
+  /** The whole offer redone: a new quotation with its own number, which says which quotation it supersedes. */
+  async function rework() {
+    if (!confirm(`Rework ${q!.ref_no} as a new quotation? A new draft is started from it. When issued it gets its own number and prints that it supersedes ${q!.ref_no}, which stays on record as it is.`)) return;
+    setBusy("rework");
+    const { data, error } = await supabase().from("quotations").insert({ ...pick(q!), quote_date: todayISO(), status: "draft", supersedes_id: q!.id, supersedes_ref: quoteRef({ ref_no: q!.ref_no, status: "issued", revision: q!.revision }), supersedes_date: q!.quote_date }).select("id").single(); setBusy(""); swrDrop("quotations");
+    if (error) { setMsg(/supersedes/i.test(error.message) ? "Reworking needs the 2026-12-quotation-revise.sql migration." : error.message); return; } router.push(`/quotations/${data.id}`);
   }
   async function remove() { if (!q!.id || !confirm("Delete this draft?")) return; await supabase().from("quotations").delete().eq("id", q!.id); swrDrop("quotations"); router.push("/quotations"); }
   const clientSelect = <div><label className="lbl">Client (from your client list)</label><select className="inp" value={q.client_id ?? ""} onChange={(e) => pickClient(e.target.value)}><option value="">Not linked / other</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select><p className="text-xs text-slate-500 mt-1">Not listed? <Link className="underline" href="/clients" target="_blank">Add the client</Link>, then reload this page.</p></div>;
@@ -101,10 +128,15 @@ export default function QuoteEditor({ id }: { id: string }) {
 
   return (
     <div className="space-y-4">
+      <PromptDialog spec={dlg} />
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-bold">{q.ref_no ? `Quotation ${q.ref_no.split("/").pop()}` : "New quotation"}</h1>
-        <span className={`text-xs rounded-full px-2 py-0.5 ${locked ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-800"}`}>{locked ? `Issued · ${q.ref_no}` : "Draft"}</span>
-        {locked && <p className="text-sm text-slate-500 w-full">Issued quotations are locked. Use <b>Duplicate</b> to make a changed copy.</p>}
+        <span className={`text-xs rounded-full px-2 py-0.5 ${locked ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-800"}`}>{locked ? `Issued · ${quoteRef(q)}` : q.ref_no ? `Revision ${q.revision ?? 1} in progress · ${q.ref_no}` : "Draft"}</span>
+        {later.filter((n) => n.status === "issued").map((n) => <Link key={n.id} href={`/quotations/${n.id}`} className="text-xs rounded-full px-2 py-0.5 bg-slate-100 text-slate-700 underline">Superseded by {n.ref_no}</Link>)}
+        {locked && <p className="text-sm text-slate-500 w-full">An issued quotation is locked. For small changes use <b>Revise</b>: it keeps its number and is issued again as the next revision. For an offer redone as a whole use <b>Rework as a new quotation</b>: it gets a new number and says which quotation it supersedes.</p>}
+        {!locked && q.ref_no && <p className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-quote-revising>Being revised. Make the changes and <b>Issue</b>: it goes out again as <b>{q.ref_no} Rev. {q.revision ?? 1}</b>. Until then the client has the version issued before, which is kept. <b>Discard this revision</b> puts that version back.</p>}
+        {q.supersedes_ref && <p className="w-full text-sm text-slate-600">Supersedes {q.supersedes_id ? <Link className="underline text-blue-700" href={`/quotations/${q.supersedes_id}`}>{q.supersedes_ref}</Link> : q.supersedes_ref}{q.supersedes_date ? ` dated ${fmtDateLong(q.supersedes_date)}` : ""}. This is printed on the quotation.</p>}
+        {revs.length > 0 && <ul className="w-full text-xs text-slate-600 space-y-0.5" data-quote-history>{revs.map((r) => <li key={r.id}>{fmtDateLong(r.revised_at.slice(0, 10))}: {r.revision === 0 ? "the quotation as first issued" : `Rev. ${r.revision}`} was revised{r.reason ? ` · ${r.reason}` : ""}</li>)}</ul>}
         {locked && (wo ? <p className="text-sm w-full"><span className="rounded-full bg-green-50 text-green-800 text-xs px-2 py-0.5 mr-2">Won</span><Link className="underline text-blue-700" href={`/work-orders/${wo.id}`}>Work order {wo.wo_no}</Link></p> : admin && <div className="w-full flex flex-wrap items-center gap-2"><Link className="btn btn-primary" href={`/work-orders/new?quotation=${q.id}`}>Create work order from this quotation</Link><span className="text-xs text-slate-500">Use it when the client sends their PO or work order.</span></div>)}
       </div>
       {locked && <div className="card space-y-2 fade-in"><h3 className="font-semibold">Client and project</h3>
@@ -180,8 +212,11 @@ export default function QuoteEditor({ id }: { id: string }) {
         <button className="btn" disabled={!!busy} onClick={locked ? () => openViewer({ src: `/api/quotations/${q.id}/pdf` }) : preview}>{locked ? "View PDF" : busy === "preview" ? "Preparing…" : "Preview PDF"}</button>
         <button className="btn" disabled={!!busy} onClick={word} title="An editable Word file laid out like the PDF">{busy === "word" ? "Preparing…" : "Download Word"}</button>
         {!locked && <button className="btn" disabled={!!busy} onClick={issue}>{busy === "issue" ? "Issuing…" : "Issue (assign ref. no.)"}</button>}
-        {q.id && <button className="btn" disabled={!!busy} onClick={duplicate}>Duplicate</button>}
-        {!locked && q.id && <button className="btn btn-danger sm:ml-auto" onClick={remove}>Delete draft</button>}
+        {locked && <button className="btn" disabled={!!busy} onClick={revise} data-quote-revise>{busy === "revise" ? "Opening…" : "Revise (same number)…"}</button>}
+        {locked && <button className="btn" disabled={!!busy} onClick={rework} data-quote-rework>{busy === "rework" ? "Starting…" : "Rework as a new quotation…"}</button>}
+        {q.id && <button className="btn" disabled={!!busy} onClick={duplicate} title="A plain copy, for another client or job. It does not refer to this quotation.">Duplicate</button>}
+        {!locked && q.id && q.ref_no && <button className="btn btn-danger sm:ml-auto" disabled={!!busy} onClick={discardRevision}>Discard this revision</button>}
+        {!locked && q.id && !q.ref_no && <button className="btn btn-danger sm:ml-auto" onClick={remove}>Delete draft</button>}
         {dirty && !locked && <span className="text-xs text-amber-700">Unsaved changes</span>}
         {msg && <span className="text-sm text-slate-600">{msg}</span>}
       </div>

@@ -98,6 +98,7 @@ export async function buildQuotationDocx(q: Quote, refNo: string): Promise<Buffe
   body.push(para([run("To,"), new TextRun({ text: "\t" }), run("Ref: ", { bold: true }), run(refNo)], { ...rightTab, spacing: { after: 0 } }));
   body.push(para([run(q.client_name, { bold: true }), new TextRun({ text: "\t" }), run("Date: ", { bold: true }), run(fmtDateLong(q.quote_date))], { ...rightTab, spacing: { after: 0 } }));
   for (const l of lines(q.client_address)) body.push(para([run(l)], { spacing: { after: 0 } }));
+  if (q.supersedes_ref) body.push(para([run(`This quotation supersedes our quotation ${q.supersedes_ref}${q.supersedes_date ? ` dated ${fmtDateLong(q.supersedes_date)}` : ""}, which stands withdrawn.`, { size: 9.5 })], gap(6, 0)));
   body.push(para([run(`Subject: ${q.subject}`, { bold: true, size: 11 })], { alignment: AlignmentType.CENTER, indent: { left: 15 * PT, right: 15 * PT }, ...gap(26, 12) }));
   if (q.kind_attn.trim()) body.push(para([run("Kind Attention: "), run(q.kind_attn, { bold: true })], gap(0, 10)));
   body.push(para([run("Dear Sir,")], gap(0, 4)));

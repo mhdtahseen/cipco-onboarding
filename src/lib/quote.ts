@@ -9,7 +9,12 @@ export type Quote = {
   include_scope: boolean; scope: string[]; client_supply: string[]; our_supply: string[]; signatory: string;
   created_at?: string; updated_at?: string;
   client_id?: string | null; project_id?: string | null;   // links to the client list and the project (optional)
+  // 2026-12-quotation-revise.sql: revised under the same number (revision 1, 2…), or a rework that supersedes an earlier quotation
+  revision?: number; supersedes_id?: string | null; supersedes_ref?: string | null; supersedes_date?: string | null;
 };
+/** The reference as printed: the number, "Rev. n" once revised, and "(draft)" while a revision is not issued yet. */
+export const quoteRef = (q: Pick<Quote, "ref_no" | "status" | "revision">) =>
+  q.ref_no ? `${q.ref_no}${Number(q.revision) > 0 ? ` Rev. ${q.revision}` : ""}${q.status === "draft" ? " (draft)" : ""}` : "DRAFT – not issued";
 export type LibKind = "scope" | "client_supply" | "our_supply" | "note" | "payment_terms";
 export type QLib = { id: string; kind: LibKind; tag: string | null; body: string; default_on: boolean; sort_order: number; active: boolean };
 

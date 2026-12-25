@@ -40,6 +40,8 @@ inventory and currency) is in git history before this change.
 - [x] **Payment proofs shared across bills** (built 2026-12-25, migration `2026-12-payment-proof-shared.sql` run 2026-12-25, pushed 2026-12-25): a proof belongs to the project and salary month, so every bill covering the month uses it; the two proofs on the cancelled Bill 1 move to the new bill when the migration runs. Doc: docs/COMPLIANCE_PACK.md
 - [x] **Reopen an issued invoice** (built 2026-12-25, migration `2026-12-invoice-reopen.sql` run 2026-12-25, pushed 2026-12-25): back to a draft with the same number, corrected and issued again as revision 1, 2…; every reopening kept; refused with a receipt or a later bill; a reopened invoice is cancelled, never deleted. Doc: docs/INVOICE_REOPEN.md
   - [ ] Ask the CA: reopening is for before the GST return is filed and the client has booked the invoice; after that a credit / debit note
+- [x] **Quotations: revise or rework** (built 2026-12-25, migration `2026-12-quotation-revise.sql` run 2026-12-25, pushed 2026-12-25): Revise keeps the number and issues "Rev. n" (the issued version kept, can be put back); Rework starts a new quotation that prints which one it supersedes; a numbered quotation cannot be deleted. Doc: docs/QUOTATION_REVISE.md
+  - [ ] Later: open an earlier revision as a PDF from its snapshot
 - [ ] **Invoices without a work order** ("direct invoice" for one-off jobs like VK Engineering; 101 / 102 made in Excel): option A (dummy work order per PO) or B (build direct invoices), and how to number 101 / 102; asked 2026-12-22, not decided
 
 ## Suggested next: compliance (highest risk)

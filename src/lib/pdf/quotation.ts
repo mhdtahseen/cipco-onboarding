@@ -56,6 +56,8 @@ export async function buildQuotationPdf(q: Quote, refNo: string): Promise<Uint8A
   w.text("To,", ML, 10, f.reg); labelled("Ref:", refNo); w.y += 15;
   w.text(q.client_name, ML, 10, f.bold); labelled("Date:", fmtDateLong(q.quote_date)); w.y += 15;
   for (const l of lines(q.client_address)) { w.text(l, ML, 10, f.reg); w.y += 15; }
+  // a rework: the client sees which quotation this one replaces
+  if (q.supersedes_ref) { w.y += 6; for (const l of wrapPlain(f.reg, `This quotation supersedes our quotation ${q.supersedes_ref}${q.supersedes_date ? ` dated ${fmtDateLong(q.supersedes_date)}` : ""}, which stands withdrawn.`, 9.5, W - ML - MR)) { w.text(l, ML, 9.5, f.reg); w.y += 13; } }
   w.y += 22;
   for (const l of wrapPlain(f.bold, `Subject: ${q.subject}`, 11, W - ML - MR - 30)) { w.center(l, 11, f.bold); w.y += 15; }
   w.y += 12;
