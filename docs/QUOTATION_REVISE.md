@@ -22,7 +22,7 @@ An issued quotation is locked. Until now the only way to change one was **Duplic
 3. Make the changes → **Issue**. It goes out as "CIPCO/OPS/QTN/2026/0106 Rev. 1". No new number is taken.
 4. **Discard this revision** (instead of issuing) puts back the version that was issued, exactly as it was.
 
-The quotation lists each revision: the date, which version was revised, and the reason. A preview or Word file made while revising prints "Rev. 1 (draft)".
+The quotation lists each revision: the date, which version was revised, and the reason. **View that version** on a row opens that version as a PDF, exactly as it was issued then, so you always have what the client was sent before. A preview or Word file made while revising prints "Rev. 1 (draft)".
 
 ### Rework as a new quotation
 
@@ -45,6 +45,7 @@ The quotation lists each revision: the date, which version was revised, and the 
   - `quotation_restore(p_id)`: for a revision in progress; copies the snapshot back, sets it issued at the earlier revision, removes the snapshot.
   - Trigger `quotation_guard`: no delete and no renumbering once there is a reference number; the revision moves only through the functions; issued → draft only through `quotation_reopen`.
 - `/api/quotations/issue` already kept a reference set on a draft, so a revised quotation is issued under its own number without change there.
+- `/api/quotations/[id]/pdf?rev=<n>`: an earlier version, built from its snapshot in `quotation_revisions` (0 = as first issued). The office's read rule on that table applies.
 - `src/lib/quote.ts` `quoteRef`: the reference as printed (number, "Rev. n", "(draft)" for a revision in progress). Used by the PDF, Word and preview routes.
 - `src/lib/pdf/quotation.ts`, `src/lib/docx/quotation.ts`: the "supersedes" line.
 - `src/components/QuoteEditor.tsx`: Revise, Discard this revision, Rework, the banners, the history, "Superseded by". The list (`src/app/quotations/page.tsx`) shows "Rev. n" and "(being revised)".
@@ -61,6 +62,6 @@ The quotation lists each revision: the date, which version was revised, and the 
 ## Not done
 
 - A quotation already won (a work order made from it) can still be revised or reworked; the work order is not changed by it.
-- Earlier revisions cannot be opened as a PDF from the screen yet: the snapshot is stored, but there is no "view Rev. 0" button.
+- An earlier version opens as a PDF only (no Word copy of it).
 - The revised PDF does not mark what changed.
 - Not tried in the browser yet.

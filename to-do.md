@@ -41,7 +41,7 @@ inventory and currency) is in git history before this change.
 - [x] **Reopen an issued invoice** (built 2026-12-25, migration `2026-12-invoice-reopen.sql` run 2026-12-25, pushed 2026-12-25): back to a draft with the same number, corrected and issued again as revision 1, 2…; every reopening kept; refused with a receipt or a later bill; a reopened invoice is cancelled, never deleted. Doc: docs/INVOICE_REOPEN.md
   - [ ] Ask the CA: reopening is for before the GST return is filed and the client has booked the invoice; after that a credit / debit note
 - [x] **Quotations: revise or rework** (built 2026-12-25, migration `2026-12-quotation-revise.sql` run 2026-12-25, pushed 2026-12-25): Revise keeps the number and issues "Rev. n" (the issued version kept, can be put back); Rework starts a new quotation that prints which one it supersedes; a numbered quotation cannot be deleted. Doc: docs/QUOTATION_REVISE.md
-  - [ ] Later: open an earlier revision as a PDF from its snapshot
+  - [x] Open an earlier revision as a PDF: "View that version" on each row of the quotation's revision history (built and pushed 2026-12-25, no migration)
 - [ ] **Invoices without a work order** ("direct invoice" for one-off jobs like VK Engineering; 101 / 102 made in Excel): option A (dummy work order per PO) or B (build direct invoices), and how to number 101 / 102; asked 2026-12-22, not decided
 
 ## Suggested next: compliance (highest risk)
