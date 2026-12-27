@@ -9,6 +9,7 @@ import type { Leaver, PackData, PLine } from "../complianceServer";
 import { appendFile, fileKind } from "./attach";
 import { drawStamp, embedFonts, newDoc, wrapPlain, type Fonts } from "./common";
 import { buildPayslips } from "./payslip";
+import { H as PH, ML, TOP_P1, W as PW, Writer } from "./letters";
 
 // The compliance pack's documents, in the client's formats: Employees Register (Form IV), Wages Register (Form I), attendance and recoveries registers,
 // salary payments, left workmen, and the signed notes for what does not apply. Each is a PDF on its own; buildPack puts them all together, in the list's order.
@@ -248,14 +249,17 @@ export async function settlementLetters(doc: PDFDocument, f: Fonts, x: PackData,
 
 // ---------- signed notes: PF exemption, no bonus, an item marked not applicable ----------
 async function note(doc: PDFDocument, f: Fonts, x: PackData, title: string, paras: string[], seal: boolean) {
-  const [W, H] = A4P, M = 64; const p = doc.addPage(A4P); let y = H - 70; const h = heads(x);
-  const line = (s: string, size = 10.5, font = f.reg, color = INK) => { wrapPlain(font, s, size, W - 2 * M).forEach((l) => { p.drawText(l, { x: M, y, size, font, color }); y -= size + 5; }); };
-  line(COMPANY.name, 14, f.bold); line(COMPANY.line1.replace(/^Office Address : /, ""), 9, f.reg, MUTE); y -= 4; p.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.8, color: RULE }); y -= 22;
-  line(`Date: ${d(todayISO())}`, 10); y -= 6; line(`Establishment: ${h.establishment}`, 10); if (h.owner) line(`Client: ${h.owner}`, 10); line(`Salary months: ${periodLabel(x.months)}`, 10); y -= 14;
-  line(title, 12.5, f.bold); y -= 6; paras.forEach((s) => { line(s); y -= 8; });
-  y -= 16; p.drawText(`For ${COMPANY.name}`, { x: M, y, size: 10, font: f.bold, color: INK });
-  if (seal) await drawStamp(doc, p, { x: M, top: H - y + 8, signW: 100, sealW: 70 }); y -= 92;
-  p.drawText(COMPANY.signatoryLabel, { x: M, y, size: 9.5, font: f.reg, color: MUTE });
+  // on the company's own letterhead (the one every letter uses), with the same Date line, seal and signature
+  const w = new Writer(doc, f); await w.start(); w.y = TOP_P1 + 4; const h = heads(x);
+  const dateLine = `Date: ${d(todayISO())}`; w.page.drawText(dateLine, { x: PW - 66 - f.reg.widthOfTextAtSize(dateLine, 10), y: PH - w.y, size: 10, font: f.reg, color: INK }); w.y += 22;
+  const row = (k: string, v: string) => { w.text(`${k}:`, ML, 10, f.bold); for (const l of wrapPlain(f.reg, v, 10, PW - 2 * 66 - 92)) { w.text(l, ML + 92, 10, f.reg); w.y += 14.6; } };
+  row("Establishment", h.establishment); if (h.owner) row("Client", h.owner); row("Salary months", periodLabel(x.months)); w.y += 10;
+  w.center(title, 12.5, f.bold); w.y += 24;
+  for (const s of paras) await w.para(s, { gap: 8 });
+  await w.ensure(150); w.y += 18;
+  w.text(`For ${COMPANY.name}`, ML, 10, f.bold); const top = w.y + 4;
+  if (seal) await drawStamp(doc, w.page, { x: ML, top, signW: 92, signMaxH: 46, sealW: 60, sealDx: 108, sealDy: 4 });
+  w.y += 70; w.text("___________________________", ML, 10, f.reg); w.y += 14; w.text(COMPANY.signatoryLabel, ML, 9.5, f.reg, MUTE);
 }
 export const pfNote = (doc: PDFDocument, f: Fonts, x: PackData, seal: boolean) => note(doc, f, x, "Provident Fund: not applicable", [
   `${COMPANY.name} is not covered under the Employees' Provident Funds and Miscellaneous Provisions Act, 1952, as it employs fewer than 20 persons${x.onRolls ? ` (${x.onRolls} on its rolls in ${x.months.length ? monthLabel(x.months[x.months.length - 1]) : "the last month"})` : ""}.`,
@@ -307,24 +311,23 @@ export function undertakingSpec(x: PackData, ref: UndertakingRef = {}) {
   points.push("The registers and documents enclosed with this bill are true copies of the records we maintain for this establishment.");
   return { title: "UNDERTAKING", meta, intro: `We, ${h.employer}, the contractor for the above work, declare the following in respect of the workmen deployed by us at the above establishment for the salary ${x.months.length === 1 ? "month" : "months"} of ${periodLabel(x.months)}.`, points };
 }
-/** The undertaking as pages: the letterhead lines, who it is to, the numbered declarations, and room to sign and seal. It is never stamped: it is signed by hand. */
+/** The undertaking as pages, on the company's letterhead like every letter: the date, who it is to, the numbered declarations, and room to sign and seal. It is never stamped: it is signed by hand. */
 export async function undertakingDraft(doc: PDFDocument, f: Fonts, x: PackData, ref: UndertakingRef = {}) {
-  const [W, H] = A4P, M = 60, u = undertakingSpec(x, ref); let p = doc.addPage(A4P), y = H - 62;
-  const room = (need: number) => { if (y - need < 60) { p = doc.addPage(A4P); y = H - 62; } };
-  const para = (s: string, o: { size?: number; font?: typeof f.reg; color?: typeof INK; x?: number; gap?: number } = {}) => { const size = o.size ?? 10, font = o.font ?? f.reg, x0 = o.x ?? M;
-    wrapPlain(font, s, size, W - M - x0).forEach((l) => { room(size + 3.6); p.drawText(l, { x: x0, y, size, font, color: o.color ?? INK }); y -= size + 3.6; }); y -= o.gap ?? 0; };
-  para(COMPANY.name, { size: 14, font: f.bold }); para(COMPANY.line1.replace(/^Office Address : /, ""), { size: 9, color: MUTE, gap: 2 });
-  p.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.8, color: RULE }); y -= 20;
-  para(`Date: ${d(todayISO())}`, { gap: 6 });
-  u.meta.forEach(([k, v]) => { room(15); p.drawText(`${k}:`, { x: M, y, size: 10, font: f.bold, color: INK }); const y0 = y; wrapPlain(f.reg, v, 10, W - 2 * M - 92).forEach((l, i) => { if (i) room(14); p.drawText(l, { x: M + 92, y, size: 10, font: f.reg, color: INK }); y -= 14; }); if (y === y0) y -= 14; });
-  y -= 12; { const tw = f.bold.widthOfTextAtSize(u.title, 13); room(24); p.drawText(u.title, { x: (W - tw) / 2, y, size: 13, font: f.bold, color: INK }); y -= 24; }
-  para(u.intro, { gap: 8 });
-  u.points.forEach((s, i) => { room(30); p.drawText(`${i + 1}.`, { x: M, y, size: 10, font: f.bold, color: INK }); para(s, { x: M + 22, gap: 6 }); });
-  if (y - 118 < 36) { p = doc.addPage(A4P); y = H - 62; }   // the place to sign stays with the text when it fits: a page with only a signature on it proves nothing
-  y -= 12; p.drawText(`For ${COMPANY.name}`, { x: M, y, size: 10.5, font: f.bold, color: INK }); y -= 70;
-  p.drawLine({ start: { x: M, y: y + 12 }, end: { x: M + 190, y: y + 12 }, thickness: 0.6, color: RULE });
-  p.drawText(COMPANY.signatoryLabel, { x: M, y, size: 9.5, font: f.reg, color: MUTE }); p.drawText("Signature and seal", { x: M + 210, y, size: 9, font: f.ital, color: MUTE }); y -= 20;
-  p.drawText("Name:", { x: M, y, size: 9.5, font: f.reg, color: MUTE }); p.drawText("Place:", { x: M + 250, y, size: 9.5, font: f.reg, color: MUTE }); p.drawText("Date:", { x: M + 370, y, size: 9.5, font: f.reg, color: MUTE });
+  const u = undertakingSpec(x, ref); const w = new Writer(doc, f); await w.start(); w.y = TOP_P1 + 4;
+  const dateLine = `Date: ${d(todayISO())}`; w.page.drawText(dateLine, { x: PW - 66 - f.reg.widthOfTextAtSize(dateLine, 10), y: PH - w.y, size: 10, font: f.reg, color: INK }); w.y += 22;
+  for (const [k, v] of u.meta) { await w.ensure(16); w.text(`${k}:`, ML, 10, f.bold); for (const l of wrapPlain(f.reg, v, 10, PW - 2 * 66 - 92)) { w.text(l, ML + 92, 10, f.reg); w.y += 14.6; } }
+  w.y += 10; await w.ensure(30); w.center(u.title, 13, f.bold); w.y += 22;
+  await w.para(u.intro, { gap: 8 });
+  for (let i = 0; i < u.points.length; i++) {
+    await w.ensure(i === u.points.length - 1 ? 40 + 150 : 34);   // the last declaration travels with the place to sign: a page with only a signature on it proves nothing
+    w.page.drawText(`${i + 1}.`, { x: ML, y: PH - (w.y + 14.6), size: 10, font: f.bold, color: INK });
+    await w.para(u.points[i], { x: ML + 22, width: PW - 2 * 66 - 22, gap: 6 });
+  }
+  await w.ensure(150); w.y += 18;
+  w.text(`For ${COMPANY.name}`, ML, 10, f.bold); w.y += 70;
+  w.page.drawLine({ start: { x: ML, y: PH - w.y + 12 }, end: { x: ML + 190, y: PH - w.y + 12 }, thickness: 0.6, color: RULE });
+  w.text(COMPANY.signatoryLabel, ML, 9.5, f.reg, MUTE); w.page.drawText("Signature and seal", { x: ML + 210, y: PH - w.y, size: 9, font: f.ital, color: MUTE }); w.y += 20;
+  w.text("Name:", ML, 9.5, f.reg, MUTE); w.text("Place:", ML + 250, 9.5, f.reg, MUTE); w.text("Date:", ML + 370, 9.5, f.reg, MUTE);
 }
 
 // ---------- the cover: what is in the pack ----------
@@ -344,7 +347,11 @@ export async function filesOf(doc: PDFDocument, f: Fonts, x: PackData, items: st
 }
 export const fileLabel = (item: string, month: string | null) => `${item === "undertaking" ? "HR Undertaking" : item === "payment_proof" ? "Payment proof" : item === "pt" ? "Professional tax" : item.startsWith("pf_") ? `PF ${PF_PARTS.find((p) => p.key === item)?.label ?? ""}` : "Document"}${month ? `, ${monthLabel(month)}` : ""}`;
 
-export async function undertakingPdf(x: PackData, ref: UndertakingRef = {}): Promise<Uint8Array> { const doc = await newDoc(); const f = await embedFonts(doc); await undertakingDraft(doc, f, x, ref); return doc.save(); }
+export async function undertakingPdf(x: PackData, ref: UndertakingRef = {}): Promise<Uint8Array> {
+  const doc = await newDoc(); const f = await embedFonts(doc); await undertakingDraft(doc, f, x, ref);
+  const pages = doc.getPages(); if (pages.length > 1) pages.forEach((p, i) => { const t = `Page ${i + 1} of ${pages.length}`; p.drawText(t, { x: (PW - f.reg.widthOfTextAtSize(t, 8.5)) / 2, y: 34, size: 8.5, font: f.reg, color: MUTE }); });
+  return doc.save();
+}
 
 /** One item as its own PDF, or the whole pack (cover first, then 1 to 12) */
 // the papers of a remittance recorded in Payroll → Statutory, in the order the client reads them: challan, ECR, receipt

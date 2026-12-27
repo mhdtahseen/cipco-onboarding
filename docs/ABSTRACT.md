@@ -44,6 +44,8 @@ On any row:
 
 **Preview the abstract** opens the PDF of the saved draft.
 
+**Folding.** The abstract can be long, so it folds. Press the **Abstract** heading to fold the whole section away (it then shows only how many lines and rows it holds, and whether any equipment still has no weight); the choice is remembered in the browser. Inside, each line shows its summary (PO, earlier, this bill, to date, balance) and folds its rows: press a line to open or fold it, or **Open all lines / Fold all lines**. A line you add to, or edit a row of, opens by itself. Preview, the PDF button and an error message stay visible when it is folded. Folding changes only what is on screen.
+
 ### 2. Issue and download
 
 **Issue invoice** checks the bill against its measurements. If a billed line has no measurements, it asks for a reason, and the abstract shows that line as No measurements.

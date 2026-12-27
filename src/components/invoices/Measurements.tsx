@@ -27,6 +27,11 @@ export default function Measurements({ woId, invoiceId, billNo, editable, onChan
   const [items, setItems] = useState<WoItem[]>([]); const [rows, setRows] = useState<Measurement[] | null>(null); const [earlier, setEarlier] = useState<Record<string, number>>({});
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false); const [form, setForm] = useState<Form | null>(null); const [extra, setExtra] = useState<Set<string>>(new Set());
   const sb = useMemo(() => supabase(), []);
+  // the abstract can be long: the whole section folds away, and each line folds to its summary (only a remembered convenience, never needed for the page to work)
+  const [open, setOpen] = useState(true); const [lines, setLines] = useState<Set<string>>(new Set());
+  useEffect(() => { try { if (localStorage.getItem("abstract-open") === "0") setOpen(false); } catch {} }, []);
+  const pickOpen = (v: boolean) => { setOpen(v); try { localStorage.setItem("abstract-open", v ? "1" : "0"); } catch {} };
+  const flip = (id: string) => setLines((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const load = useCallback(async () => {
     const [it, ms, bs] = await Promise.all([sb.from("work_order_items").select("*").eq("work_order_id", woId).order("sort"), sb.from("wo_measurements").select("*").eq("work_order_id", woId).order("sort").order("created_at"),
@@ -71,25 +76,33 @@ export default function Measurements({ woId, invoiceId, billNo, editable, onChan
   return (
     <section className="card mob space-y-3" data-measurements>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-semibold mr-auto">Abstract <span className="font-normal text-sm text-slate-500">· the measurements behind Bill {billNo}</span></h2>
+        <h2 className="font-semibold mr-auto min-w-0"><button type="button" className="flex items-center gap-2 text-left" aria-expanded={open} onClick={() => pickOpen(!open)}>
+          <span aria-hidden className="text-slate-500 w-4">{open ? "▾" : "▸"}</span>
+          <span>Abstract <span className="font-normal text-sm text-slate-500">· the measurements behind Bill {billNo}</span></span></button></h2>
+        {open && shown.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setLines(lines.size >= shown.length ? new Set() : new Set(shown.map((i) => i.id)))}>{lines.size >= shown.length ? "Fold all lines" : "Open all lines"}</button>}
         {rows.some((m) => m.invoice_id === invoiceId) && <a className="btn btn-sm" href={`/api/invoices/${invoiceId}/abstract`} target="_blank">{editable ? "Preview the abstract" : "Abstract PDF"}</a>}
       </div>
+      {!open && <p className="text-xs text-slate-500 pl-6">{shown.length} {shown.length === 1 ? "line" : "lines"} · {rows.filter((m) => m.kind !== "note").length} measurement rows · {rows.filter((m) => m.invoice_id === invoiceId).length} on this bill{rows.some((m) => m.kind === "weight" && !m.invoice_id && !(Number(m.unit_wt) > 0)) ? <span className="text-amber-800"> · some equipment has no weight yet</span> : null}. Press the heading to open it.</p>}
+      {err && !open && <p className="warn" role="alert">{err}</p>}
+      {open && <>
       {editable && <p className="text-xs text-slate-500">For each line you bill, enter what was done: sizes, packing-list weights, pipe lengths. The weight or quantity is worked out, the bill&apos;s quantity follows it, and the draft saves itself. Equipment listed without a weight, and rows you keep back, stay under the line and carry to the next bill.</p>}
       {err && <p className="warn" role="alert">{err}</p>}
 
       <div className="divide-y divide-slate-100">{shown.map((item) => {
         const mine = rows.filter((m) => m.work_order_item_id === item.id); const here = mine.filter((m) => m.invoice_id === invoiceId), wait = mine.filter((m) => !m.invoice_id);
         const pend = pendingRows(wait).length; const byWt = isWeightUnit(item.unit); const measured = measuredTotal(here), before = earlier[item.id] || 0;
+        const unfolded = lines.has(item.id) || form?.item === item.id;
         const groups = [{ key: "here", title: `On this bill · ${qtyText(measured)} ${item.unit}`, list: here }, { key: "wait", title: "Listed, not on this bill yet · carries to the next bill", list: wait }].filter((g) => g.list.length);
         return (
           <div key={item.id} className="py-2.5 space-y-2">
             <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <div className="min-w-0 sm:mr-auto"><div className="text-sm font-medium">{item.description}</div>
-                <div className="text-xs text-slate-500">PO {qtyText(item.qty)} {item.unit} · earlier bills {qtyText(before)} · <span className="text-emerald-800 font-medium">this bill {qtyText(measured)}</span> · to date {qtyText(before + measured)} · balance {qtyText(item.qty - before - measured)}
-                  {pend > 0 && <span className="text-amber-800"> · {pend} without a weight</span>}</div></div>
-              {editable && form?.item !== item.id && <button type="button" className="btn btn-sm shrink-0" onClick={() => { setErr(""); setForm(blank(item)); }}>+ Add measurement</button>}
+              <button type="button" className="min-w-0 sm:mr-auto flex items-start gap-2 text-left" aria-expanded={unfolded} onClick={() => flip(item.id)} title={unfolded ? "Fold this line" : "Show this line's rows"}>
+                <span aria-hidden className="text-slate-500 w-4 mt-0.5">{unfolded ? "▾" : "▸"}</span><span className="min-w-0"><span className="block text-sm font-medium">{item.description}</span>
+                <span className="block text-xs text-slate-500">PO {qtyText(item.qty)} {item.unit} · earlier bills {qtyText(before)} · <span className="text-emerald-800 font-medium">this bill {qtyText(measured)}</span> · to date {qtyText(before + measured)} · balance {qtyText(item.qty - before - measured)}
+                  {pend > 0 && <span className="text-amber-800"> · {pend} without a weight</span>}{!unfolded && mine.length > 0 ? <span> · {mine.length} {mine.length === 1 ? "row" : "rows"}</span> : null}</span></span></button>
+              {editable && form?.item !== item.id && <button type="button" className="btn btn-sm shrink-0" onClick={() => { setErr(""); setLines((x) => new Set(x).add(item.id)); setForm(blank(item)); }}>+ Add measurement</button>}
             </div>
-            {groups.map((g) => (
+            {unfolded && groups.map((g) => (
               <div key={g.key} className="space-y-1">
                 <div className={`text-[11px] uppercase tracking-wide ${g.key === "wait" ? "text-amber-800" : "text-slate-500"}`}>{g.title}</div>
                 <div className="overflow-x-auto"><table className="w-full text-sm min-w-[34rem]"><tbody>{g.list.map((m) => form?.id === m.id ? null : (
@@ -105,13 +118,14 @@ export default function Measurements({ woId, invoiceId, billNo, editable, onChan
                       <button type="button" className="btn btn-sm text-rose-700" onClick={() => remove(m)}>Remove</button></span></td>}
                   </tr>))}</tbody></table></div>
               </div>))}
-            {!mine.length && form?.item !== item.id && <p className="text-sm text-slate-500">No measurements on this line yet.</p>}
+            {unfolded && !mine.length && form?.item !== item.id && <p className="text-sm text-slate-500">No measurements on this line yet.</p>}
             {form?.item === item.id && <RowForm form={form} setForm={setForm} unit={item.unit} busy={busy} onSave={() => save(false)} onSaveAnother={() => save(true)} onCancel={() => setForm(null)} />}
           </div>); })}</div>
       {!shown.length && <p className="text-sm text-slate-500">No measurements yet. Choose a line of the order to start this bill&apos;s abstract.</p>}
       {editable && others.length > 0 && <label className="block max-w-xl"><span className="lbl">Add measurements to another line of the order</span>
-        <select className="inp" value="" onChange={(e) => { const id = e.target.value; if (!id) return; setExtra((x) => new Set(x).add(id)); const it = items.find((i) => i.id === id); if (it) { setErr(""); setForm(blank(it)); } }}>
+        <select className="inp" value="" onChange={(e) => { const id = e.target.value; if (!id) return; setExtra((x) => new Set(x).add(id)); setLines((x) => new Set(x).add(id)); const it = items.find((i) => i.id === id); if (it) { setErr(""); setForm(blank(it)); } }}>
           <option value="">Choose a line…</option>{others.map((i) => <option key={i.id} value={i.id}>{i.description} ({i.unit})</option>)}</select></label>}
+      </>}
     </section>
   );
 }

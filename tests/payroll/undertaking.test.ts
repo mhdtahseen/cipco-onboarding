@@ -2,8 +2,9 @@
 // month by month, and never more: an unpaid wage, an unremitted contribution or an unapproved payroll is said as such.
 // Run with `npx tsx tests/payroll/undertaking.test.ts`, or `npm test`. Set UNDERTAKING_OUT=<file.pdf> to also write the PDF.
 import { writeFileSync } from "node:fs";
-import { undertakingPdf, undertakingSpec } from "../../src/lib/pdf/compliance";
-import type { PackData, PLine } from "../../src/lib/complianceServer";
+import { buildPart, undertakingPdf, undertakingSpec } from "../../src/lib/pdf/compliance";
+import { factsOf, type PackData, type PLine } from "../../src/lib/complianceServer";
+import { itemStates } from "../../src/lib/compliance";
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else fail++; console.log(c ? "PASS" : "FAIL", m); };
@@ -56,6 +57,10 @@ const text = (x: PackData, ref = {}) => { const u = undertakingSpec(x, ref); ret
   const pdf = await undertakingPdf(base(), { woNo: "PO-1", woDate: "2026-09-01", work: "Erection work" });
   ok(pdf.length > 2000 && Buffer.from(pdf.slice(0, 5)).toString() === "%PDF-", "the PDF is built");
   if (process.env.UNDERTAKING_OUT) writeFileSync(process.env.UNDERTAKING_OUT, pdf);
+  // the signed notes of the pack (here: no bonus) are drawn on the same letterhead
+  const x = base(); const note = await buildPart(x, itemStates(factsOf(x)), "bonus", { seal: false, read: async () => null, photos: async () => ({}) });
+  ok(note.length > 20000 && Buffer.from(note.slice(0, 5)).toString() === "%PDF-", "a signed note of the pack is built on the letterhead (it carries the logo)");
+  if (process.env.NOTE_OUT) writeFileSync(process.env.NOTE_OUT, note);
   console.log(`${pass} passed, ${fail} failed`);
   process.exitCode = fail ? 1 : 0;
 })();
