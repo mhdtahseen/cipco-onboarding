@@ -91,7 +91,7 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
 
   const uploads = (k: ItemKey) => {
     const s = st(k); if (s.state === "na" && !(k === "pt" && pack.na?.pt)) return null;
-    if (k === "undertaking") return <div className="flex flex-wrap items-center gap-2">{fileChips("undertaking", null)}{upBtn("undertaking", null, files.some((f) => f.item === "undertaking") ? "Add another" : "Upload signed copy")}</div>;
+    if (k === "undertaking") return <div className="flex flex-wrap items-center gap-2">{fileChips("undertaking", null)}<a className="btn btn-sm" href={`/api/compliance/${invoiceId}/doc?part=undertaking&draft=1`} target="_blank" rel="noreferrer" title="Filled in from this bill's records. Print it, sign and seal it, then upload the signed copy.">Filled-in copy to sign (PDF)</a>{upBtn("undertaking", null, files.some((f) => f.item === "undertaking") ? "Add another" : "Upload signed copy")}</div>;
     if (k === "payment_proof") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fileChips("payment_proof", m)}{upBtn("payment_proof", m)}</div>)}
       <p className="text-[11px] text-slate-500">Uploaded once for each month: every bill of this project that covers the month uses the same proof.</p></div>;
     if (k === "pf") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pf", m)}{PF_PARTS.map((p) => <span key={p.key} className="inline-flex flex-wrap items-center gap-1">{fileChips(p.key, m)}{upBtn(p.key, m, p.label)}</span>)}</div>)}</div>;

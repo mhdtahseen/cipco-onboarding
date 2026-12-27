@@ -10,7 +10,7 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 
 | No. | Item | Where it comes from |
 |---|---|---|
-| 1 | Undertaking | Upload the signed copy |
+| 1 | Undertaking | **Filled-in copy to sign (PDF)**, then upload the signed copy |
 | 2 | Form IV (employee register) | Made from Employees (PDF and Excel) |
 | 3 | Form I (wages register) | Made from the approved payroll (PDF and Excel) |
 | 4 | Proof of salary payment | A **salary summary per month**, then the payments table from Payroll, then the uploaded bank proofs (blacked out before upload). A proof is **uploaded once for the project and month** and every bill that covers the month uses it |
@@ -32,7 +32,7 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
    - **Item 9 (PT):** the PT statement for the pack's months, then every PT challan and receipt (from Payroll → PF / ESI and from the uploads here), month after month.
    - **Item 4:** the payments table, then every proof.
    - **Item 8:** every PF challan, ECR and receipt (when the company is PF registered).
-   - **Item 1:** the signed undertaking.
+   - **Item 1:** the signed undertaking. **Filled-in copy to sign (PDF)** gives it ready to print: the client, the work order, the bill and the salary months, then numbered declarations read from the same records as the registers (people on the register, wages payable and paid for each month, PF, ESI, professional tax with challan numbers and dates, bonus, who left and whether their settlement is paid). It states what the records show and no more: a wage not yet paid, a contribution not yet remitted or a payroll not approved is printed as such, so read it before signing. It is never stamped by the app: print it, sign and seal it, and upload the signed copy. Where the client has its own format, upload that as before.
 5. **PDF** / **Excel** on a made item opens just that item. **Download pack (PDF)** gives all 12 in order.
 6. An item that truly does not apply can be marked **Not applicable** with a reason (items 1, 4, 8, 9); the pack then carries a signed note in its place.
 7. A bill cannot be issued with an incomplete pack unless the Admin types a reason. The bill then carries a "Pack incomplete" tag until the items are added.
@@ -77,3 +77,5 @@ Employer contributions (employer PF, admin charges, employer ESI) are **delibera
 - **18 Dec 2026:** PT papers are no longer uploaded in the pack. They are attached to the payment in Payroll → Statutory (challan, payment receipt; for PF also the ECR) and the pack reads them from there (`statutory_payment_files`, migration `2026-12-statutory-files.sql`). PT files uploaded in packs before this stay where they are.
 - **19 Dec 2026:** item 11 includes the notices for unauthorised absence (absconding notices) of each leaver, oldest first, before their full and final settlement.
 - **25 Dec 2026:** payment proofs are no longer tied to one bill. `2026-12-payment-proof-shared.sql` gives `compliance_files` a `project_id`, lets `pack_id` be empty for a payment proof, and moves the proofs already uploaded to their project and month. A pack shows its own files plus its project's proofs for the months it covers (`packFiles` in `src/lib/complianceServer.ts`); a new proof is saved on the project and month (`/api/compliance/upload`). A proof now survives a deleted draft bill. Before the migration is run the pack works as before. Found when Bill 1 was cancelled and raised again: its proofs stayed on the cancelled bill. Test: `tests/db/payment-proof-shared.test.mjs` (9).
+- **27 Dec 2026:** the HR undertaking can be downloaded filled in (`undertakingSpec`, `undertakingDraft`, `undertakingPdf` in `src/lib/pdf/compliance.ts`; `/api/compliance/[id]/doc?part=undertaking&draft=1`; the button on item 1 in `CompliancePack.tsx`). No database change. The wording is ours, not the client's: one line (wages not below the notified minimum rates) is a declaration the app does not check. No indemnity clause is printed. Test: `tests/payroll/undertaking.test.ts` (17). Not tried in the browser yet.
+- **27 Dec 2026:** establishment and client on every paper of the pack (`heads` in `src/lib/pdf/compliance.ts`, so the PDFs and the Excel registers alike). The **establishment** is now the client record's legal name at the project's place (Chromeni Steels Limited, Mundra, Gujarat) and the **client** is the project's name (JSL); before, they were the other way round. The statutory forms (Form IV, Form I, overtime, attendance) keep their own heading "Name of the Owner", which now carries the client (JSL); the cover, the salary summary and the signed notes say "Client" where they said "Principal employer". Packs downloaded earlier show the old way.

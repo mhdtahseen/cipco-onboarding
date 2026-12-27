@@ -11,7 +11,7 @@ import { companyData } from "@/lib/companyServer";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-/** One item of the pack (?part=form4 …) or the whole pack (?part=pack) as a PDF; ?fmt=xlsx gives Form IV / Form I (part=form4, form1 or registers) as Excel. ?seal=0 leaves the seal off the notes. */
+/** One item of the pack (?part=form4 …) or the whole pack (?part=pack) as a PDF; ?part=undertaking&draft=1 gives the undertaking filled in, to sign; ?fmt=xlsx gives Form IV / Form I (part=form4, form1 or registers) as Excel. ?seal=0 leaves the seal off the notes. */
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const sb = await serverClient(); const { data: u } = await sb.auth.getUser(); if (!u.user) return new NextResponse("Unauthorized", { status: 401 });
   const { id } = await ctx.params; if (!/^[0-9a-f-]{36}$/.test(id)) return new NextResponse("Bad request", { status: 400 });
@@ -29,6 +29,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     return new NextResponse(new Uint8Array(buf), { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="${encodeURIComponent(fname)}"` } });
   }
   if (part === "registers") return new NextResponse("Bad request", { status: 400 });
+  // item 1 filled in from the records, to print, sign and upload (?part=undertaking&draft=1); never stamped
+  if (part === "undertaking" && q.get("draft") === "1") {
+    const { data: w } = await sb.from("invoices").select("work_orders(wo_no, wo_date, title)").eq("id", id).maybeSingle();
+    const wo = (w as { work_orders?: { wo_no: string | null; wo_date: string | null; title: string | null } | null } | null)?.work_orders ?? null;
+    const { undertakingPdf } = await import("@/lib/pdf/compliance");
+    const pdf = await undertakingPdf(d, { woNo: wo?.wo_no, woDate: wo?.wo_date, work: wo?.title });
+    return new NextResponse(Buffer.from(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${encodeURIComponent(`HR Undertaking to sign - ${base}.pdf`)}"` } });
+  }
   const states = await statusOf(sb, d);
   const photos = async () => {
     const out: Record<string, Uint8Array | null> = {}; const ids = d.people.map((e) => e.id);
