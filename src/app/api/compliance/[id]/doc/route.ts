@@ -30,11 +30,13 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   }
   if (part === "registers") return new NextResponse("Bad request", { status: 400 });
   // item 1 filled in from the records, to print, sign and upload (?part=undertaking&draft=1); never stamped
+  // the work order the undertaking names (also used when the pack has to include the filled-in copy)
+  const { data: w } = part === "undertaking" || part === "pack" ? await sb.from("invoices").select("work_orders(wo_no, wo_date, title)").eq("id", id).maybeSingle() : { data: null };
+  const wo = (w as { work_orders?: { wo_no: string | null; wo_date: string | null; title: string | null } | null } | null)?.work_orders ?? null;
+  const undertaking = { woNo: wo?.wo_no, woDate: wo?.wo_date, work: wo?.title };
   if (part === "undertaking" && q.get("draft") === "1") {
-    const { data: w } = await sb.from("invoices").select("work_orders(wo_no, wo_date, title)").eq("id", id).maybeSingle();
-    const wo = (w as { work_orders?: { wo_no: string | null; wo_date: string | null; title: string | null } | null } | null)?.work_orders ?? null;
     const { undertakingPdf } = await import("@/lib/pdf/compliance");
-    const pdf = await undertakingPdf(d, { woNo: wo?.wo_no, woDate: wo?.wo_date, work: wo?.title });
+    const pdf = await undertakingPdf(d, undertaking);
     return new NextResponse(Buffer.from(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${encodeURIComponent(`HR Undertaking to sign - ${base}.pdf`)}"` } });
   }
   const states = await statusOf(sb, d);
@@ -44,7 +46,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     return out;
   };
   const pt = async () => { const months = d.months.map((m) => m.slice(0, 7)); if (!months.length) return null; const [data, co] = await Promise.all([ptData(sb, months, invoice.project_id), companyData()]); return { projectName: d.project.name, months: data, ptrc: (co.ptrc || "").trim() }; };
-  const pdf = await buildPart(d, states, part as ItemKey | "pack", { seal: q.get("seal") !== "0", read: (p) => r2Get(p).catch(() => null), photos, pt });
+  const pdf = await buildPart(d, states, part as ItemKey | "pack", { seal: q.get("seal") !== "0", read: (p) => r2Get(p).catch(() => null), photos, pt, undertaking });
   const fname = `${part === "pack" ? "Compliance pack" : ITEM[part as ItemKey].label.replace(/[/()]/g, " ").replace(/\s+/g, " ").trim()} - ${base}.pdf`;
   return new NextResponse(Buffer.from(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${encodeURIComponent(fname)}"` } });
 }

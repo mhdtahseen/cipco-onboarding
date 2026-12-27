@@ -61,6 +61,12 @@ const text = (x: PackData, ref = {}) => { const u = undertakingSpec(x, ref); ret
   const x = base(); const note = await buildPart(x, itemStates(factsOf(x)), "bonus", { seal: false, read: async () => null, photos: async () => ({}) });
   ok(note.length > 20000 && Buffer.from(note.slice(0, 5)).toString() === "%PDF-", "a signed note of the pack is built on the letterhead (it carries the logo)");
   if (process.env.NOTE_OUT) writeFileSync(process.env.NOTE_OUT, note);
+  // item 1 of the pack: with nothing uploaded it carries the filled-in copy (no file is read); with an upload (the client's own format, or the signed copy) that file is used instead
+  { let reads = 0; const none = await buildPart(x, itemStates(factsOf(x)), "undertaking", { seal: false, read: async () => { reads++; return null; }, photos: async () => ({}), undertaking: { woNo: "PO-1" } });
+    ok(reads === 0 && none.length > 20000, "nothing uploaded: the pack's item 1 is the filled-in undertaking, no file is read");
+    const y = base({ files: [{ id: "f", item: "undertaking", month: null, path: "u/signed.pdf", name: "signed.pdf", created_at: "2026-12-27" }] }); const own = await undertakingPdf(base());
+    let asked = ""; const withFile = await buildPart(y, itemStates(factsOf(y)), "undertaking", { seal: false, read: async (p) => { asked = p; return own; }, photos: async () => ({}) });
+    ok(asked === "u/signed.pdf" && withFile.length > 1000, "a file uploaded for item 1 is the one used (the filled-in copy is not added)"); }
   console.log(`${pass} passed, ${fail} failed`);
   process.exitCode = fail ? 1 : 0;
 })();

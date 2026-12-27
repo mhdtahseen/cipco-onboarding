@@ -312,8 +312,8 @@ export function undertakingSpec(x: PackData, ref: UndertakingRef = {}) {
   return { title: "UNDERTAKING", meta, intro: `We, ${h.employer}, the contractor for the above work, declare the following in respect of the workmen deployed by us at the above establishment for the salary ${x.months.length === 1 ? "month" : "months"} of ${periodLabel(x.months)}.`, points };
 }
 /** The undertaking as pages, on the company's letterhead like every letter: the date, who it is to, the numbered declarations, and room to sign and seal. It is never stamped: it is signed by hand. */
-export async function undertakingDraft(doc: PDFDocument, f: Fonts, x: PackData, ref: UndertakingRef = {}) {
-  const u = undertakingSpec(x, ref); const w = new Writer(doc, f); await w.start(); w.y = TOP_P1 + 4;
+export async function undertakingDraft(doc: PDFDocument, f: Fonts, x: PackData, ref: UndertakingRef = {}, inPack = false) {
+  const first = doc.getPageCount(); const u = undertakingSpec(x, ref); const w = new Writer(doc, f); await w.start(); w.y = TOP_P1 + 4;
   const dateLine = `Date: ${d(todayISO())}`; w.page.drawText(dateLine, { x: PW - 66 - f.reg.widthOfTextAtSize(dateLine, 10), y: PH - w.y, size: 10, font: f.reg, color: INK }); w.y += 22;
   for (const [k, v] of u.meta) { await w.ensure(16); w.text(`${k}:`, ML, 10, f.bold); for (const l of wrapPlain(f.reg, v, 10, PW - 2 * 66 - 92)) { w.text(l, ML + 92, 10, f.reg); w.y += 14.6; } }
   w.y += 10; await w.ensure(30); w.center(u.title, 13, f.bold); w.y += 22;
@@ -328,6 +328,8 @@ export async function undertakingDraft(doc: PDFDocument, f: Fonts, x: PackData, 
   w.page.drawLine({ start: { x: ML, y: PH - w.y + 12 }, end: { x: ML + 190, y: PH - w.y + 12 }, thickness: 0.6, color: RULE });
   w.text(COMPANY.signatoryLabel, ML, 9.5, f.reg, MUTE); w.page.drawText("Signature and seal", { x: ML + 210, y: PH - w.y, size: 9, font: f.ital, color: MUTE }); w.y += 20;
   w.text("Name:", ML, 9.5, f.reg, MUTE); w.text("Place:", ML + 250, 9.5, f.reg, MUTE); w.text("Date:", ML + 370, 9.5, f.reg, MUTE);
+  // inside the pack, while no signed copy or client format is uploaded: a small note at the foot that this copy is unsigned, so it is not sent by mistake
+  if (inPack) doc.getPages().slice(first).forEach((p) => { const t = "Unsigned copy: to be signed and sealed. A signed copy, or the client's own format, uploaded for item 1 replaces this page."; p.drawText(t, { x: (PW - f.ital.widthOfTextAtSize(t, 7.5)) / 2, y: 22, size: 7.5, font: f.ital, color: MUTE }); });
 }
 
 // ---------- the cover: what is in the pack ----------
@@ -357,14 +359,14 @@ export async function undertakingPdf(x: PackData, ref: UndertakingRef = {}): Pro
 // the papers of a remittance recorded in Payroll → Statutory, in the order the client reads them: challan, ECR, receipt
 const PAPER: Record<string, string> = { challan: "challan", ecr: "ECR", receipt: "payment receipt", other: "proof of payment" };
 const byPaper = <T extends { kind: string }>(fs: T[]) => [...fs].sort((a, b) => ["challan", "ecr", "receipt", "other"].indexOf(a.kind) - ["challan", "ecr", "receipt", "other"].indexOf(b.kind));
-export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>>; pt?: () => Promise<import("../ptStatement").PtInput | null> }): Promise<Uint8Array> {
+export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>>; undertaking?: UndertakingRef; pt?: () => Promise<import("../ptStatement").PtInput | null> }): Promise<Uint8Array> {
   const doc = await newDoc(); const f = await embedFonts(doc);
   const st = (k: ItemKey) => states.find((s) => s.key === k)!;
   const add = async (k: ItemKey) => {
     const s = st(k), na = x.pack.na?.[k];
     if (na && s.state === "na" && k !== "pf" && k !== "pt") { await naNote(doc, f, x, k, na, o.seal); return; }
     switch (k) {
-      case "undertaking": if (!(await filesOf(doc, f, x, ["undertaking"], o.read, fileLabel))) (await import("./attach")).notePage(doc, f, ITEM[k].label, na || "To follow."); return;
+      case "undertaking": if (!(await filesOf(doc, f, x, ["undertaking"], o.read, fileLabel))) await undertakingDraft(doc, f, x, o.undertaking ?? {}, true); return;   // an uploaded file (the client's own format, or the signed copy) comes first; with none, the filled-in copy to sign
       case "form4": await form4(doc, f, x, await o.photos()); return;
       case "form1": await form1(doc, f, x); return;
       case "payment_proof": await salarySummary(doc, f, x); await paymentsTable(doc, f, x); await filesOf(doc, f, x, ["payment_proof"], o.read, fileLabel); return;

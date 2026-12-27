@@ -8,7 +8,7 @@ export type ItemKind = "generated" | "upload" | "fixed";
 export type ItemDef = { key: ItemKey; no: number; label: string; kind: ItemKind; help: string };
 
 export const ITEMS: ItemDef[] = [
-  { key: "undertaking", no: 1, label: "HR Undertaking", kind: "upload", help: "The signed undertaking (the client's format)." },
+  { key: "undertaking", no: 1, label: "HR Undertaking", kind: "upload", help: "The signed undertaking. If the client has its own format, upload it; otherwise print the filled-in copy, sign and seal it, and upload the signed copy. With nothing uploaded, the pack carries the filled-in copy, unsigned." },
   { key: "form4", no: 2, label: "Employees Register (Form IV)", kind: "generated", help: "Everyone who worked on the project in these months, including those who left." },
   { key: "form1", no: 3, label: "Wages Register (Form I)", kind: "generated", help: "From the approved payroll of each month." },
   { key: "payment_proof", no: 4, label: "Payment Proof", kind: "upload", help: "The bank statement or transfer confirmation of each month's salaries. Uploaded once for a month and used by every bill of the project that covers it." },
