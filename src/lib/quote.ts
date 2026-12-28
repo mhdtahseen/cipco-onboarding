@@ -28,7 +28,7 @@ export const TAGGED_KINDS: LibKind[] = ["scope", "item_includes", "item_excludes
 export type QLib = { id: string; kind: LibKind; tag: string | null; body: string; default_on: boolean; sort_order: number; active: boolean };
 
 export const GST_RATE = 0.18;
-export const DEFAULT_INTRO = "We acknowledge with thanks the receipt of your verbal enquiry for the above subject. We are pleased to quote our lowest offer for the same. If you require any further clarification, please feel free to contact us.";
+export const DEFAULT_INTRO = "We acknowledge with thanks the receipt of your verbal enquiry for the above subject. We are pleased to quote our most competitive offer for the same. If you require any further clarification, please feel free to contact us.";
 export const BLANK_ITEM: QItem = { desc: "", qty: "", unit: "MT", note: "", rate: "", lump: false, amount: "", basis: "qty", includes: [], excludes: [] };
 export const DEFAULT_TERMS: QTerm[] = [
   { label: "GST", value: "18% extra" }, { label: "TDS", value: "Deducted at source as applicable" }, { label: "Payment Terms", value: "RA bills fortnightly, payable within 15 days of submission" },
