@@ -4,7 +4,7 @@ import { openViewer } from "@/lib/viewer";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
-import { BLANK_ITEM, emptyQuote, inr, itemAmount, quoteRef, totals, type QItem, type QLib, type Quote } from "@/lib/quote";
+import { BLANK_ITEM, COST_MODES, basisOf, emptyQuote, inr, itemAmount, quoteRef, totals, type CostMode, type QBasis, type QItem, type QLib, type Quote } from "@/lib/quote";
 import { fmtDateLong } from "@/lib/format";
 import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 import { todayISO } from "@/lib/format";
@@ -17,22 +17,33 @@ import UnitSelect from "./UnitSelect";
 import { PageLoader } from "@/components/Loader";
 
 const COLS = ["client_name", "client_short", "client_address", "kind_attn", "subject", "intro", "quote_date", "items", "show_total", "show_gst", "notes", "terms", "include_scope", "scope", "client_supply", "our_supply", "signatory", "client_id", "project_id"] as const;
-const pick = (q: Quote) => Object.fromEntries(COLS.map((k) => [k, (q as any)[k]]));
+// saved only once 2026-12-quotation-pricing.sql is run (supplied by the client, at our cost); before that the section is hidden
+const COST_COLS = ["client_cost", "client_cost_mode"] as const;
+let costReady = false;
+const pick = (q: Quote) => Object.fromEntries([...COLS, ...(costReady ? COST_COLS : [])].map((k) => [k, (q as any)[k]]));
+const BASES: { key: QBasis; label: string; hint: string }[] = [
+  { key: "qty", label: "Fixed quantity", hint: "Quantity × rate, in the total." },
+  { key: "rate", label: "Unit rate, quantity by client", hint: "No quantity: prints “As advised by client” and “At actuals”, and is not in the total." },
+  { key: "lump", label: "Lump sum", hint: "One amount for the line." },
+];
+const tagOf = (it: QItem) => it.desc.split("\n")[0].trim();
 
 export default function QuoteEditor({ id }: { id: string }) {
   const router = useRouter(); const isNew = id === "new"; const { admin } = useRole();
   const [clients, setClients] = useState<Client[]>([]); const [projects, setProjects] = useState<Project[]>([]); const [wo, setWo] = useState<{ id: string; wo_no: string } | null>(null);
   const [q, setQ] = useState<Quote | null>(null); const [lib, setLib] = useState<QLib[]>([]); const [busy, setBusy] = useState(""); const [msg, setMsg] = useState(""); const [dirty, setDirty] = useState(false); const [tag, setTag] = useState("");
   // changing an issued quotation (2026-12-quotation-revise.sql): the versions issued before, the quotations that supersede this one, and the reason prompt
+  const [hasCost, setHasCost] = useState(false);
   const [revs, setRevs] = useState<{ id: string; revision: number; reason: string; revised_at: string }[]>([]); const [later, setLater] = useState<{ id: string; ref_no: string | null; status: string }[]>([]); const [dlg, setDlg] = useState<PromptSpec | null>(null);
   const loadHistory = async (qid: string) => { const sb = supabase(); const [r, n] = await Promise.all([sb.from("quotation_revisions").select("id,revision,reason,revised_at").eq("quotation_id", qid).order("revision"), sb.from("quotations").select("id,ref_no,status").eq("supersedes_id", qid)]);
     setRevs(r.error ? [] : ((r.data || []) as typeof revs)); setLater(n.error ? [] : ((n.data || []) as typeof later)); };   // (before the migration: none)
   const loadLib = async () => { const { data } = await supabase().from("quote_library").select("*").eq("active", true).order("sort_order"); setLib((data || []) as QLib[]); return (data || []) as QLib[]; };
   useEffect(() => { (async () => {
     const l = await loadLib();
-    const sb = supabase(); const [c, p] = await Promise.all([sb.from("clients").select("*").eq("active", true).order("name"), sb.from("projects").select("*").eq("status", "active").order("name")]); setClients((c.data || []) as Client[]); setProjects((p.data || []) as Project[]);
+    const sb = supabase(); const [c, p, probe] = await Promise.all([sb.from("clients").select("*").eq("active", true).order("name"), sb.from("projects").select("*").eq("status", "active").order("name"), sb.from("quotations").select("client_cost").limit(1)]); setClients((c.data || []) as Client[]); setProjects((p.data || []) as Project[]);
+    costReady = !probe.error; setHasCost(costReady);
     if (!isNew) { const { data: w } = await sb.from("work_orders").select("id,wo_no").eq("quotation_id", id).limit(1); setWo((w as any)?.[0] ?? null); }   // staff cannot see work orders, so this stays empty for them
-    if (isNew) { const e = emptyQuote(todayISO()); e.client_supply = l.filter((x) => x.kind === "client_supply" && x.default_on).map((x) => x.body); e.our_supply = l.filter((x) => x.kind === "our_supply" && x.default_on).map((x) => x.body); e.notes = l.filter((x) => x.kind === "note" && x.default_on).map((x) => x.body); setQ(e); return; }
+    if (isNew) { const e = emptyQuote(todayISO()); e.client_supply = l.filter((x) => x.kind === "client_supply" && x.default_on).map((x) => x.body); e.our_supply = l.filter((x) => x.kind === "our_supply" && x.default_on).map((x) => x.body); e.notes = l.filter((x) => x.kind === "note" && x.default_on).map((x) => x.body); e.client_cost = l.filter((x) => x.kind === "client_cost" && x.default_on).map((x) => x.body); setQ(e); return; }
     const { data, error } = await supabase().from("quotations").select("*").eq("id", id).single();
     if (error || !data) { setMsg(error?.message || "Quotation not found"); return; } setQ(data as Quote); loadHistory(id);
   })(); }, [id]);
@@ -41,7 +52,7 @@ export default function QuoteEditor({ id }: { id: string }) {
   if (!q) return msg ? <p className="warn">{msg}</p> : <PageLoader />;
   const locked = q.status === "issued"; const t = totals(q.items);
   const set = <K extends keyof Quote>(k: K, v: Quote[K]) => { setQ((p) => ({ ...p!, [k]: v })); setDirty(true); };
-  const setItem = (i: number, p: Partial<QItem>) => set("items", q.items.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const setItem = (i: number, p: Partial<QItem>) => set("items", q.items.map((x, j) => (j === i ? { ...x, ...p, ...(p.basis ? { lump: p.basis === "lump" } : {}) } : x)));   // lump kept in step: a work order made from the quotation reads it
   const presets = lib.filter((l) => l.kind === "payment_terms");
 
   async function save(nav = true): Promise<string | null> {
@@ -166,21 +177,30 @@ export default function QuoteEditor({ id }: { id: string }) {
             <div key={i} className="rounded-lg border border-slate-200 p-3 space-y-2">
               <div className="flex items-start gap-2"><span className="text-xs text-slate-400 pt-2.5 w-4">{i + 1}</span><textarea className="inp flex-1" rows={2} placeholder="Description" value={it.desc} onChange={(e) => setItem(i, { desc: e.target.value })} />
                 {q.items.length > 1 && <button type="button" className="btn btn-danger !px-2" onClick={() => set("items", q.items.filter((_, j) => j !== i))} aria-label="Remove item">✕</button>}</div>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="How this line is priced">{BASES.map((b) => <button key={b.key} type="button" role="radio" aria-checked={basisOf(it) === b.key} title={b.hint} className={`chip ${basisOf(it) === b.key ? "chip-on" : ""}`} onClick={() => setItem(i, { basis: b.key })}>{b.label}</button>)}</div>
               <div className="grid gap-2 grid-cols-2 sm:grid-cols-5 items-end">
-                {it.lump ? <div className="col-span-2 sm:col-span-4"><label className="lbl">Lump-sum amount (₹)</label><input className="inp" inputMode="decimal" value={it.amount} onChange={(e) => setItem(i, { amount: e.target.value })} /></div> : <>
-                  <div><label className="lbl">Quantity</label><input className="inp" inputMode="decimal" value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} /></div>
+                {basisOf(it) === "lump" ? <div className="col-span-2 sm:col-span-4"><label className="lbl">Lump-sum amount (₹)</label><input className="inp" inputMode="decimal" value={it.amount} onChange={(e) => setItem(i, { amount: e.target.value })} /></div> : <>
+                  {basisOf(it) === "qty" ? <div><label className="lbl">Quantity</label><input className="inp" inputMode="decimal" value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} /></div>
+                    : <div><div className="lbl">Quantity</div><div className="text-sm text-slate-500 py-2">As advised by client</div></div>}
                   <div><label className="lbl">Unit</label><UnitSelect value={it.unit} onChange={(u) => setItem(i, { unit: u })} /></div>
                   <div><label className="lbl">Rate per unit (₹)</label><input className="inp" inputMode="decimal" value={it.rate} onChange={(e) => setItem(i, { rate: e.target.value })} /></div>
                   <div><label className="lbl">Qty remark</label><input className="inp" value={it.note} onChange={(e) => setItem(i, { note: e.target.value })} placeholder="(approx.) plus or minus 10%" /></div></>}
-                <div className="text-sm"><div className="lbl">Amount</div><div className="font-semibold py-2">₹{inr(itemAmount(it))}</div></div>
+                <div className="text-sm"><div className="lbl">Amount</div><div className="font-semibold py-2">{basisOf(it) === "rate" ? <span className="text-slate-500 font-normal">At actuals</span> : `₹${inr(itemAmount(it))}`}</div></div>
               </div>
-              <label className="flex items-center gap-2 text-xs text-slate-500"><input type="checkbox" checked={it.lump} onChange={(e) => setItem(i, { lump: e.target.checked })} />Lump sum (prints “01 · LUMSUM”)</label>
+              <details className="rounded-lg border border-slate-200" open={!!(it.includes?.length || it.excludes?.length)}>
+                <summary className="px-3 py-2 text-sm text-blue-800 cursor-pointer">What this line includes and excludes ({it.includes?.length ?? 0} / {it.excludes?.length ?? 0})</summary>
+                <div className="p-3 space-y-3">
+                  {!tagOf(it) && <p className="text-xs text-slate-500">Write the description first: library lines are filed under it.</p>}
+                  <div><div className="lbl">Includes <span className="font-normal text-slate-400">(prints under the description, “Includes: …”)</span></div><LineList kind="item_includes" tag={tagOf(it)} value={it.includes ?? []} onChange={(v) => setItem(i, { includes: v })} lib={lib} reload={loadLib} placeholder="Something this line includes…" /></div>
+                  <div><div className="lbl">Excludes</div><LineList kind="item_excludes" tag={tagOf(it)} value={it.excludes ?? []} onChange={(v) => setItem(i, { excludes: v })} lib={lib} reload={loadLib} placeholder="Something this line does not include…" /></div>
+                </div>
+              </details>
             </div>))}
           <div className="flex flex-wrap items-center gap-4">
             <button type="button" className="btn" onClick={() => set("items", [...q.items, { ...BLANK_ITEM }])}>+ Add item</button>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={q.show_total} onChange={(e) => set("show_total", e.target.checked)} />Show total</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={q.show_gst} onChange={(e) => set("show_gst", e.target.checked)} />Show GST 18% &amp; grand total</label>
-            <span className="text-sm text-slate-500 sm:ml-auto">Total ₹{inr(t.total)}{q.show_gst ? ` · with GST ₹${inr(t.grand)}` : ""}</span>
+            <span className="text-sm text-slate-500 sm:ml-auto">{t.rateOnly.length ? "Total of fixed-quantity items" : "Total"} ₹{inr(t.total)}{q.show_gst ? ` · with GST ₹${inr(t.grand)}` : ""}</span>
           </div>
         </div>
 
@@ -204,8 +224,13 @@ export default function QuoteEditor({ id }: { id: string }) {
             <LineList kind="scope" tag={tag} value={q.scope} onChange={(v) => set("scope", v)} lib={lib} reload={loadLib} placeholder="Write a scope-of-work step…" /></>}
         </div>
 
-        <div className="card space-y-3"><h3 className="font-semibold">Client to supply, free of cost</h3><LineList kind="client_supply" value={q.client_supply} onChange={(v) => set("client_supply", v)} lib={lib} reload={loadLib} placeholder="Something else the client should provide…" /></div>
-        <div className="card space-y-3"><h3 className="font-semibold">Chandrika will provide at the site</h3><LineList kind="our_supply" value={q.our_supply} onChange={(v) => set("our_supply", v)} lib={lib} reload={loadLib} placeholder="Something else we provide…" /></div>
+        <div className="card space-y-3"><h3 className="font-semibold">Client&apos;s scope</h3><LineList kind="client_supply" value={q.client_supply} onChange={(v) => set("client_supply", v)} lib={lib} reload={loadLib} placeholder="Something else the client should provide…" /></div>
+        {hasCost ? <div className="card space-y-3"><h3 className="font-semibold">Supplied by the client, at our cost</h3>
+          <p className="text-xs text-slate-500">Things the client supplies and we pay for, such as gas or the canteen.</p>
+          <LineList kind="client_cost" value={q.client_cost ?? []} onChange={(v) => set("client_cost", v)} lib={lib} reload={loadLib} placeholder="Something the client supplies at our cost…" />
+          <label className="block max-w-md"><span className="lbl">How the cost is settled</span><select className="inp" value={q.client_cost_mode ?? "either"} onChange={(e) => set("client_cost_mode", e.target.value as CostMode)}>{COST_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label></div>
+          : <div className="card"><h3 className="font-semibold">Supplied by the client, at our cost</h3><p className="text-sm text-slate-500">Needs the 2026-12-quotation-pricing.sql migration.</p></div>}
+        <div className="card space-y-3"><h3 className="font-semibold">CIPCO&apos;s scope</h3><LineList kind="our_supply" value={q.our_supply} onChange={(v) => set("our_supply", v)} lib={lib} reload={loadLib} placeholder="Something else we provide…" /></div>
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-3 sticky bottom-[var(--bottom-nav-h,0px)] z-10 border-t border-slate-200 bg-[#f6f7fb] py-3">

@@ -1,20 +1,23 @@
 "use client";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase/client";
-import type { LibKind, QLib } from "@/lib/quote";
+import { TAGGED_KINDS, type LibKind, type QLib } from "@/lib/quote";
 
 // One section of a quotation made of reusable lines: the lines picked for THIS quote (editable, reorderable)
 // plus the library to add from, and a box to write a new line (optionally saved to the library for next time).
 export default function LineList({ kind, value, onChange, lib, reload, tag, placeholder }: { kind: LibKind; value: string[]; onChange: (v: string[]) => void; lib: QLib[]; reload: () => void; tag?: string; placeholder: string }) {
   const [draft, setDraft] = useState(""); const [save, setSave] = useState(true); const [msg, setMsg] = useState("");
-  const avail = lib.filter((l) => l.kind === kind && (kind !== "scope" || !tag || l.tag === tag) && !value.includes(l.body));
+  const tagged = TAGGED_KINDS.includes(kind) && !!tag?.trim();
+  // tagged lines (scope steps by job type, what a line includes by its description): those under the tag; for a line's includes with none saved under it yet, all of them
+  const ofKind = lib.filter((l) => l.kind === kind && !value.includes(l.body)), mine = tagged ? ofKind.filter((l) => l.tag === tag!.trim()) : ofKind;
+  const avail = tagged && !mine.length && kind !== "scope" ? ofKind : mine;
   const set = (i: number, t: string) => onChange(value.map((x, j) => (j === i ? t : x)));
   const move = (i: number, d: number) => { const a = [...value], j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; onChange(a); };
   async function add() {
     const t = draft.trim(); if (!t) return; setMsg("");
     if (save && !lib.some((l) => l.kind === kind && l.body === t)) {
       const max = Math.max(0, ...lib.filter((l) => l.kind === kind).map((l) => l.sort_order));
-      const { error } = await supabase().from("quote_library").insert({ kind, tag: kind === "scope" ? tag?.trim() || null : null, body: t, sort_order: max + 10 });
+      const { error } = await supabase().from("quote_library").insert({ kind, tag: TAGGED_KINDS.includes(kind) ? tag?.trim() || null : null, body: t, sort_order: max + 10 });
       if (error) { setMsg(error.message + " — has the quotations SQL migration been run?"); return; } reload();
     }
     onChange([...value, t]); setDraft("");
@@ -29,7 +32,7 @@ export default function LineList({ kind, value, onChange, lib, reload, tag, plac
         </div>))}
       {!value.length && <p className="text-sm text-slate-400">Nothing added yet.</p>}
       <details className="rounded-lg border border-slate-200">
-        <summary className="px-3 py-2 text-sm text-blue-800 cursor-pointer">Add from library ({avail.length} available{kind === "scope" && tag ? ` · ${tag}` : ""})</summary>
+        <summary className="px-3 py-2 text-sm text-blue-800 cursor-pointer">Add from library ({avail.length} available{tagged && mine.length ? ` · ${tag}` : ""})</summary>
         <div className="p-2 space-y-1 max-h-72 overflow-y-auto">
           {avail.length > 1 && <button type="button" className="btn !py-1 !text-xs" onClick={() => onChange([...value, ...avail.map((a) => a.body)])}>Add all {avail.length}</button>}
           {avail.map((a) => <div key={a.id} className="flex items-start gap-2 text-sm"><button type="button" className="btn !py-0.5 !px-2 !text-xs shrink-0" onClick={() => onChange([...value, a.body])}>+ Add</button><span className="pt-0.5">{a.body}</span></div>)}

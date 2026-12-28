@@ -1,7 +1,7 @@
 import { PDFDocument, PDFFont, PDFImage, rgb } from "pdf-lib";
 import { COMPANY } from "../company";
 import { fmtDateLong } from "../format";
-import { fillClient, inr, itemAmount, money, totals, type Quote, type QItem } from "../quote";
+import { costSentence, fillClient, itemPrint, money, rateOnlyNote, totals, type Quote, type QItem } from "../quote";
 import { Fonts, embedFonts, newDoc, readAsset, wrapPlain } from "./common";
 import { BOTTOM, H, INK, ML, MR, TOP, TOP_P1, W, Writer } from "./letters";
 
@@ -35,10 +35,26 @@ async function list(w: QWriter, items: string[], o: { font: PDFFont; numbered?: 
   }
 }
 
-function itemCells(i: QItem, n: number, f: Fonts) {
-  const qty = i.lump ? ["01"] : [`${i.qty}${i.unit}`, ...lines(i.note)];
-  const rate = i.lump ? "LUMSUM" : `₹${i.rate}/${i.unit}`;
-  return { sl: String(n), desc: lines(i.desc).join(" "), qty, rate, amount: money(itemAmount(i)) };
+/** A line of a table cell: plain text, or with a bold lead-in ("Includes: …") and its own size and colour */
+type Ln = { t: string; lead?: string; size?: number; grey?: boolean };
+const GREY = rgb(0.3, 0.32, 0.38);
+function itemCells(i: QItem, n: number) {
+  const p = itemPrint(i);
+  return { sl: String(n), desc: lines(i.desc).join(" "), qty: [p.qty, ...(p.qty === "1 lot" ? [] : lines(i.note))], rate: p.rate, amount: p.amount,
+    includes: (i.includes || []).map((x) => x.trim()).filter(Boolean), excludes: (i.excludes || []).map((x) => x.trim()).filter(Boolean) };
+}
+/** "Includes: a; b; c" wrapped to the column, the lead-in in bold on the first line */
+function leadLines(f: Fonts, lead: string, items: string[], size: number, width: number): Ln[] {
+  if (!items.length) return [];
+  // one sentence: "a; b; c" (an abbreviation keeps its capitals)
+  const text = items.map((x, i) => { const t = x.replace(/[.;]\s*$/, ""); return i > 0 && /^[A-Z](?:[a-z]|\s)/.test(t) ? t[0].toLowerCase() + t.slice(1) : t; }).join("; "), lw = f.bold.widthOfTextAtSize(lead + " ", size);
+  const words = text.split(/\s+/); const out: Ln[] = []; let cur = "", first = true;
+  for (const w of words) {
+    const room = first ? width - lw : width; const next = cur ? `${cur} ${w}` : w;
+    if (f.reg.widthOfTextAtSize(next, size) > room && cur) { out.push(first ? { lead, t: cur, size, grey: true } : { t: cur, size, grey: true }); first = false; cur = w; } else cur = next;
+  }
+  if (cur || first) out.push(first ? { lead, t: cur, size, grey: true } : { t: cur, size, grey: true });
+  return out;
 }
 
 export async function buildQuotationPdf(q: Quote, refNo: string): Promise<Uint8Array> {
@@ -73,33 +89,47 @@ export async function buildQuotationPdf(q: Quote, refNo: string): Promise<Uint8A
   // ── Quotation table, notes, terms ──
   await w.newPage(); w.y = TOP + 24;
   w.center("Quotation", 13, f.bold); w.y += 26;
-  const cols = [36, 180, 80, 62, 105], x0 = ML, tw = cols.reduce((a, b) => a + b, 0), size = 9.5, lh = 12.5;
-  const rowH = (cells: string[][]) => Math.max(...cells.map((c) => c.length)) * lh + 10;
-  const drawRow = async (cells: string[][], o: { bold?: boolean; fill?: boolean; center?: boolean[] } = {}) => {
-    const h = rowH(cells); await w.ensure(h);
+  // the description column is the widest: what a line includes and excludes prints under it
+  const cols = [36, 195, 70, 76, 86], x0 = ML, tw = cols.reduce((a, b) => a + b, 0), size = 9.5, lh = 12.5;
+  // a cell's lines laid out once, so the row height and what is drawn always agree: the offset of each line from the row's top, and the cell's height
+  const layout = (cell: (Ln | string)[]) => {
+    let off = 14, prevPlain = true; const at: number[] = [];
+    cell.forEach((raw, i) => { const styled = typeof raw !== "string";
+      if (i > 0) off += styled ? (raw as Ln).size! + 3 + (prevPlain ? 3 : 0) : lh;   // a little space between the description and its first "Includes" line
+      at.push(off); prevPlain = !styled; });
+    return { at, h: (cell.length ? off : 14) - 14 + lh + 10 };
+  };
+  const drawRow = async (cells: (Ln | string)[][], o: { bold?: boolean; fill?: boolean; center?: boolean[] } = {}) => {
+    const lay = cells.map(layout); const h = Math.max(...lay.map((x) => x.h)); await w.ensure(h);
     const top = w.y, bottom = H - top - h, font = o.bold ? f.bold : f.reg;
     if (o.fill) w.page.drawRectangle({ x: x0, y: bottom, width: tw, height: h, color: BLUEFILL });
     let cx = x0;
     cols.forEach((cw, c) => {
       w.page.drawRectangle({ x: cx, y: bottom, width: cw, height: h, borderColor: LINE, borderWidth: 0.8 });
-      (cells[c] || []).forEach((ln, i) => {
-        const tx = o.center?.[c] ? cx + (cw - font.widthOfTextAtSize(ln, size)) / 2 : cx + 6;
-        w.page.drawText(ln, { x: tx, y: H - top - 14 - i * lh, size, font, color: INK });
+      (cells[c] || []).forEach((raw, i) => {
+        const l: Ln = typeof raw === "string" ? { t: raw } : raw; const sz = l.size ?? size, color = l.grey ? GREY : INK, yy = top + lay[c].at[i];
+        let tx = o.center?.[c] ? cx + (cw - font.widthOfTextAtSize(l.t, sz)) / 2 : cx + 6;
+        if (l.lead) { w.page.drawText(l.lead, { x: tx, y: H - yy, size: sz, font: f.bold, color }); tx += f.bold.widthOfTextAtSize(l.lead + " ", sz); }
+        if (l.t) w.page.drawText(l.t, { x: tx, y: H - yy, size: sz, font: typeof raw === "string" ? font : f.reg, color });
       });
       cx += cw;
     });
     w.y += h;
   };
   const wrapCell = (t: string, c: number, font = f.reg) => (t ? wrapPlain(font, t, size, cols[c] - 12) : []);
-  await drawRow([["SL No"], ["Description"], ["Qty"], ["Unit Rate"], ["Amount"]], { bold: true, fill: true, center: [true, true, true, true, true] });
+  await drawRow([["Sl. No."], ["Description"], ["Qty"], ["Rate"], ["Amount"]], { bold: true, fill: true, center: [true, true, true, true, true] });
   for (let n = 0; n < q.items.length; n++) {
-    const c = itemCells(q.items[n], n + 1, f);
-    await drawRow([[c.sl], wrapCell(c.desc.toUpperCase(), 1), c.qty.flatMap((t) => wrapCell(t, 2)), wrapCell(c.rate, 3), wrapCell(c.amount, 4)]);
+    const c = itemCells(q.items[n], n + 1);
+    const desc: (Ln | string)[] = [...wrapCell(c.desc, 1), ...leadLines(f, "Includes:", c.includes.map(fill), 8.5, cols[1] - 12), ...leadLines(f, "Excludes:", c.excludes.map(fill), 8.5, cols[1] - 12)];
+    await drawRow([[c.sl], desc, c.qty.flatMap((t2) => wrapCell(t2, 2)), wrapCell(c.rate, 3), wrapCell(c.amount, 4)]);
   }
   const t = totals(q.items);
-  const sumRow = (label: string, v: number, bold = true) => drawRow([[], [label], [], [], wrapCell(money(v), 4, bold ? f.bold : f.reg)], { bold });
-  if (q.show_total || q.show_gst) await sumRow("Total", t.total);
-  if (q.show_gst) { await sumRow("GST @ 18%", t.gst, false); await sumRow("Grand Total (incl. GST)", t.grand); }
+  const sumRow = (label: string, v: number, bold = true) => drawRow([[], wrapCell(label, 1, bold ? f.bold : f.reg), [], [], wrapCell(money(v), 4, bold ? f.bold : f.reg)], { bold });
+  // with lines quoted at a unit rate only, the total says what it covers; with nothing priced it is left out
+  const fixedOnly = t.rateOnly.length > 0;
+  if ((q.show_total || q.show_gst) && t.total > 0) await sumRow(fixedOnly ? "Total (fixed-quantity items)" : "Total", t.total);
+  if (q.show_gst && t.total > 0) { await sumRow("GST @ 18%", t.gst, false); await sumRow(fixedOnly ? "Grand total (fixed-quantity items, incl. GST)" : "Grand Total (incl. GST)", t.grand); }
+  if (fixedOnly) { w.y += 10; for (const l of wrapPlain(f.ital, rateOnlyNote(q, t.rateOnly), 9.5, tw)) { await w.ensure(14); w.y += 13; w.page.drawText(l, { x: x0, y: H - w.y, size: 9.5, font: f.ital, color: INK }); } }
 
   const notes = q.notes.map((n) => fill(n).trim()).filter(Boolean);
   if (notes.length) { await w.ensure(70); w.y += 26; w.text("NOTE :", ML - 12, 10, f.ital); w.y += 6; await list(w, notes, { font: f.ital, size: 9.5 }); }
@@ -126,12 +156,17 @@ export async function buildQuotationPdf(q: Quote, refNo: string): Promise<Uint8A
 
   // ── Supply lists ──
   const cs = q.client_supply.map((x) => fill(x).trim()).filter(Boolean), os = q.our_supply.map((x) => fill(x).trim()).filter(Boolean);
-  if (cs.length || os.length) {
-    await w.newPage(); w.y = TOP + 24;
-    if (cs.length) { w.center("Client to supply the following free of cost:", 11.5, f.bold); w.y += 8; await list(w, cs, { font: f.reg, numbered: true }); }
-    if (os.length) { if (cs.length) { await w.ensure(120); w.y += 34; } w.center("Chandrika will provide the following at the Site:", 11.5, f.bold); w.y += 8; await list(w, os, { font: f.reg, numbered: true }); }
+  const cc = (q.client_cost || []).map((x) => fill(x).trim()).filter(Boolean);   // supplied by the client, paid for by us (2026-12-quotation-pricing.sql)
+  if (cs.length || os.length || cc.length) {
+    await w.newPage(); w.y = TOP + 24; let any = false;
+    const head = async (t2: string) => { if (any) { await w.ensure(120); w.y += 34; } any = true; w.center(t2, 11.5, f.bold); w.y += 8; };
+    if (cs.length) { await head("Client's scope"); await list(w, cs, { font: f.reg, numbered: true }); }
+    if (cc.length) { await head("Supplied by the client, at our cost"); await list(w, cc, { font: f.reg, numbered: true }); await w.para(costSentence(q), { x: ML + 4, width: W - ML - MR - 4, size: 10, gap: 0 }); }
+    if (os.length) { await head(`${COMPANY.short}'s scope`); await list(w, os, { font: f.reg, numbered: true }); }
   }
 
-  doc.getPages().forEach((p, i) => { const s = String(i + 1); p.drawText(s, { x: W - MR - f.reg.widthOfTextAtSize(s, 9), y: 34, size: 9, font: f.reg, color: rgb(0.35, 0.35, 0.4) }); });
+  // every page: the reference at the left, "Page x of y" at the right
+  const pages = doc.getPages(), mute = rgb(0.35, 0.35, 0.4);
+  pages.forEach((p, i) => { const s2 = `Page ${i + 1} of ${pages.length}`; p.drawText(s2, { x: W - MR - f.reg.widthOfTextAtSize(s2, 8.5), y: 34, size: 8.5, font: f.reg, color: mute }); p.drawText(`Ref: ${refNo}`, { x: ML, y: 34, size: 8.5, font: f.reg, color: mute }); });
   return doc.save();
 }

@@ -5,7 +5,7 @@ import {
 } from "docx";
 import { COMPANY } from "../company";
 import { fmtDateLong } from "../format";
-import { fillClient, itemAmount, money, totals, type Quote, type QItem } from "../quote";
+import { costSentence, fillClient, itemPrint, money, rateOnlyNote, totals, type Quote, type QItem } from "../quote";
 import { readAsset } from "../pdf/common";
 
 // The quotation as an editable Word file, laid out like the PDF (src/lib/pdf/quotation.ts): letterhead on page 1, faded logo behind every page,
@@ -34,24 +34,28 @@ function list(items: string[], o: { numbered?: boolean; italics?: boolean; size?
 
 const border = { style: BorderStyle.SINGLE, size: 6, color: "000000" };
 const none = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
-const COLS = [36, 180, 80, 62, 105];
+const COLS = [36, 195, 70, 76, 86];   // as the PDF: the description is the widest, what a line includes and excludes prints under it
 
-function cell(texts: string[], c: number, o: { bold?: boolean; fill?: boolean; center?: boolean } = {}) {
+function cell(texts: (string | Paragraph)[], c: number, o: { bold?: boolean; fill?: boolean; center?: boolean } = {}) {
   return new TableCell({
     width: { size: COLS[c] * PT, type: WidthType.DXA },
     shading: o.fill ? { type: ShadingType.CLEAR, color: "auto", fill: BLUEFILL } : undefined,
     margins: { left: 6 * PT, right: 6 * PT, top: 4 * PT, bottom: 4 * PT },
     borders: { top: border, bottom: border, left: border, right: border },
-    children: (texts.length ? texts : [""]).map((t) => para([run(t, { bold: o.bold, size: 9.5 })], { alignment: o.center ? AlignmentType.CENTER : AlignmentType.LEFT, spacing: { line: 250, lineRule: LineRuleType.AT_LEAST } })),
+    children: (texts.length ? texts : [""]).map((t) => (typeof t === "string" ? para([run(t, { bold: o.bold, size: 9.5 })], { alignment: o.center ? AlignmentType.CENTER : AlignmentType.LEFT, spacing: { line: 250, lineRule: LineRuleType.AT_LEAST } }) : t)),
   });
 }
-const row = (cells: string[][], o: { bold?: boolean; fill?: boolean; center?: boolean; header?: boolean } = {}) =>
+const row = (cells: (string | Paragraph)[][], o: { bold?: boolean; fill?: boolean; center?: boolean; header?: boolean } = {}) =>
   new TableRow({ tableHeader: o.header, cantSplit: true, children: cells.map((t, c) => cell(t, c, o)) });
 
-function itemCells(i: QItem, n: number) {
-  const qty = i.lump ? ["01"] : [`${i.qty}${i.unit}`, ...lines(i.note)];
-  const rate = i.lump ? "LUMSUM" : `₹${i.rate}/${i.unit}`;
-  return [[String(n)], [lines(i.desc).join(" ").toUpperCase()], qty, [rate], [money(itemAmount(i))]];
+/** "Includes: a; b; c" in smaller grey type, the lead-in bold (as the PDF) */
+const leadPara = (lead: string, items: string[]) => para([run(`${lead} `, { bold: true, size: 8.5, color: GREY }),
+  run(items.map((x, i) => { const t = x.trim().replace(/[.;]\s*$/, ""); return i > 0 && /^[A-Z](?:[a-z]|\s)/.test(t) ? t[0].toLowerCase() + t.slice(1) : t; }).join("; "), { size: 8.5, color: GREY })],
+  { spacing: { before: 2 * PT, line: 230, lineRule: LineRuleType.AT_LEAST } });
+function itemCells(i: QItem, n: number, fill: (t: string) => string): (string | Paragraph)[][] {
+  const p = itemPrint(i), inc = (i.includes || []).map(fill).filter((x) => x.trim()), exc = (i.excludes || []).map(fill).filter((x) => x.trim());
+  const desc: (string | Paragraph)[] = [lines(i.desc).join(" "), ...(inc.length ? [leadPara("Includes:", inc)] : []), ...(exc.length ? [leadPara("Excludes:", exc)] : [])];
+  return [[String(n)], desc, [p.qty, ...(p.qty === "1 lot" ? [] : lines(i.note))], [p.rate], [p.amount]];
 }
 
 /** Download headers for a Word file; the name may hold ₹ or other non-ASCII, so it goes in filename* too. */
@@ -89,7 +93,8 @@ export async function buildQuotationDocx(q: Quote, refNo: string): Promise<Buffe
     headLine(COMPANY.line1, 6.6, "000000", 1.4), headLine(COMPANY.line2, 6.6, "000000", 1.4), headLine(COMPANY.quoteLine3, 6.6, "000000", 30),
   ] });
   const header = new Header({ children: [para([watermark()])] });
-  const footer = new Footer({ children: [para([new TextRun({ children: [PageNumber.CURRENT], size: 18, color: GREY })], { alignment: AlignmentType.RIGHT })] });
+  // every page: the reference at the left, "Page x of y" at the right (as the PDF)
+  const footer = new Footer({ children: [para([run(`Ref: ${refNo}`, { size: 8.5, color: GREY }), new TextRun({ text: "\t" }), new TextRun({ children: ["Page ", PageNumber.CURRENT, " of ", PageNumber.TOTAL_PAGES], size: 17, color: GREY })], { tabStops: [{ type: TabStopType.RIGHT, position: Math.round(TW * PT) }] })] });
 
   const body: (Paragraph | Table)[] = [];
   const rightTab = { tabStops: [{ type: TabStopType.RIGHT, position: Math.round(TW * PT) }] };
@@ -110,13 +115,14 @@ export async function buildQuotationDocx(q: Quote, refNo: string): Promise<Buffe
 
   // ── Quotation table, notes, terms ──
   body.push(para([run("Quotation", { bold: true, size: 13 })], { alignment: AlignmentType.CENTER, pageBreakBefore: true, ...gap(10, 12) }));
-  const rows = [row([["SL No"], ["Description"], ["Qty"], ["Unit Rate"], ["Amount"]], { bold: true, fill: true, center: true, header: true })];
-  q.items.forEach((it, n) => rows.push(row(itemCells(it, n + 1))));
-  const t = totals(q.items);
+  const rows = [row([["Sl. No."], ["Description"], ["Qty"], ["Rate"], ["Amount"]], { bold: true, fill: true, center: true, header: true })];
+  q.items.forEach((it, n) => rows.push(row(itemCells(it, n + 1, fill))));
+  const t = totals(q.items), fixedOnly = t.rateOnly.length > 0;
   const sum = (label: string, v: number, b = true) => rows.push(row([[], [label], [], [], [money(v)]], { bold: b }));
-  if (q.show_total || q.show_gst) sum("Total", t.total);
-  if (q.show_gst) { sum("GST @ 18%", t.gst, false); sum("Grand Total (incl. GST)", t.grand); }
+  if ((q.show_total || q.show_gst) && t.total > 0) sum(fixedOnly ? "Total (fixed-quantity items)" : "Total", t.total);
+  if (q.show_gst && t.total > 0) { sum("GST @ 18%", t.gst, false); sum(fixedOnly ? "Grand total (fixed-quantity items, incl. GST)" : "Grand Total (incl. GST)", t.grand); }
   body.push(new Table({ rows, layout: TableLayoutType.FIXED, width: { size: Math.round(TW * PT), type: WidthType.DXA }, columnWidths: COLS.map((c) => c * PT) }));
+  if (fixedOnly) body.push(para([run(rateOnlyNote(q, t.rateOnly), { italics: true, size: 9.5 })], gap(10, 0)));
 
   const notes = q.notes.map((n) => fill(n).trim()).filter(Boolean);
   if (notes.length) { body.push(para([run("NOTE :", { italics: true })], { indent: { left: -12 * PT }, keepNext: true, ...gap(20, 4) })); body.push(...list(notes, { italics: true, size: 9.5 })); }
@@ -144,8 +150,12 @@ export async function buildQuotationDocx(q: Quote, refNo: string): Promise<Buffe
 
   // ── Supply lists ──
   const cs = q.client_supply.map((x) => fill(x).trim()).filter(Boolean), os = q.our_supply.map((x) => fill(x).trim()).filter(Boolean);
-  if (cs.length) { body.push(para([run("Client to supply the following free of cost:", { bold: true, size: 11.5 })], { alignment: AlignmentType.CENTER, pageBreakBefore: true, keepNext: true, ...gap(10, 8) })); body.push(...list(cs, { numbered: true })); }
-  if (os.length) { body.push(para([run("Chandrika will provide the following at the Site:", { bold: true, size: 11.5 })], { alignment: AlignmentType.CENTER, pageBreakBefore: !cs.length, keepNext: true, ...gap(cs.length ? 30 : 10, 8) })); body.push(...list(os, { numbered: true })); }
+  const cc = (q.client_cost || []).map((x) => fill(x).trim()).filter(Boolean);   // supplied by the client, at our cost
+  let firstList = true;
+  const head = (t2: string) => { body.push(para([run(t2, { bold: true, size: 11.5 })], { alignment: AlignmentType.CENTER, pageBreakBefore: firstList, keepNext: true, ...gap(firstList ? 10 : 30, 8) })); firstList = false; };
+  if (cs.length) { head("Client's scope"); body.push(...list(cs, { numbered: true })); }
+  if (cc.length) { head("Supplied by the client, at our cost"); body.push(...list(cc, { numbered: true })); body.push(para([run(costSentence(q))], { indent: { left: 4 * PT }, ...gap(2, 0) })); }
+  if (os.length) { head(`${COMPANY.short}'s scope`); body.push(...list(os, { numbered: true })); }
 
   const doc = new Document({
     creator: COMPANY.name, title: `Quotation ${refNo}`, description: q.subject,
