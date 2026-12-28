@@ -50,7 +50,7 @@ export default function InvoiceView({ id }: { id: string }) {
   // measurements behind the bill (2026-12-abstract.sql): per work-order line, what this bill's measurement rows add up to; null before the migration
   const [meas, setMeas] = useState<Record<string, number> | null>(null);
   // reopenings of this invoice (2026-12-invoice-reopen.sql): back to a draft with the same number, to correct it and issue it again as the next revision
-  type Reopen = { id: string; revision: number; reason: string; taxable: number; total: number; reopened_at: string };
+  type Reopen = { id: string; revision: number; reason: string; taxable: number; total: number; reopened_at: string; kept?: string | null };   // kept: that revision can be opened again (2026-12-invoice-revisions.sql)
   const [reopens, setReopens] = useState<Reopen[]>([]);
   const catchUp = useRef<Row[] | null>(null);   // the stored draft is behind its abstract: these rows are saved as soon as the page has loaded
   const [retHist, setRetHist] = useState<RetChange[]>([]); const [retEdit, setRetEdit] = useState<{ pct: string; reason: string } | null>(null);
@@ -68,7 +68,8 @@ export default function InvoiceView({ id }: { id: string }) {
     setClient(c.data as Client | null); setWo(w.data ? ({ ...w.data, payment_days: Number((w.data as any).payment_days) } as WorkOrder) : null); setLastIssued((last.data as any)?.[0]?.invoice_date ?? null);
     const mm = await sb.from("wo_measurements").select("work_order_item_id,qty").eq("invoice_id", id);
     const measured = mm.error ? null : sumMeasured((mm.data || []) as any[]); setMeas(measured);
-    const ro = await sb.from("invoice_reopens").select("id,revision,reason,taxable,total,reopened_at").eq("invoice_id", id).order("reopened_at");   // (absent before the migration: none shown)
+    let ro: { data: unknown } = await sb.from("invoice_reopens").select("id,revision,reason,taxable,total,reopened_at,kept:snapshot->invoice->>id").eq("invoice_id", id).order("reopened_at");
+    if (!ro.data) ro = await sb.from("invoice_reopens").select("id,revision,reason,taxable,total,reopened_at").eq("invoice_id", id).order("reopened_at");   // before the revisions migration: the list without the links (before the reopen migration: none)
     setReopens(((ro.data || []) as any[]).map((x) => ({ ...x, taxable: Number(x.taxable), total: Number(x.total) })));
     const rh = await sb.from("invoice_retention_changes").select("*").eq("invoice_id", id).order("changed_at");   // (absent before the migration: none shown)
     setRetHist(((rh.data || []) as any[]).map((x) => ({ ...x, from_pct: Number(x.from_pct), from_amount: Number(x.from_amount), to_pct: Number(x.to_pct), to_amount: Number(x.to_amount) })));
@@ -191,7 +192,8 @@ export default function InvoiceView({ id }: { id: string }) {
       {err && <p className="warn">{err}</p>}{msg && <p className="text-sm text-green-700">{msg}</p>}
       {inv.status === "cancelled" && <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-700">Cancelled {fmtD(inv.cancelled_at)}: {inv.cancel_reason}. The number {inv.invoice_no} stays in the register.</p>}
       {draft && inv.invoice_no && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-reopened>Reopened for correction. Change the items or the abstract, then <b>Issue invoice</b>: it comes back as <b>revision {inv.revision}</b> under the same number, {inv.invoice_no}. Until then this invoice is not issued.</p>}
-      {reopens.length > 0 && <ul className="text-xs text-slate-600 space-y-0.5" data-reopen-history>{reopens.map((h) => <li key={h.id}>{fmtD(h.reopened_at)}: {h.revision === 0 ? "the invoice as first issued" : `revision ${h.revision}`} (₹{money(h.taxable)} taxable) was reopened · {h.reason}</li>)}</ul>}
+      {reopens.length > 0 && <ul className="text-xs text-slate-600 space-y-0.5" data-reopen-history>{reopens.map((h) => <li key={h.id}>{fmtD(h.reopened_at)}: {h.revision === 0 ? "the invoice as first issued" : `revision ${h.revision}`} (₹{money(h.taxable)} taxable) was reopened · {h.reason}
+        {h.kept && <span className="whitespace-nowrap"> · <a className="underline text-blue-700" href={`/api/invoices/${id}?rev=${h.revision}${seal ? "" : "&seal=0"}`} target="_blank" title="The invoice exactly as that revision was issued">View invoice</a> · <a className="underline text-blue-700" href={`/api/invoices/${id}/abstract?rev=${h.revision}${seal ? "" : "&seal=0"}`} target="_blank" title="The abstract exactly as that revision was issued">abstract</a></span>}</li>)}</ul>}
       {draft && warnings.length > 0 && <ul className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-1">{warnings.map((w) => <li key={w}>⚠ {w}</li>)}</ul>}
 
       <section className="card"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

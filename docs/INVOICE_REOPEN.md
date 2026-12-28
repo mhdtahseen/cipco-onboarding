@@ -16,6 +16,8 @@ An issued invoice is locked. But a running bill is often corrected after it goes
 
 Under the invoice's heading the history lists each reopening: the date, which revision was reopened, its taxable value then, and the reason.
 
+**Earlier revisions are kept whole.** Beside each entry of that history, **View invoice** and **abstract** open the PDF of that revision exactly as it was issued: its own quantities, amounts and measurement rows, marked with its revision. Nothing you change afterwards touches them. They are for your own reference; the client should hold only the latest revision.
+
 ### When it is refused
 
 - **A receipt is recorded** against the invoice. Void it first, or correct the difference in the next bill.
@@ -33,6 +35,7 @@ Retention can be changed on an issued invoice without reopening it (see INVOICE_
 
 ## Engineering
 
+- `supabase/migrations/2026-12-invoice-revisions.sql`: `invoice_reopens.snapshot` (jsonb): at each reopening, the invoice row, its lines and the abstract's measurement rows as issued. `reopen_invoice` is redefined to write it. `invoiceRevision` in `src/lib/abstractServer.ts` reads it; `/api/invoices/[id]?rev=n` and `/api/invoices/[id]/abstract?rev=n` print from it (404 "That revision was not kept" when there is none). The client, work order and project names are read as they are now. The three revisions of the live Bill 1 reopened before this migration were rebuilt by hand on 2026-12-28 and checked against the line quantities recorded at each reopening. Test: `tests/db/invoice-revisions.test.mjs` (10).
 - `supabase/migrations/2026-12-invoice-reopen.sql`
   - `invoices.revision` (0 as first issued).
   - `invoice_reopens`: `invoice_id`, the `revision` that was reopened, `reason`, `taxable`, `total`, `lines` (its billed lines then), `issued_at`, `reopened_by`, `reopened_at`. Read by Admins, written only by the function.
@@ -59,6 +62,6 @@ Retention can be changed on an issued invoice without reopening it (see INVOICE_
 ## Not done
 
 - The revised PDF does not list what changed from the earlier revision; the history is on the invoice screen only.
-- The earlier revisions' PDFs are not stored: keep the copies you sent.
+- A kept revision prints the client's and the work order's details as they are today, not as they were then.
 - The compliance pack is checked again at each issue, as for a first issue.
 - Not tried in the browser yet.
