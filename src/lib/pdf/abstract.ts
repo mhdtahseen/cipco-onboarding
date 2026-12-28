@@ -2,7 +2,7 @@ import { degrees, rgb, type PDFPage, type RGB } from "pdf-lib";
 import { drawStamp, embedFonts, newDoc, wrapPlain } from "./common";
 import { COMPANY } from "../company";
 import { money, qtyText } from "../invoice";
-import { abstractValue, isWeightUnit, unitKg, type AbstractLine, type Measurement } from "../abstract";
+import { abstractValue, isWeightUnit, sectionsOf, unitKg, type AbstractLine, type Measurement } from "../abstract";
 
 // The abstract of a running bill (docs/ABSTRACT.md), laid out as the sample the user approved (2026-12-24): page 1 the abstract of quantities
 // (both parties, the bill's details, one row per billed work-order line with its sheet letter and a status tag), then one measurement sheet per line
@@ -63,7 +63,7 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
   /** one row; every text column wraps onto as many lines as it needs (numbers and tags stay on one line, shrunk to fit), so nothing runs into the next column */
   const row = (cols: Col[], cells: Cell[], _wrapCol: number, onBreak: () => void, opts: { total?: boolean } = {}) => {
     const fontOf = (ce: Cell) => (ce.bold || opts.total ? f.bold : f.reg);
-    const wrapped = cells.map((ce, i) => (cols[i].right || ce.tag || !ce.t ? null : wrapPlain(fontOf(ce), ce.t, 8.2, cols[i].w - 10)));
+    const wrapped = cells.map((ce, i) => (cols[i].right || ce.tag || !ce.t ? null : ce.t.split("\n").flatMap((part) => wrapPlain(fontOf(ce), part, 8.2, cols[i].w - 10))));   // a line break in the text starts a new line
     const h = Math.max(1, ...wrapped.map((w) => (w ? w.length : 1))) * 10.5 + 7;
     if (y - h < BOTTOM) { newPage(); onBreak(); }
     let x = M;
@@ -92,8 +92,13 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
   const sHead = () => { caption("Abstract of quantities, continued"); head(S); }; head(S);
   for (const l of d.lines) {
     const p = splitLine(l.item.description), toDate = l.earlier + l.thisBill, tg = lineTag(l);
+    const secs = sectionsOf(l.rows.filter((m) => m.kind !== "note")), named = secs.length > 0 && secs[0].name !== null;
     row(S, [{ t: p.no }, { t: p.text }, { t: l.item.unit }, { t: l.item.poQty ? q3(l.item.poQty) : "—" }, { t: q3(l.earlier) }, { t: q3(l.thisBill), bold: true }, { t: q3(toDate) }, { t: l.item.poQty ? q3(l.item.poQty - toDate) : "—" },
       { t: money(l.item.rate) }, { t: money(Math.round(l.thisBill * l.item.rate * 100) / 100) }, { t: l.status === "none" ? "—" : q3(l.measured) }, { t: tg.text, tag: tg.kind, lead: l.sheet }], 1, sHead);
+    // a row of its own for each sub-section of the line's sheet: no PO line number, its share of this bill at the line's rate, in grey
+    // (they add up to the line above, which is the one counted in the total)
+    if (named) secs.forEach((g, i) => row(S, [{ t: "" }, { t: `${l.sheet}${i + 1}  ${g.name}`, color: mute }, { t: l.item.unit, color: mute }, { t: "" }, { t: "" }, { t: q3(g.qty), color: mute }, { t: "" }, { t: "" },
+      { t: money(l.item.rate), color: mute }, { t: money(Math.round(g.qty * l.item.rate * 100) / 100), color: mute }, { t: q3(g.qty), color: mute }, { t: `${l.sheet}${i + 1}`, color: mute }], 1, sHead));
   }
   const total = abstractValue(d.lines), same = Math.abs(total - d.invoiceTaxable) < 0.01;
   { // the total row, spanning to the amount column
@@ -125,7 +130,18 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
     if (!rows.length) { txt("No measurements have been entered for this line.", M, y - 4, 9, f.ital, TAG.short.fg); y -= 22; }
     else {
       head(C); let n = 0;
-      for (const m of rows) {
+      const groups = sectionsOf(rows), named = groups[0]?.name !== null;
+      /** a full-width band: a sub-section's heading, or its sub-total with the quantity at the right */
+      const band = (label: string, value: string | null, o: { fill?: boolean } = {}) => {
+        const h = 17; if (y - h < BOTTOM) { newPage(); cHead(); } const lastW = C[C.length - 1].w;
+        if (value === null) page.drawRectangle({ x: M, y: y - h, width: CW, height: h, color: o.fill ? brandSoft : undefined, borderColor: grid, borderWidth: 0.6 });
+        else { page.drawRectangle({ x: M, y: y - h, width: CW - lastW, height: h, borderColor: grid, borderWidth: 0.6 }); page.drawRectangle({ x: M + CW - lastW, y: y - h, width: lastW, height: h, borderColor: grid, borderWidth: 0.6 }); }
+        txt(label, M + 5, y - 11.5, 8.2, f.bold, value === null ? brand : ink); if (value !== null) right(value, M + CW - 5, y - 11.5, 8.2, f.bold); y -= h;
+      };
+      for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi];
+      if (named) { band(`${l.sheet}${gi + 1}   ${g.name}`, null, { fill: true }); n = 0; }   // numbering starts again in each sub-section
+      for (const m of g.rows) {
         const num = m.is_part ? "" : String(++n); const item = `${m.is_part ? "· " : ""}${m.label}${m.kind === "length" ? ` (${d3(m.unit_wt)} kg/m)` : ""}`; const col = m.is_part ? mute : ink;
         const cells: Cell[] = [{ t: num }, { t: item, color: col }, ...(anyRef ? [{ t: m.ref || "", color: col }] : [])];
         if (byWeight) {
@@ -137,6 +153,8 @@ export async function buildAbstract(d: AbstractPdfInput): Promise<Uint8Array> {
           cells.push({ t: m.is_part ? "in the row above" : qtyText(Number(m.qty)), color: col });
         }
         row(C, cells, 1, cHead);
+      }
+      if (named) band(`Sub-total ${l.sheet}${gi + 1}  ·  ${q3(g.qty)} ${l.item.unit}`, byWeight ? kg(g.kg) : qtyText(g.qty));
       }
       // total measured, spanning to the last column
       const h = 19; if (y - h < BOTTOM) { newPage(); cHead(); } const lastW = C[C.length - 1].w;

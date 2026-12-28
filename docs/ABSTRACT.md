@@ -40,7 +40,8 @@ On any row:
 - **A part of the row above**: lists a component (a coil skid of the coil car) without counting its weight twice.
 - **Listed weight left empty**: the equipment is listed now and weighed later. It sits under **Listed, not on this bill yet**, counts nothing, and goes on the bill as soon as its weight is entered (or carries to the next bill).
 - **Keep for later** takes a row off this bill and keeps it for the next; **Bill it now** puts it back.
-- **Add and add another** keeps the kind, the reference and the thickness / kg per metre / diameter for the next row.
+- **Add and add another** keeps the kind, the reference, the sub-section and the thickness / kg per metre / diameter for the next row.
+- **Sub-section** (optional): groups a line's rows on its sheet, each group with its own heading and sub-total, for example line 1.10 Loading split into "Equipment, as per the packing list" and "Piping". The invoice keeps one line for the work-order line (same rate and service code); only the abstract shows the split. Pick a name already used on the line or type a new one. Sub-sections print in the order their first row appears; rows without one on a line that has others print first, under "Other". On page 1 each sub-section has a row of its own under the line, in grey and without a PO line number: its quantity on this bill, its amount at the line's rate, and its sheet label (A1, A2). Only the line's own row counts in the total. A line with no sub-sections prints as before.
 
 **Preview the abstract** opens the PDF of the saved draft.
 
@@ -78,6 +79,7 @@ A draft prints DRAFT, a cancelled bill CANCELLED.
   - `invoice_take_measurements(p_invoice)`: Admin, draft only; puts on the draft the unbilled, not-held rows that count: not weight rows without a weight, not lines whose unbilled rows add up to nothing.
   - Trigger `invoice_release_measurements`: a cancelled invoice sets its rows back to not billed. A deleted draft does the same through the foreign key.
   - `invoices.abstract_reason`: why a bill was issued with quantities that differ from its measurements.
+- `supabase/migrations/2026-12-abstract-sections.sql`: `wo_measurements.section` (text, empty = none; a blank name is refused). Locked on an issued bill with the rest of the row. `sectionsOf` in `src/lib/abstract.ts` groups the rows; the PDF prints a heading band and a sub-total band per sub-section; the editor groups the rows on screen and offers the line's names. Tests: `tests/payroll/abstract-sections.test.ts` (7), `tests/db/abstract-sections.test.mjs` (6).
   - Admin only (row-level security), like the rest of invoicing.
 - `src/lib/abstract.ts`: kinds, `calcRow` (the same sums as the database, for the form), `measuredTotal`, `lineStatus`, `abstractLines`, `abstractValue`.
 - `src/lib/abstractServer.ts`: gathers an invoice's abstract. `src/lib/pdf/abstract.ts`: the PDF (`splitLine`, `lineTag`).

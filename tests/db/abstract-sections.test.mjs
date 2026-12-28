@@ -1,0 +1,26 @@
+// Sub-sections on an abstract's sheet (2026-12-abstract-sections.sql): a row can be filed under a named sub-section; a blank name is refused;
+// on an issued bill the sub-section is locked like the rest of the row.
+import { setup } from "./lib.mjs";
+const ADM = "00000000-0000-0000-0000-000000000001", C = "'00000000-0000-0000-0000-0000000000c1'", WO = "'00000000-0000-0000-0000-0000000000a1'", MT = "'00000000-0000-0000-0000-0000000000b1'";
+const t = await setup(`create table projects (id uuid primary key, name text); create table ref_counters (kind text, year int, last int, primary key (kind, year));`);
+const { db, ok, err, one, as } = t;
+await t.run("2026-10-invoicing"); await t.run("2026-12-abstract"); await t.run("2026-12-abstract-sections");
+await as("admin", ADM);
+await db.exec(`insert into clients (id, name, state_code) values (${C}, 'Client', '24');
+insert into work_orders (id, client_id, wo_no, title) values (${WO}, ${C}, 'PO1', 'Line');
+insert into work_order_items (id, work_order_id, sort, description, unit, qty, rate) values (${MT}, ${WO}, 1, 'Loading', 'MT', 360, 900);`);
+const add = (label, kg, section) => one(`insert into wo_measurements (work_order_id, work_order_item_id, kind, label, unit_wt, section) values (${WO}, ${MT}, 'weight', '${label}', ${kg}, ${section === null ? "null" : `'${section}'`}) returning *`);
+let r = await add("Uncoiler", 12830, "Equipment, as per the packing list");
+ok(r.section === "Equipment, as per the packing list" && Number(r.qty) === 12.83, "a row is filed under a sub-section, and still counts its weight");
+r = await add("Fire hydrant pipe", 22165.81, "Piping");
+ok(r.section === "Piping", "a second sub-section on the same line");
+r = await add("Plate 20 mm", 2000, null);
+ok(r.section === null, "a row may have none");
+ok(/section_len/.test(await err(`insert into wo_measurements (work_order_id, work_order_item_id, kind, label, unit_wt, section) values (${WO}, ${MT}, 'weight', 'x', 1, '   ')`)), "a blank name is refused");
+const B1 = (await one(`insert into invoices (work_order_id, client_id, bill_no, invoice_date, total) values (${WO}, ${C}, 1, '2026-12-24', 100) returning id`)).id;
+await db.exec(`insert into invoice_items (invoice_id, work_order_item_id, description, rate, qty, cum_qty, amount) values ('${B1}', ${MT}, 'Loading', 900, 1, 1, 900)`);
+await one(`select invoice_take_measurements('${B1}') n`);
+ok(!(await err(`update wo_measurements set section = 'Equipment' where label = 'Uncoiler'`)), "on a draft the sub-section can be changed");
+await one(`select issue_invoice('${B1}') n`);
+ok(/issued invoice/.test(await err(`update wo_measurements set section = 'Other' where label = 'Uncoiler'`)), "on an issued bill it is locked with the row");
+t.done();

@@ -6,6 +6,7 @@ export type Measurement = {
   id: string; work_order_id: string; work_order_item_id: string; invoice_id: string | null; sort: number; kind: MKind; label: string; ref: string | null;
   l_mm: number | null; b_mm: number | null; t_mm: number | null; nos: number; unit_wt: number | null; dia_in: number | null; length_m: number | null;
   pct: number; is_part: boolean; hold: boolean; measured_on: string | null; weight_kg: number | null; qty: number; created_at?: string;
+  section?: string | null;   // the sub-section of the line's sheet it is listed under (2026-12-abstract-sections.sql); empty = none
 };
 export const KINDS: { key: MKind; label: string; hint: string }[] = [
   { key: "plate", label: "Plate", hint: "Nos × length × breadth × thickness (mm), steel at 7.85 g/cm³" },
@@ -49,6 +50,17 @@ export function unitKg(m: Measurement): number | null {
   return null;
 }
 /** The measured total of a line, to the 3 decimals an invoice quantity carries */
+/** A line's rows grouped by sub-section, in the order each sub-section first appears (by the rows' order). With no sub-sections at all: one group with no name.
+ *  Rows without a sub-section on a line that has others are grouped first, under "Other". kg / qty: what the group counts (parts and notes count nothing). */
+export type Section = { name: string | null; rows: Measurement[]; kg: number; qty: number };
+export function sectionsOf(rows: Measurement[]): Section[] {
+  const name = (m: Measurement) => (m.section || "").trim();
+  const sorted = [...rows].sort((a, b) => a.sort - b.sort);
+  if (!sorted.some((m) => name(m))) return [{ name: null, rows: sorted, kg: r(sorted.reduce((s, m) => s + (m.is_part ? 0 : Number(m.weight_kg || 0)), 0), 2), qty: measuredTotal(sorted) }];
+  const order: string[] = []; sorted.forEach((m) => { const n = name(m) || "Other"; if (!order.includes(n)) order.push(n); });
+  if (order.includes("Other") && sorted.some((m) => !name(m))) { order.splice(order.indexOf("Other"), 1); order.unshift("Other"); }
+  return order.map((n) => { const rs = sorted.filter((m) => (name(m) || "Other") === n); return { name: n, rows: rs, kg: r(rs.reduce((s, m) => s + (m.is_part ? 0 : Number(m.weight_kg || 0)), 0), 2), qty: measuredTotal(rs) }; });
+}
 export const measuredTotal = (rows: Measurement[]) => r(rows.reduce((s, m) => s + Number(m.qty || 0), 0), 3);
 /** Rows listed but not yet measurable: equipment without a weight */
 export const pendingRows = (rows: Measurement[]) => rows.filter((m) => m.kind === "weight" && !m.is_part && !(Number(m.unit_wt) > 0));
