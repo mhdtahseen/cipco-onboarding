@@ -8,7 +8,7 @@ export type ItemKind = "generated" | "upload" | "fixed";
 export type ItemDef = { key: ItemKey; no: number; label: string; kind: ItemKind; help: string };
 
 export const ITEMS: ItemDef[] = [
-  { key: "undertaking", no: 1, label: "HR Undertaking", kind: "upload", help: "The signed undertaking. If the client has its own format, upload it; otherwise print the filled-in copy, sign and seal it, and upload the signed copy. With nothing uploaded, the pack carries the filled-in copy, unsigned." },
+  { key: "undertaking", no: 1, label: "HR Undertaking", kind: "upload", help: "The signed undertaking, one per bill covering all its salary months, in the client's format (JSL's). Print the filled-in copy, sign and seal it, and upload the signed copy. With nothing uploaded, the pack carries the filled-in copy, unsigned." },
   { key: "form4", no: 2, label: "Employees Register (Form IV)", kind: "generated", help: "Everyone who worked on the project in these months, including those who left." },
   { key: "form1", no: 3, label: "Wages Register (Form I)", kind: "generated", help: "From the approved payroll of each month." },
   { key: "payment_proof", no: 4, label: "Payment Proof", kind: "upload", help: "The bank statement or transfer confirmation of each month's salaries. Uploaded once for a month and used by every bill of the project that covers it." },
@@ -67,6 +67,7 @@ export type Facts = {
   pfProof: string[];                          // months with a PF payment that has its proof attached (counts as the challan)
   esiDue?: string[];                          // months in which someone on the payroll is covered by ESI (docs/ESI.md)
   esiProof?: string[];                        // months with an ESI payment that has a paper attached (Payroll → Statutory)
+  lateSalary?: string[];                      // months whose salaries were not all paid by the 7th of the next month (the client's undertaking certifies it)
   pfRegistered: boolean;
   na: Record<string, string>;                 // marked not applicable by hand: item -> reason
   people: number;                             // on the Employees Register
@@ -85,7 +86,11 @@ export function itemStates(x: Facts): ItemState[] {
     if (!x.months.length && k !== "undertaking") return { key: k, state: "na", note: "No salary month in this bill" };
     if (na && CAN_NA.includes(k)) return { key: k, state: "na", note: na };
     switch (k) {
-      case "undertaking": return has("undertaking", null) ? { key: k, state: "ready", note: "Signed copy added" } : { key: k, state: "missing", note: "Add the signed undertaking" };
+      case "undertaking": { if (has("undertaking", null)) return { key: k, state: "ready", note: "Signed copy added" };
+        // what the client's undertaking certifies and the records do not show yet: say so before it is signed
+        const late = (x.lateSalary || []).filter((m) => x.months.includes(m)), esiOpen = x.months.filter((m) => (x.esiDue || []).includes(m) && !(x.esiProof || []).includes(m));
+        const warn = [...(late.length ? [`salaries not all paid by the 7th for ${late.map(monthShort).join(", ")}`] : []), ...(esiOpen.length ? [`ESI not yet recorded as paid for ${esiOpen.map(monthShort).join(", ")}`] : [])];
+        return { key: k, state: "missing", note: `Add the signed undertaking${warn.length ? `. Before signing: ${warn.join("; ")}` : ""}` }; }
       case "form4": return x.people ? { key: k, state: "ready", note: `${x.people} ${x.people === 1 ? "person" : "people"}${x.noClientCode?.length ? `; no client employee code yet: ${x.noClientCode.join(", ")} (blank on the registers)` : ""}` } : { key: k, state: "missing", note: "Nobody worked on the project in these months" };
       case "form1": case "payslips": case "recoveries": return payroll ? { key: k, state: "missing", note: payroll } : { key: k, state: "ready", note: "" };
       case "attendance": return { key: k, state: "ready", note: "" };

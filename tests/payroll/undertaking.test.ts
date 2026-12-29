@@ -1,8 +1,10 @@
-// The HR undertaking filled in from a bill's records (src/lib/pdf/compliance.ts: undertakingSpec, undertakingPdf): it states what the records show,
-// month by month, and never more: an unpaid wage, an unremitted contribution or an unapproved payroll is said as such.
+// The HR undertaking in the client's format (JSL's, src/lib/pdf/compliance.ts: undertakingSpec, undertakingDraft): one per bill naming all its salary months, the client's
+// wording word for word, each enclosure marked "Not applicable" where it does not apply that month; and the pack's warning, before
+// signing, when the records do not yet show what it certifies (salaries paid by the 7th, ESI paid).
 // Run with `npx tsx tests/payroll/undertaking.test.ts`, or `npm test`. Set UNDERTAKING_OUT=<file.pdf> to also write the PDF.
 import { writeFileSync } from "node:fs";
-import { buildPart, undertakingPdf, undertakingSpec } from "../../src/lib/pdf/compliance";
+import { PDFDocument } from "pdf-lib";
+import { buildPart, monthView, undertakingPdf, undertakingSpec } from "../../src/lib/pdf/compliance";
 import { factsOf, type PackData, type PLine } from "../../src/lib/complianceServer";
 import { itemStates } from "../../src/lib/compliance";
 
@@ -23,39 +25,41 @@ const base = (o: Partial<PackData> = {}): PackData => ({
   statutory: [{ id: "s1", kind: "pt", pay_month: "2026-10-01", amount: 400, paid_on: "2026-11-20", challan_no: "PT123", proof_path: null, files: [] }],
   files: [], pfRegistered: false, onRolls: 12, ptCompanyMonths: [], ...o });
 
-const text = (x: PackData, ref = {}) => { const u = undertakingSpec(x, ref); return [u.intro, ...u.points].join("\n"); };
+const daily = (id: string, emp: string, m: string, wage: number): PLine => ({ ...line(id, emp, m, wage), kind: "daily", pt: 0, items: [{ kind: "earning", label: "Daily wages", amount: wage }], snapshot: { name: emp, rate: 600 } } as unknown as PLine);
 
-{ const u = undertakingSpec(base(), { woNo: "PO-1", woDate: "2026-09-01", work: "Erection work" }); const t = [u.intro, ...u.points].join("\n");
-  ok(u.meta.some(([k, v]) => k === "Work order" && v.includes("PO-1") && v.includes("01-09-2026")), "the work order and its date are named");
-  ok(u.meta.some(([k, v]) => k === "Bill" && v.includes("ABC/26-27/002")) && u.meta.some(([k, v]) => k === "To" && v === "The HR Department, Plant Site"), "the bill is named, and it is addressed to the client as the project names it");
-  ok(u.meta.some(([k, v]) => k === "Client" && v === "Plant Site") && u.meta.some(([k, v]) => k === "Establishment" && v === "Client Steels Ltd, Kutch"), "client: the project's name; establishment: the client company's legal name at the project's place");
-  ok(/2 workmen were deployed/.test(t) && /above 18 years/.test(t), "two people, all adults: the age line is printed");
-  ok(/October 2026: net wages of Rs\. 35,000\.00 were payable to 2 workmen, and Rs\. 35,000\.00 has been paid in full\./.test(t), "October: net payable and paid in full");
-  ok(/not covered under the Employees' Provident Funds/.test(t) && /12 on our rolls in November 2026/.test(t), "PF exempt: the exemption is stated with the head count");
-  ok(/ESI: no contribution was deducted/.test(t), "no ESI deducted: said so");
-  ok(/October 2026: Rs\. 400\.00 remitted on 20-11-2026, challan PT123\./.test(t) && /November 2026: not yet remitted\./.test(t), "PT: October's challan is quoted, November is stated as not yet remitted");
-  ok(/No workman left/.test(t), "nobody left"); }
+{ const x = base(); const u = undertakingSpec(x);
+  ok(u.title === "Undertaking by contractor" && u.to[0] === "Client Steels Ltd, Kutch", "addressed to the client's establishment");
+  ok(u.body.startsWith("This is to certify that as per the agreement with you, we have already made the payment of salary on or before 7th to all our employees deputed at your site during the months of October 2026 and November 2026.") && u.body.includes("We shall wholly liable and responsible") && u.body.endsWith("We will comply with act related to Protection against Human Rights."), "one undertaking for the bill: the client's wording, naming both months");
+  ok(u.enclosuresIntro.endsWith("during the months of October 2026 and November 2026.") && u.enclosures.length === 12, "twelve enclosures, as in the client's list");
+  ok(u.enclosures[0] === "Attendance Register for the months of October 2026 and November 2026", "the registers name both months");
+  ok(u.enclosures[2].endsWith(": Not applicable (not covered under the EPF Act)") && u.enclosures[3].endsWith(": Not applicable (not covered under the EPF Act)"), "PF exempt: PF challan and ECR not applicable");
+  ok(u.enclosures[4].endsWith(": Not applicable") && u.enclosures[5].endsWith(": Not applicable"), "nobody covered by ESI in either month: ESI challan and contribution history not applicable");
+  ok(!u.enclosures[9].includes("Not applicable") && !u.enclosures[9].includes("only"), "PT deducted in both months: the PT receipt is enclosed");
+  ok(["Labour Welfare Fund Receipt: Not applicable", "ER I (Employment Exchange): Not applicable", "The Payment of Leave Encashment and proof: Not applicable"].every((t) => u.enclosures.includes(t)) && u.enclosures[10].includes("no bonus paid"), "Labour Welfare Fund, ER-I and leave encashment not applicable; no bonus paid");
+  ok(u.place === "Pune" && u.date === "25-12-2026", "place and the bill's date"); }
 
-{ const x = base(); x.payments = x.payments.filter((p) => p.line_id !== "l4"); x.lines[3].held = true; const t = text(x);
-  ok(/November 2026: net wages of Rs\. 35,000\.00 were payable to 2 workmen, and Rs\. 20,000\.00 has been paid\. Not yet paid: Bhim Singh Rs\. 15,000\.00 \(on hold\)\./.test(t), "an unpaid wage is stated, with the name, and never 'paid in full'"); }
+{ const one = undertakingSpec(monthView(base(), "2026-11-01"));
+  ok(one.body.includes("during the month of November 2026.") && one.enclosures[0] === "Attendance Register for the month of November 2026", "a one-month bill reads exactly as the client wrote it"); }
 
-{ const x = base(); x.runs[1].status = "draft"; x.lines = x.lines.filter((l) => l.pay_month !== "2026-11-01"); ok(/November 2026: the payroll is not approved yet\./.test(text(x)), "an unapproved month is stated as such"); }
+{ // ESI due in November only, PT in October only
+  const x = base({ lines: [line("l1", "a", "2026-10-01", 20000), daily("d1", "w", "2026-11-01", 14400)], payments: [] });
+  const u = undertakingSpec(x);
+  ok(u.enclosures[4].endsWith(" (November 2026 only)") && u.enclosures[9].endsWith(" (October 2026 only)"), "an enclosure that applies in one month only names that month"); }
 
-{ const x = base({ pfRegistered: true }); x.lines.forEach((l) => (l.pf_emp = 1800)); x.statutory.push({ id: "s2", kind: "pf", pay_month: "2026-10-01", amount: 7200, paid_on: "2026-11-14", challan_no: "TRRN9", proof_path: null, files: [] }); const t = text(x);
-  ok(/Provident fund contributions[^\n]*October 2026: Rs\. 7,200\.00 remitted on 14-11-2026, challan TRRN9\. November 2026: not yet remitted\./.test(t), "PF registered: the challan is quoted and the missing month is stated"); }
+{ const x = base({ pfRegistered: true, lines: [daily("d1", "w", "2026-11-01", 14400)], payments: [{ line_id: "d1", amount: 14400, mode: "bank", paid_on: "2026-12-05", reference: "U" }], months: ["2026-11-01"] });
+  const u = undertakingSpec(x);
+  ok(!u.enclosures[2].includes("Not applicable") && !u.enclosures[4].includes("Not applicable") && u.enclosures[9].endsWith(": Not applicable"), "PF registered and a worker covered by ESI: those enclosed; no PT that month: not applicable"); }
 
-{ const x = base(); x.people.push(person("c", "No Dob", null)); ok(!/above 18 years/.test(text(x)), "a missing date of birth: the age line is left out");
-  const y = base(); y.people.push(person("d", "Young One", "2010-01-01")); ok(!/above 18 years/.test(text(y)), "someone under 18 on the register: the age line is left out"); }
-
-{ const x = base(); const e = x.people[1]; x.leavers = [{ employee: e, lastDay: "2026-11-10", reason: "Resigned", exitId: "x", settlement: null, fnf: null, notices: [] }]; ok(/1 workman left in these months\. The full and final settlement of Bhim Singh is not yet recorded as paid\./.test(text(x)), "a leaver whose settlement is not paid is stated");
-  x.leavers[0].fnf = { amount: 5000, mode: "bank", paid_on: "2026-11-12", reference: "F1", proof_path: "p" } as any; ok(/The full and final settlement of Bhim Singh has been paid\./.test(text(x)), "a paid settlement is stated"); }
-
-{ const x = base({ months: ["2026-11-01"], windowFrom: "2026-11-01" }); x.lines.forEach((l) => (l.pt = 0)); x.statutory = []; const t = text(x);
-  ok(/salary month of November 2026/.test(t) && /Professional tax: none was due/.test(t), "one month, no PT due"); }
+// the warning before signing
+{ const x = base({ lines: [daily("d1", "w", "2026-10-01", 10000)], payments: [{ line_id: "d1", amount: 10000, mode: "bank", paid_on: "2026-11-09", reference: "U" }], months: ["2026-10-01"] });
+  const st = itemStates(factsOf(x)).find((s) => s.key === "undertaking")!;
+  ok(st.state === "missing" && /paid by the 7th for Oct 2026/.test(st.note) && /ESI not yet recorded as paid for Oct 2026/.test(st.note), "salary paid on the 9th and ESI not paid: both said before signing"); }
+{ const x = base(); const st = itemStates(factsOf(x)).find((s) => s.key === "undertaking")!;
+  ok(st.note === "Add the signed undertaking", "paid by the 7th and no ESI due: no warning"); }
 
 (async () => {
-  const pdf = await undertakingPdf(base(), { woNo: "PO-1", woDate: "2026-09-01", work: "Erection work" });
-  ok(pdf.length > 2000 && Buffer.from(pdf.slice(0, 5)).toString() === "%PDF-", "the PDF is built");
+  const pdf = await undertakingPdf(base());
+  ok((await PDFDocument.load(pdf)).getPageCount() === 1, "one undertaking for the bill: a single page for two months");
   if (process.env.UNDERTAKING_OUT) writeFileSync(process.env.UNDERTAKING_OUT, pdf);
   // the signed notes of the pack (here: no bonus) are drawn on the same letterhead
   const x = base(); const note = await buildPart(x, itemStates(factsOf(x)), "bonus", { seal: false, read: async () => null, photos: async () => ({}) });

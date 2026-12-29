@@ -1,7 +1,7 @@
 import { PDFDocument, rgb, type PDFPage } from "pdf-lib";
 import { MODE_LABEL, appendFnfProof } from "./fnf";
 import { COMPANY, companyPan } from "../company";
-import { ITEM, ITEMS, PF_PARTS, monthEndOf, monthLabel, monthShort, periodLabel, type ItemKey, type ItemState } from "../compliance";
+import { ITEM, ITEMS, PF_PARTS, monthEndOf, monthLabel, monthOf, monthShort, periodLabel, type ItemKey, type ItemState } from "../compliance";
 import { SKILL_CODE } from "../fields";
 import { fmtDateDMY, todayISO } from "../format";
 import { issuedLetterPdf } from "../letterPdf";
@@ -9,6 +9,7 @@ import type { Leaver, PackData, PLine } from "../complianceServer";
 import { appendFile, fileKind } from "./attach";
 import { drawStamp, embedFonts, newDoc, wrapPlain, type Fonts } from "./common";
 import { buildPayslips } from "./payslip";
+import { esiOfLine } from "../payroll";
 import { H as PH, ML, TOP_P1, W as PW, Writer } from "./letters";
 
 // The compliance pack's documents, in the client's formats: Employees Register (Form IV), Wages Register (Form I), attendance and recoveries registers,
@@ -269,68 +270,54 @@ export const bonusNote = (doc: PDFDocument, f: Fonts, x: PackData, seal: boolean
   "Where bonus becomes payable under the Payment of Bonus Act, 1965, it is paid once a year, and the payment proof and Forms C and D will be provided with the bill that follows it."], seal);
 export const naNote = (doc: PDFDocument, f: Fonts, x: PackData, item: ItemKey, reason: string, seal: boolean) => note(doc, f, x, `${ITEM[item].label}: not applicable`, [reason], seal);
 
-// ---------- 1. HR Undertaking: a copy filled in from the records, to print, sign and upload ----------
-// The client's own format, where it has one, is uploaded as before. This is the contractor's declaration for the pack's salary months, and every figure in it
-// is read from the same records as the registers that follow, so it cannot say more than they show: an unpaid wage or an unremitted contribution is stated as such.
+// ---------- 1. HR Undertaking, in the client's format (JSL's, given by their HR on 29 Dec 2026): one per bill, covering all its salary months ----------
+// The wording is the client's, word for word (the user's decision: their text unchanged). The app fills in who it is to, the month, and against each enclosure
+// "Not applicable" where it does not apply that month. A signed copy uploaded for item 1 replaces it. Labour Welfare Fund, ER-I and leave encashment are
+// not applicable (the user's decision, 29 Dec 2026).
 export type UndertakingRef = { woNo?: string | null; woDate?: string | null; work?: string | null };
-export function undertakingSpec(x: PackData, ref: UndertakingRef = {}) {
-  const h = heads(x); const rs = (v: number) => `Rs. ${amt(v)}`; const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
-  const approved = new Set(x.runs.filter((r) => r.status === "approved").map((r) => r.pay_month));
-  const bill = `${x.invoice.invoice_no ? `Invoice ${x.invoice.invoice_no}` : `Running bill ${x.invoice.bill_no} (draft)`} dated ${d(x.invoice.invoice_date)}`;
-  const meta: [string, string][] = [["To", `The HR Department, ${h.owner}`], ["Client", h.owner], ["Establishment", h.establishment],
-    ...(ref.woNo ? [["Work order", `${ref.woNo}${ref.woDate ? ` dated ${d(ref.woDate)}` : ""}${ref.work ? `, ${ref.work}` : ""}`] as [string, string]] : []), ["Bill", bill], ["Salary months", periodLabel(x.months)]];
-  const points: string[] = [];
-  // 1. the people
-  const start = x.windowFrom ?? x.invoice.invoice_date; const adult = x.people.length > 0 && x.people.every((e) => !!e.dob && String(e.dob) <= `${Number(start.slice(0, 4)) - 18}${start.slice(4)}`);
-  points.push(`${x.people.length} ${x.people.length === 1 ? "workman was" : "workmen were"} deployed by us at this establishment in these months, as listed in the Employees Register (Form IV) enclosed.${adult ? " Each of them is above 18 years of age." : ""}`);
-  // 2. wages, month by month
-  const wages = x.months.map((m) => {
-    if (!approved.has(m)) return `${monthLabel(m)}: the payroll is not approved yet.`;
-    const ls = x.lines.filter((l) => l.pay_month === m); const net = ls.reduce((t, l) => t + n2(l.net), 0); let paid = 0; const owed: string[] = [];
-    ls.forEach((l) => { const p = x.payments.filter((q) => q.line_id === l.id).reduce((t, q) => t + q.amount, 0); paid += p; const left = n2(l.net) - p; if (left > 0.5) owed.push(`${l.snapshot?.name ?? "one workman"} ${rs(left)}${l.held ? " (on hold)" : ""}`); });
-    return `${monthLabel(m)}: net wages of ${rs(net)} were payable to ${ls.length} ${ls.length === 1 ? "workman" : "workmen"}, and ${rs(paid)} has been paid${owed.length ? `. Not yet paid: ${owed.join("; ")}.` : " in full."}`;
-  });
-  points.push(`Wages for these months have been paid directly to the workmen as follows. ${wages.join(" ")} The Wages Register (Form I), the salary slips and the proof of payment are enclosed.`);
-  points.push("The wages paid are not less than the minimum rates of wages notified for each workman's category, and no deduction has been made from wages other than the statutory deductions and the recovery of advances shown in the registers enclosed.");
-  // 3. provident fund  4. ESI  5. professional tax: what was due each month and what is recorded as remitted
-  const remitted = (kind: string, m: string) => x.statutory.filter((s) => s.kind === kind && s.pay_month === m);
-  const stat = (kind: string, due: (m: string) => boolean) => x.months.filter(due).map((m) => { const ps = remitted(kind, m);
-    return ps.length ? `${monthLabel(m)}: ${ps.map((s) => `${rs(s.amount)} remitted on ${d(s.paid_on)}${s.challan_no ? `, challan ${s.challan_no}` : ""}`).join("; ")}.` : `${monthLabel(m)}: not yet remitted.`; });
-  if (!x.pfRegistered) points.push(`Provident fund: we are not covered under the Employees' Provident Funds and Miscellaneous Provisions Act, 1952, as we employ fewer than 20 persons${x.onRolls ? ` (${x.onRolls} on our rolls in ${monthLabel(x.months[x.months.length - 1] ?? x.invoice.invoice_date)})` : ""}. No contribution is therefore deducted or remitted. We will register and remit from the month the Act applies to us.`);
-  else { const pf = stat("pf", (m) => x.lines.some((l) => l.pay_month === m && l.pf_emp > 0) || remitted("pf", m).length > 0);
-    points.push(pf.length ? `Provident fund contributions (employee and employer) for these months: ${pf.join(" ")} The challan, ECR and payment receipt are enclosed.` : "Provident fund: no contribution was deducted from any workman in these months."); }
-  { const esi = stat("esi", (m) => x.lines.some((l) => l.pay_month === m && l.esi_emp > 0) || remitted("esi", m).length > 0);
-    points.push(esi.length ? `ESI contributions for these months: ${esi.join(" ")}` : "ESI: no contribution was deducted from any workman in these months."); }
-  { const pt = stat("pt", (m) => x.lines.some((l) => l.pay_month === m && l.pt > 0) || x.ptCompanyMonths.includes(m) || remitted("pt", m).length > 0);
-    points.push(pt.length ? `Professional tax for these months: ${pt.join(" ")} The challans and receipts are enclosed.` : "Professional tax: none was due for these months."); }
-  // 6. bonus  7. those who left
-  points.push("No statutory bonus was paid in these months. Bonus payable under the Payment of Bonus Act, 1965 is paid once a year, and its proof and registers will be given with the bill that follows it.");
-  if (!x.leavers.length) points.push("No workman left our service at this establishment in these months.");
-  else { const paid = x.leavers.filter((l) => l.fnf), open = x.leavers.filter((l) => !l.fnf);
-    points.push(`${x.leavers.length} ${x.leavers.length === 1 ? "workman" : "workmen"} left in these months.${paid.length ? ` The full and final settlement of ${list(paid.map((l) => l.employee.full_name))} has been paid.` : ""}${open.length ? ` The full and final settlement of ${list(open.map((l) => l.employee.full_name))} is not yet recorded as paid.` : ""} The details and the settlement letters are enclosed.`); }
-  points.push("The registers and documents enclosed with this bill are true copies of the records we maintain for this establishment.");
-  return { title: "UNDERTAKING", meta, intro: `We, ${h.employer}, the contractor for the above work, declare the following in respect of the workmen deployed by us at the above establishment for the salary ${x.months.length === 1 ? "month" : "months"} of ${periodLabel(x.months)}.`, points };
+const UNDERTAKING_BODY = (months: string) => `This is to certify that as per the agreement with you, we have already made the payment of salary on or before 7th to all our employees deputed at your site during the ${months}. We also certify that we have deposited the PF contribution and ESI contribution in respect of all eligible employees. We also assure you that we have been complying with all the provisions of related laws including Labour Enactments applicable on us. We shall wholly liable and responsible for any discrepancy and/or violation of any Law including Labour Enactments. Further, it is indemnified that we have not engage any child labor, below age of 18 years, whatsoever. We have paid Minimum wages to our employees. We will comply with act related to Protection against Human Rights.`;
+/** The undertaking for the bill (the user's decision, 29 Dec 2026: one per bill, not one per month): JSL's wording, with "the month of …" naming every salary
+ *  month of the bill ("the months of October 2026 and November 2026"; for one month exactly as JSL wrote it), and each enclosure marked "Not applicable" when
+ *  it applies in none of those months, or "(October 2026 only)" when it applies in some of them. */
+export function undertakingSpec(x: PackData) {
+  const months = x.months.length ? x.months : [monthOf(x.invoice.invoice_date)]; const h = heads(x);
+  const and = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+  const phrase = `${months.length === 1 ? "month" : "months"} of ${and(months.map(monthLabel))}`;
+  const NA = ": Not applicable";
+  // an enclosure that applies month by month: nothing when it applies in every month, "Not applicable" in none, else the months it applies to
+  const by = (applies: (v: PackData) => boolean) => { const yes = months.filter((m) => applies(x.months.length ? monthView(x, m) : x)); return yes.length === months.length ? "" : !yes.length ? NA : ` (${and(yes.map(monthLabel))} only)`; };
+  const pf = x.pfRegistered ? "" : `${NA} (not covered under the EPF Act)`;
+  const esi = by((v) => v.lines.some((l) => esiOfLine(l as unknown as import("../payroll").StatLine).covered));
+  const pt = by((v) => v.lines.some((l) => l.pt > 0) || v.ptCompanyMonths.includes(v.months[0] ?? ""));
+  return {
+    title: "Undertaking by contractor", month: and(months.map(monthLabel)), to: [h.establishment],
+    body: UNDERTAKING_BODY(phrase),
+    enclosuresIntro: `For your record and kind perusal, we are enclosing herewith following documents (self-attested photocopy) related to our employees deputed at your site during the ${phrase}.`,
+    enclosures: [`Attendance Register for the ${phrase}`, `Salary Register for the ${phrase}`, `PF Challan for the ${phrase}${pf}`, `ECR File for the ${phrase}${pf}`,
+      `(IF Applicable)ESI challan for the ${phrase}${esi}`, `(IF Applicable) Contribution History for the ${phrase}${esi}`, "List of employees deputed in your establishment along with their PF and ESIC Nos.",
+      `Labour Welfare Fund Receipt${NA}`, `ER I (Employment Exchange)${NA}`, `Professional Tax Receipt${pt}`, `The Payment of Bonus and receipt${NA} (no bonus paid)`, `The Payment of Leave Encashment and proof${NA}`],
+    place: COMPANY.city || "Pune", date: d(x.invoice.invoice_date),
+  };
 }
-/** The undertaking as pages, on the company's letterhead like every letter: the date, who it is to, the numbered declarations, and room to sign and seal. It is never stamped: it is signed by hand. */
-export async function undertakingDraft(doc: PDFDocument, f: Fonts, x: PackData, ref: UndertakingRef = {}, inPack = false) {
-  const first = doc.getPageCount(); const u = undertakingSpec(x, ref); const w = new Writer(doc, f); await w.start(); w.y = TOP_P1 + 4;
-  const dateLine = `Date: ${d(todayISO())}`; w.page.drawText(dateLine, { x: PW - 66 - f.reg.widthOfTextAtSize(dateLine, 10), y: PH - w.y, size: 10, font: f.reg, color: INK }); w.y += 22;
-  for (const [k, v] of u.meta) { await w.ensure(16); w.text(`${k}:`, ML, 10, f.bold); for (const l of wrapPlain(f.reg, v, 10, PW - 2 * 66 - 92)) { w.text(l, ML + 92, 10, f.reg); w.y += 14.6; } }
-  w.y += 10; await w.ensure(30); w.center(u.title, 13, f.bold); w.y += 22;
-  await w.para(u.intro, { gap: 8 });
-  for (let i = 0; i < u.points.length; i++) {
-    await w.ensure(i === u.points.length - 1 ? 40 + 150 : 34);   // the last declaration travels with the place to sign: a page with only a signature on it proves nothing
-    w.page.drawText(`${i + 1}.`, { x: ML, y: PH - (w.y + 14.6), size: 10, font: f.bold, color: INK });
-    await w.para(u.points[i], { x: ML + 22, width: PW - 2 * 66 - 22, gap: 6 });
-  }
-  await w.ensure(150); w.y += 18;
-  w.text(`For ${COMPANY.name}`, ML, 10, f.bold); w.y += 70;
+/** The bill's undertaking on the company's letterhead. Never stamped: it is signed by hand. */
+async function undertakingPage(doc: PDFDocument, f: Fonts, x: PackData, inPack: boolean) {
+  const first = doc.getPageCount(); const u = undertakingSpec(x); const w = new Writer(doc, f); await w.start(); w.y = TOP_P1 + 2;
+  w.center(u.title, 13, f.bold); w.y += 24;
+  w.text("To:", ML, 10, f.reg); w.y += 14.6; for (const l of u.to) { w.text(l, ML, 10, f.bold); w.y += 14.6; }
+  w.y += 8; w.text("Dear Sir,", ML, 10, f.reg); w.y += 6;
+  await w.para(u.body, { gap: 8, lh: 14.2 });
+  await w.para(u.enclosuresIntro, { gap: 4, lh: 14.2 });
+  for (let i = 0; i < u.enclosures.length; i++) { const ls = wrapPlain(f.reg, `${i + 1}. ${u.enclosures[i]}`, 9.8, PW - 2 * 66 - 12); for (let k = 0; k < ls.length; k++) { await w.ensure(14); w.y += 13.6; w.text(ls[k], ML + (k ? 14 : 0), 9.8, f.reg); } }   // two months can make a line wrap
+  await w.ensure(120); w.y += 22; w.text("Thanks & Regards,", ML, 10, f.reg); w.y += 18;
+  w.text(`For ${COMPANY.name}`, ML, 10, f.bold); w.y += 52;
   w.page.drawLine({ start: { x: ML, y: PH - w.y + 12 }, end: { x: ML + 190, y: PH - w.y + 12 }, thickness: 0.6, color: RULE });
-  w.text(COMPANY.signatoryLabel, ML, 9.5, f.reg, MUTE); w.page.drawText("Signature and seal", { x: ML + 210, y: PH - w.y, size: 9, font: f.ital, color: MUTE }); w.y += 20;
-  w.text("Name:", ML, 9.5, f.reg, MUTE); w.text("Place:", ML + 250, 9.5, f.reg, MUTE); w.text("Date:", ML + 370, 9.5, f.reg, MUTE);
-  // inside the pack, while no signed copy or client format is uploaded: a small note at the foot that this copy is unsigned, so it is not sent by mistake
-  if (inPack) doc.getPages().slice(first).forEach((p) => { const t = "Unsigned copy: to be signed and sealed. A signed copy, or the client's own format, uploaded for item 1 replaces this page."; p.drawText(t, { x: (PW - f.ital.widthOfTextAtSize(t, 7.5)) / 2, y: 22, size: 7.5, font: f.ital, color: MUTE }); });
+  w.text(COMPANY.signatoryLabel, ML, 9.5, f.reg, MUTE); w.page.drawText("Signature and seal", { x: ML + 210, y: PH - w.y, size: 9, font: f.ital, color: MUTE }); w.y += 18;
+  w.text(`Place: ${u.place}`, ML, 10, f.reg); w.y += 15; w.text(`Date: ${u.date}`, ML, 10, f.reg);
+  // inside the pack, while no signed copy is uploaded: a small note at the foot that this copy is unsigned, so it is not sent by mistake
+  if (inPack) doc.getPages().slice(first).forEach((p) => { const t = "Unsigned copy: to be signed and sealed. A signed copy uploaded for item 1 replaces this page."; p.drawText(t, { x: (PW - f.ital.widthOfTextAtSize(t, 7.5)) / 2, y: 22, size: 7.5, font: f.ital, color: MUTE }); });
 }
+/** The bill's undertaking: one, covering all its salary months */
+export async function undertakingDraft(doc: PDFDocument, f: Fonts, x: PackData, _ref: UndertakingRef = {}, inPack = false) { await undertakingPage(doc, f, x, inPack); }
 
 // ---------- the cover: what is in the pack ----------
 export async function cover(doc: PDFDocument, f: Fonts, x: PackData, states: ItemState[]) {
@@ -351,7 +338,6 @@ export const fileLabel = (item: string, month: string | null) => `${item === "un
 
 export async function undertakingPdf(x: PackData, ref: UndertakingRef = {}): Promise<Uint8Array> {
   const doc = await newDoc(); const f = await embedFonts(doc); await undertakingDraft(doc, f, x, ref);
-  const pages = doc.getPages(); if (pages.length > 1) pages.forEach((p, i) => { const t = `Page ${i + 1} of ${pages.length}`; p.drawText(t, { x: (PW - f.reg.widthOfTextAtSize(t, 8.5)) / 2, y: 34, size: 8.5, font: f.reg, color: MUTE }); });
   return doc.save();
 }
 
