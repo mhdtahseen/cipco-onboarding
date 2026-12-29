@@ -355,6 +355,17 @@ export async function undertakingPdf(x: PackData, ref: UndertakingRef = {}): Pro
   return doc.save();
 }
 
+/** The pack's data for one salary month (user's decision, 29 Dec 2026: every register monthly, not combined): that month's payroll lines, attendance and
+ *  payments, the people on them (in the register's order), the exits up to the month's end, and the leavers and statutory payments of that month. */
+export function monthView(x: PackData, m: string): PackData {
+  const end = monthEndOf(m); const lines = x.lines.filter((l) => l.pay_month === m); const lineIds = new Set(lines.map((l) => l.id));
+  const attendance = x.attendance.filter((a) => a.work_date >= m && a.work_date <= end);
+  const ids = new Set([...lines.map((l) => l.employee_id), ...attendance.map((a) => a.employee_id)]);
+  return { ...x, months: [m], windowFrom: m, windowTo: end, runs: x.runs.filter((r) => r.pay_month === m), lines, attendance, people: x.people.filter((e) => ids.has(e.id)),
+    exitOf: Object.fromEntries(Object.entries(x.exitOf).filter(([, v]) => v.lastDay <= end)), leavers: x.leavers.filter((l) => l.lastDay >= m && l.lastDay <= end),
+    payments: x.payments.filter((p) => lineIds.has(p.line_id)), statutory: x.statutory.filter((z) => z.pay_month === m), files: x.files.filter((z) => !z.month || z.month === m) };
+}
+
 /** One item as its own PDF, or the whole pack (cover first, then 1 to 12) */
 // the papers of a remittance recorded in Payroll → Statutory, in the order the client reads them: challan, ECR, receipt
 const PAPER: Record<string, string> = { challan: "challan", ecr: "ECR", receipt: "payment receipt", other: "proof of payment" };
@@ -362,31 +373,37 @@ const byPaper = <T extends { kind: string }>(fs: T[]) => [...fs].sort((a, b) => 
 export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>>; undertaking?: UndertakingRef; esi?: () => Promise<import("../esiStatement").EsiInput | null>; pt?: () => Promise<import("../ptStatement").PtInput | null> }): Promise<Uint8Array> {
   const doc = await newDoc(); const f = await embedFonts(doc);
   const st = (k: ItemKey) => states.find((s) => s.key === k)!;
+  // every register and statement is made month by month: one set of pages per salary month, each with its own heading and people
+  const perMonth = async (fn: (v: PackData) => Promise<void>) => { if (!x.months.length) { await fn(x); return; } for (const m of x.months) await fn(monthView(x, m)); };
+  const ofMonth = <T extends { months: { month: string }[] }>(input: T, v: PackData): T => ({ ...input, months: input.months.filter((mm) => `${mm.month}-01` === v.months[0]) });
   const add = async (k: ItemKey) => {
     const s = st(k), na = x.pack.na?.[k];
     if (na && s.state === "na" && k !== "pf" && k !== "pt") { await naNote(doc, f, x, k, na, o.seal); return; }
     switch (k) {
       case "undertaking": if (!(await filesOf(doc, f, x, ["undertaking"], o.read, fileLabel))) await undertakingDraft(doc, f, x, o.undertaking ?? {}, true); return;   // an uploaded file (the client's own format, or the signed copy) comes first; with none, the filled-in copy to sign
-      case "form4": await form4(doc, f, x, await o.photos()); return;
-      case "form1": await form1(doc, f, x); return;
-      case "payment_proof": await salarySummary(doc, f, x); await paymentsTable(doc, f, x); await filesOf(doc, f, x, ["payment_proof"], o.read, fileLabel); return;
+      case "form4": { const ph = await o.photos(); await perMonth((v) => form4(doc, f, v, ph)); return; }
+      case "form1": await perMonth((v) => form1(doc, f, v)); return;
+      case "payment_proof": await perMonth(async (v) => { await salarySummary(doc, f, v); await paymentsTable(doc, f, v); await filesOf(doc, f, v, ["payment_proof"], o.read, fileLabel); }); return;
       case "payslips": { const slips = x.months.flatMap((m) => x.lines.filter((l) => l.pay_month === m).map((l) => { const own = l.snapshot?.emp_no || x.people.find((e) => e.id === l.employee_id)?.emp_no || null;   // the employee code as on Form I (the client's code where the client numbers our people); a slip approved before the person was numbered takes today's number
         return { projectName: x.project.name, payMonth: m, line: { ...l, snapshot: { ...(l.snapshot || {}), emp_no: codeOf(x, { id: l.employee_id, emp_no: own }) || own } } }; })); if (!slips.length) { (await import("./attach")).notePage(doc, f, ITEM[k].label, "No approved payroll for these months."); return; } const src = await PDFDocument.load(await buildPayslips(slips)); (await doc.copyPages(src, src.getPageIndices())).forEach((p) => doc.addPage(p)); return; }
-      case "recoveries": await recoveriesTable(doc, f, x); return;
-      case "attendance": await attendanceTable(doc, f, x); return;
+      case "recoveries": await perMonth((v) => recoveriesTable(doc, f, v)); return;
+      case "attendance": await perMonth((v) => attendanceTable(doc, f, v)); return;
       case "pf": if (!x.pfRegistered) { await pfNote(doc, f, x, o.seal); return; } if (na) { await naNote(doc, f, x, k, na, o.seal); return; }
-        for (const sp of x.statutory.filter((z) => z.kind === "pf")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `PF ${PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
-        await filesOf(doc, f, x, ["pf_challan", "pf_ecr", "pf_receipt"], o.read, fileLabel); return;
+        await perMonth(async (v) => { for (const sp of v.statutory.filter((z) => z.kind === "pf")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `PF ${PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
+          await filesOf(doc, f, v, ["pf_challan", "pf_ecr", "pf_receipt"], o.read, fileLabel); }); return;
       case "pt": if (na) { await naNote(doc, f, x, k, na, o.seal); return; } if (s.state === "na") { await naNote(doc, f, x, k, s.note, o.seal); return; }
-        { const st = o.pt ? await o.pt() : null; if (st && st.months.some((m) => m.rows.length)) await (await import("./ptStatement")).ptPages(doc, f, st); }   // the PT statement for these months, then the challans
-        for (const sp of x.statutory.filter((z) => z.kind === "pt")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `Professional tax ${PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
-        await filesOf(doc, f, x, ["pt"], o.read, fileLabel); return;
+        { const all = o.pt ? await o.pt() : null; const { ptPages } = await import("./ptStatement");
+          await perMonth(async (v) => { const one = all ? ofMonth(all, v) : null; if (one && one.months.some((m) => m.rows.length)) await ptPages(doc, f, one);   // the month's PT statement, then its challans
+            for (const sp of v.statutory.filter((z) => z.kind === "pt")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `Professional tax ${PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
+            await filesOf(doc, f, v, ["pt"], o.read, fileLabel); }); }
+        return;
       case "esi": if (na) { await naNote(doc, f, x, k, na, o.seal); return; } if (s.state === "na") { await naNote(doc, f, x, k, s.note, o.seal); return; }
-        { const es = o.esi ? await o.esi() : null; if (es && es.months.some((m) => m.rows.length)) await (await import("./esiStatement")).esiPages(doc, f, es, o.seal); }   // the ESI statement for these months, then the challans
-        for (const sp of x.statutory.filter((z) => z.kind === "esi")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `ESI ${fl.kind === "ecr" ? "contribution statement" : PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
+        { const all = o.esi ? await o.esi() : null; const { esiPages } = await import("./esiStatement");
+          await perMonth(async (v) => { const one = all ? ofMonth(all, v) : null; if (one && one.months.some((m) => m.rows.length)) await esiPages(doc, f, one, o.seal);   // the month's ESI statement, then its challan, statement and receipt
+            for (const sp of v.statutory.filter((z) => z.kind === "esi")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `ESI ${fl.kind === "ecr" ? "contribution statement" : PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path)); }); }
         return;
       case "bonus": case "bonus_register": await bonusNote(doc, f, x, o.seal); return;
-      case "left": await leftTable(doc, f, x); await settlementLetters(doc, f, x, o.seal, o.read); return;
+      case "left": await perMonth(async (v) => { await leftTable(doc, f, v); await settlementLetters(doc, f, v, o.seal, o.read); }); return;
     }
   };
   if (part === "pack") { await cover(doc, f, x, states); for (const i of ITEMS) { if (i.key === "bonus_register") continue; await add(i.key); } }   // one bonus note covers both bonus items (11 and 13)

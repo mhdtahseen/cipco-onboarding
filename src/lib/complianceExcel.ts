@@ -1,7 +1,8 @@
 import ExcelJS from "exceljs";
 import { periodLabel } from "./compliance";
 import type { PackData } from "./complianceServer";
-import { form1Spec, form4Spec, heads } from "./pdf/compliance";
+import { form1Spec, form4Spec, heads, monthView } from "./pdf/compliance";
+import { monthShort } from "./compliance";
 
 // Form IV (Employees Register) and Form I (Wages Register) as Excel, for a client that wants to fill or check them in a spreadsheet. Same columns as the PDFs.
 type Spec = { cols: { h: string; w: number }[]; rows: (string | { photo: Uint8Array | null })[][] };
@@ -18,9 +19,11 @@ function sheet(wb: ExcelJS.Workbook, name: string, title: string, rule: string, 
   spec.cols.forEach((c, i) => { ws.getColumn(i + 1).width = Math.max(8, Math.round(c.w * 3.2)); });
   ws.views = [{ state: "frozen", ySplit: hr.number + 1 }];
 }
+/** Form IV and Form I as Excel: one sheet per salary month for each (every register is monthly, 29 Dec 2026) */
 export async function registersExcel(x: PackData, which: "form4" | "form1" | "both"): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook(); const h = heads(x); const p = periodLabel(x.months);
-  if (which !== "form1") sheet(wb, "Form IV", "FORM IV", "(see rule 42(3))", `EMPLOYEE REGISTER · ${p}`, [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner], ["Name Of Employer", h.employer], ["Pan/Tan Of Employer", h.pan]], form4Spec(x));
-  if (which !== "form4") sheet(wb, "Form I", "FORM-I", "(See Rule 17 and 42(1), (2) and (3))", `Register of Wages, Overtime, Fine, Deduction for Damage and Loss · ${p}`, [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner]], form1Spec(x));
+  const wb = new ExcelJS.Workbook(); const h = heads(x);
+  const views = x.months.length ? x.months.map((m) => monthView(x, m)) : [x];
+  if (which !== "form1") for (const v of views) sheet(wb, `Form IV ${v.months[0] ? monthShort(v.months[0]) : ""}`.trim().slice(0, 31), "FORM IV", "(see rule 42(3))", `EMPLOYEE REGISTER · ${periodLabel(v.months)}`, [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner], ["Name Of Employer", h.employer], ["Pan/Tan Of Employer", h.pan]], form4Spec(v));
+  if (which !== "form4") for (const v of views) sheet(wb, `Form I ${v.months[0] ? monthShort(v.months[0]) : ""}`.trim().slice(0, 31), "FORM-I", "(See Rule 17 and 42(1), (2) and (3))", `Register of Wages, Overtime, Fine, Deduction for Damage and Loss · ${periodLabel(v.months)}`, [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner]], form1Spec(v));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
