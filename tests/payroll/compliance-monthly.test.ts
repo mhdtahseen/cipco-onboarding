@@ -24,7 +24,9 @@ const x: PackData = {
   people: [person("a", "Asha", "2026-10-01"), person("b", "Bhim", "2026-10-01"), person("c", "Chand", "2026-11-03")],
   attendance: [{ employee_id: "a", work_date: "2026-10-05", status: "present" }, { employee_id: "b", work_date: "2026-10-06", status: "present" }, { employee_id: "a", work_date: "2026-11-05", status: "present" }, { employee_id: "c", work_date: "2026-11-06", status: "present" }],
   leavers: [{ employee: person("b", "Bhim", "2026-10-01"), lastDay: "2026-10-25", reason: "Resigned", exitId: "x", settlement: null, fnf: null, notices: [] }], exitOf: { b: { lastDay: "2026-10-25", reason: "Resigned" } },
-  advances: [], recoveries: [],
+  // as on the live payroll: advances given and recovered in November only
+  advances: [{ id: "v1", employee_id: "a", amount: 7000, given_on: "2026-11-09", instalment: 7000, note: "" }, { id: "v2", employee_id: "c", amount: 1000, given_on: "2026-11-15", instalment: 1000, note: "" }],
+  recoveries: [{ advance_id: "v1", amount: 7000, pay_month: "2026-11-01" }, { advance_id: "v2", amount: 1000, pay_month: "2026-11-01" }],
   payments: [{ line_id: "l1", amount: 10000, mode: "bank", paid_on: "2026-11-07", reference: "U1" }, { line_id: "l2", amount: 8000, mode: "bank", paid_on: "2026-11-07", reference: "U2" }, { line_id: "l3", amount: 12000, mode: "bank", paid_on: "2026-12-07", reference: "U3" }, { line_id: "l4", amount: 9000, mode: "bank", paid_on: "2026-12-07", reference: "U4" }],
   statutory: [{ id: "s1", kind: "pt", pay_month: "2026-10-01", amount: 200, paid_on: "2026-10-31", challan_no: "PT1", proof_path: null, files: [] }],
   files: [{ id: "f1", item: "payment_proof", month: "2026-10-01", path: "p1", name: "oct.pdf", created_at: "" }, { id: "f2", item: "undertaking", month: null, path: "u", name: "u.pdf", created_at: "" }],
@@ -36,17 +38,24 @@ ok(oct.months.join() === "2026-10-01" && oct.windowTo === "2026-10-31" && nov.wi
 ok(oct.people.map((e) => e.full_name).join() === "Asha,Bhim" && nov.people.map((e) => e.full_name).join() === "Asha,Chand", "October lists Asha and Bhim; November Asha and Chand");
 ok(oct.lines.length === 2 && nov.lines.length === 2 && oct.payments.length === 2 && nov.payments.every((p) => ["l3", "l4"].includes(p.line_id)), "each month has its own payroll lines and payments");
 ok(oct.leavers.length === 1 && nov.leavers.length === 0 && !!oct.exitOf.b && !!nov.exitOf.b, "Bhim leaves in October's left-workmen list, not November's; his exit stays on the register after it");
+ok(oct.advances.length === 0 && oct.recoveries.length === 0 && nov.advances.length === 2 && nov.recoveries.length === 2, "advances given in November are not on October's loans register; they are on November's");
 ok(oct.statutory.length === 1 && nov.statutory.length === 0 && oct.files.some((f) => f.item === "payment_proof") && !nov.files.some((f) => f.item === "payment_proof") && nov.files.some((f) => f.item === "undertaking"), "statutory payments and monthly files go with their month; the undertaking (no month) stays");
 
 (async () => {
   const states = itemStates(factsOf(x)); const opts = { seal: false, read: async () => null, photos: async () => ({}) };
   const pages = async (part: Parameters<typeof buildPart>[2], data = x) => (await PDFDocument.load(await buildPart(data, states, part, opts))).getPageCount();
   const one = { ...x, months: ["2026-11-01"], pack: { ...x.pack, from_month: "2026-11-01" } };
-  for (const part of ["form4", "form1", "recoveries", "left", "attendance"] as const) {
+  for (const part of ["form4", "form1", "left", "attendance"] as const) {
     const two = await pages(part), single = await pages(part, monthView(one, "2026-11-01"));
     ok(two >= 2 * single && single >= 1, `${part}: one set of pages per month (${two} pages for two months, ${single} for one)`);
   }
+  // the loans register is the exception (29 Dec 2026): one page for the bill, a heading per month, a table or a Nil line
+  ok(await pages("recoveries") === 1, "loans register: both months on one page (October a Nil line, November its table)");
   ok(await pages("payment_proof") >= 4, "salary payments: each month's summary and payments table, then that month's bank proof");
+  { const octRec = await buildPart(oct, itemStates(factsOf(oct)), "recoveries", opts), novRec = await buildPart(nov, itemStates(factsOf(nov)), "recoveries", opts);
+    const text = async (b: Uint8Array) => Buffer.from(b).toString("latin1");
+    ok((await text(octRec)).length > 0 && (await PDFDocument.load(octRec)).getPageCount() === 1 && (await PDFDocument.load(novRec)).getPageCount() === 1, "each month's loans register is built on its own page"); }
+  if (process.env.REC_OUT) (await import("node:fs")).writeFileSync(process.env.REC_OUT, await buildPart(x, states, "recoveries", opts));
   if (process.env.MONTHLY_OUT) (await import("node:fs")).writeFileSync(process.env.MONTHLY_OUT, await buildPart(x, states, "form1", opts));
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await registersExcel(x, "both")) as unknown as ArrayBuffer);
   ok(wb.worksheets.map((w) => w.name).join("|") === "Form IV Oct 2026|Form IV Nov 2026|Form I Oct 2026|Form I Nov 2026", "the Excel has a Form IV and a Form I sheet for each month");

@@ -30,7 +30,9 @@ export const heads = (x: PackData) => ({
 
 export type Col = { h: string; w: number; align?: "left" | "right" | "center" };
 export type Cell = string | { photo: Uint8Array | null };
-export type Table = { size: [number, number]; title: string; sub?: string; rule?: string; meta: [string, string][]; cols: Col[]; rows: Cell[][]; numbers?: boolean; font?: number; minRowH?: number; empty?: string; foot?: string };
+export type Table = { size: [number, number]; title: string; sub?: string; rule?: string; meta: [string, string][]; cols: Col[]; rows: Cell[][]; numbers?: boolean; font?: number; minRowH?: number; empty?: string; foot?: string;
+  /** go on from this point of a page already started (only the column heads are drawn there); a new page, with the full title block, if there is no room */
+  at?: { page: PDFPage; y: number } };
 
 /** A register: title block, column heads (repeated on every page), a row of column numbers, then the rows; rows that do not fit go to the next page. */
 export async function table(doc: PDFDocument, f: Fonts, t: Table): Promise<{ page: PDFPage; y: number }> {
@@ -56,7 +58,12 @@ export async function table(doc: PDFDocument, f: Fonts, t: Table): Promise<{ pag
     if (t.numbers !== false) { t.cols.forEach((_, i) => { page.drawRectangle({ x: xs[i], y: y - 11, width: ws[i], height: 11, borderColor: RULE, borderWidth: 0.5 }); const s = String(i + 1), sw = f.bold.widthOfTextAtSize(s, 6.5); text(page, s, xs[i] + (ws[i] - sw) / 2, y - 8, 6.5, f.bold); }); y -= 11; }
     text(page, `${COMPANY.name} · ${t.title}${t.sub ? ` · ${t.sub}` : ""} · page ${pageNo}`, M, 12, 6.5, f.reg, MUTE);
   };
-  start();
+  const heads = () => {   // the column heads (and their numbers) at y on the current page
+    t.cols.forEach((c, i) => { page.drawRectangle({ x: xs[i], y: y - headH, width: ws[i], height: headH, color: HEAD, borderColor: RULE, borderWidth: 0.5 }); const pad = (headH - headLines[i].length * (hs + 1.4)) / 2; headLines[i].forEach((l, j) => { const lw = f.bold.widthOfTextAtSize(l, hs); text(page, l, xs[i] + (ws[i] - lw) / 2, y - pad - (j + 1) * (hs + 1.4) + 2, hs, f.bold); }); });
+    y -= headH;
+    if (t.numbers !== false) { t.cols.forEach((_, i) => { page.drawRectangle({ x: xs[i], y: y - 11, width: ws[i], height: 11, borderColor: RULE, borderWidth: 0.5 }); const s2 = String(i + 1), sw = f.bold.widthOfTextAtSize(s2, 6.5); text(page, s2, xs[i] + (ws[i] - sw) / 2, y - 8, 6.5, f.bold); }); y -= 11; }
+  };
+  if (t.at && t.at.y - (headH + 11 + 30) > M + 10) { page = t.at.page; y = t.at.y; pageNo = 1; heads(); } else start();
   if (!t.rows.length) { text(page, t.empty ?? "Nil", M + 6, y - 16, 9, f.ital, MUTE); y -= 24; }
   for (const r of t.rows) {
     const cells = r.map((c, i) => (typeof c === "string" ? fit(c, i) : { ls: [] as string[], size: fs }));
@@ -192,18 +199,38 @@ export async function paymentsTable(doc: PDFDocument, f: Fonts, x: PackData) {
 }
 
 // ---------- 6. Loans / recoveries ----------
-export async function recoveriesTable(doc: PDFDocument, f: Fonts, x: PackData) {
-  const h = heads(x); const nameOf = Object.fromEntries(x.people.map((e) => [e.id, e])); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
+/** One month's loans register rows (pass the month's view): the advances given in the month or still owed at its start, with what was recovered */
+export function recoveriesRows(x: PackData): Cell[][] {
+  const nameOf = Object.fromEntries(x.people.map((e) => [e.id, e])); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
   const first = x.months[0] ?? "";
-  const rows: Cell[][] = x.advances.map((a) => {
+  return x.advances.map((a) => {
     const recs = x.recoveries.filter((r) => r.advance_id === a.id); const before = recs.filter((r) => r.pay_month < first).reduce((s, r) => s + r.amount, 0);
     const during = x.months.map((m) => ({ m, v: recs.filter((r) => r.pay_month === m).reduce((s, r) => s + r.amount, 0) })).filter((r) => r.v);
     const inP = during.reduce((s, r) => s + r.v, 0); return { a, before, during, inP, bal: Math.max(0, a.amount - before - inP) };
   }).filter((r) => r.a.given_on >= first || r.a.amount - r.before > 0.005)
-    .map((r) => { const e = nameOf[r.a.employee_id]; return [String(srOf[r.a.employee_id] ?? ""), e?.full_name ?? "", e?.designation ?? "", d(r.a.given_on), r.a.note || "Salary advance", amt(r.a.amount), amt(r.a.instalment), amt(r.before), r.during.map((x2) => `${monthShort(x2.m)}: ${amt(x2.v)}`).join("\n") || "—", amt(r.before + r.inP), amt(r.bal)]; });
-  await table(doc, f, { size: A4L, title: "REGISTER OF LOANS / ADVANCES AND RECOVERIES", sub: periodLabel(x.months), meta: [["Establishment", h.establishment], ["Employer", h.employer]], font: 7.2,
-    cols: [{ h: "Sr. No. in Employee Register", w: 3, align: "center" }, { h: "Name", w: 8 }, { h: "Designation", w: 5 }, { h: "Date of advance", w: 4 }, { h: "Purpose", w: 6 }, { h: "Amount", w: 4, align: "right" }, { h: "Monthly instalment", w: 4, align: "right" }, { h: `Recovered before ${first ? monthShort(first) : ""}`, w: 4.4, align: "right" }, { h: "Recovered in these months", w: 6.5 }, { h: "Total recovered", w: 4, align: "right" }, { h: "Balance", w: 4, align: "right" }],
-    rows, empty: "Nil: no loan or advance outstanding or given in these months." });
+    .map((r) => { const e = nameOf[r.a.employee_id]; return [String(srOf[r.a.employee_id] ?? ""), e?.full_name ?? "", e?.designation ?? "", d(r.a.given_on), r.a.note || "Salary advance", amt(r.a.amount), amt(r.a.instalment), amt(r.before), (x.months.length === 1 ? r.during.map((x2) => amt(x2.v)) : r.during.map((x2) => `${monthShort(x2.m)}: ${amt(x2.v)}`)).join("\n") || "—", amt(r.before + r.inP), amt(r.bal)]; });
+}
+const LOAN_COLS = (first: string, oneMonth: boolean): Col[] => [{ h: "Sr. No. in Employee Register", w: 3, align: "center" }, { h: "Name", w: 8 }, { h: "Designation", w: 5 }, { h: "Date of advance", w: 4 }, { h: "Purpose", w: 6 }, { h: "Amount", w: 4, align: "right" }, { h: "Monthly instalment", w: 4, align: "right" }, { h: `Recovered before ${first ? monthShort(first) : ""}`, w: 4.4, align: "right" }, { h: oneMonth ? "Recovered in the month" : "Recovered in these months", w: 6.5 }, { h: "Total recovered", w: 4, align: "right" }, { h: "Balance", w: 4, align: "right" }];
+/** The loans / advances register (the user's decision, 29 Dec 2026): one page for the bill, not a page per month. Under the title, each salary month has its own
+ *  heading, then its table, or one line "Nil" when nothing was given, owed or recovered that month; a long month runs onto the next page. */
+export async function recoveriesTable(doc: PDFDocument, f: Fonts, x: PackData) {
+  const h = heads(x); const months = x.months.length ? x.months : [];
+  const base = { size: A4L, title: "REGISTER OF LOANS / ADVANCES AND RECOVERIES", meta: [["Establishment", h.establishment], ["Employer", h.employer]] as [string, string][], font: 7.2 };
+  if (months.length <= 1) { await table(doc, f, { ...base, sub: periodLabel(x.months), cols: LOAN_COLS(x.months[0] ?? "", true), rows: recoveriesRows(x), empty: "Nil: no loan or advance outstanding or given in the month." }); return; }
+  // the title block once, as the register's tables draw it
+  const [W, H] = A4L, M = 24; let page = doc.addPage(A4L), y = H - M;
+  const txt = (s2: string, xx: number, yy: number, size: number, font = f.reg, color = INK) => page.drawText(s2, { x: xx, y: yy, size, font, color });
+  const tw = f.bold.widthOfTextAtSize(base.title, 13); txt(base.title, (W - tw) / 2, y - 10, 13, f.bold); y -= 14;
+  const sub = periodLabel(x.months); const sw = f.bold.widthOfTextAtSize(sub, 9.5); txt(sub, (W - sw) / 2, y - 10, 9.5, f.bold); y -= 21;
+  let xx = M; base.meta.forEach(([k, v]) => { const s2 = `${k}: `; txt(s2, xx, y - 8, 8, f.bold); const kw = f.bold.widthOfTextAtSize(s2, 8); txt(v || "—", xx + kw, y - 8, 8); xx += kw + f.reg.widthOfTextAtSize(v || "—", 8) + 28; });
+  y -= 22; txt(`${COMPANY.name} · ${base.title} · ${sub} · page 1`, M, 12, 6.5, f.reg, MUTE);
+  for (const m of months) {
+    const v = monthView(x, m); const rows = recoveriesRows(v);
+    if (y < M + 70) { page = doc.addPage(A4L); y = H - M; }
+    txt(monthLabel(m), M, y - 10, 10, f.bold); y -= 16;
+    if (!rows.length) { txt("Nil: no loan or advance outstanding or given in the month.", M + 6, y - 9, 9, f.ital, MUTE); y -= 26; continue; }
+    const end = await table(doc, f, { ...base, sub: monthLabel(m), cols: LOAN_COLS(m, true), rows, at: { page, y } }); page = end.page; y = end.y - 18;
+  }
 }
 
 // ---------- 7. Attendance register (a page set per month) ----------
@@ -349,7 +376,9 @@ export function monthView(x: PackData, m: string): PackData {
   const ids = new Set([...lines.map((l) => l.employee_id), ...attendance.map((a) => a.employee_id)]);
   return { ...x, months: [m], windowFrom: m, windowTo: end, runs: x.runs.filter((r) => r.pay_month === m), lines, attendance, people: x.people.filter((e) => ids.has(e.id)),
     exitOf: Object.fromEntries(Object.entries(x.exitOf).filter(([, v]) => v.lastDay <= end)), leavers: x.leavers.filter((l) => l.lastDay >= m && l.lastDay <= end),
-    payments: x.payments.filter((p) => lineIds.has(p.line_id)), statutory: x.statutory.filter((z) => z.pay_month === m), files: x.files.filter((z) => !z.month || z.month === m) };
+    payments: x.payments.filter((p) => lineIds.has(p.line_id)), statutory: x.statutory.filter((z) => z.pay_month === m), files: x.files.filter((z) => !z.month || z.month === m),
+    // advances given by the month's end, and what was recovered up to and in the month: a later advance or recovery is not on this month's register (found 29 Dec 2026)
+    advances: x.advances.filter((a) => a.given_on <= end), recoveries: x.recoveries.filter((r) => !!r.pay_month && r.pay_month <= m) };
 }
 
 /** One item as its own PDF, or the whole pack (cover first, then 1 to 12) */
@@ -372,7 +401,7 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
       case "payment_proof": await perMonth(async (v) => { await salarySummary(doc, f, v); await paymentsTable(doc, f, v); await filesOf(doc, f, v, ["payment_proof"], o.read, fileLabel); }); return;
       case "payslips": { const slips = x.months.flatMap((m) => x.lines.filter((l) => l.pay_month === m).map((l) => { const own = l.snapshot?.emp_no || x.people.find((e) => e.id === l.employee_id)?.emp_no || null;   // the employee code as on Form I (the client's code where the client numbers our people); a slip approved before the person was numbered takes today's number
         return { projectName: x.project.name, payMonth: m, line: { ...l, snapshot: { ...(l.snapshot || {}), emp_no: codeOf(x, { id: l.employee_id, emp_no: own }) || own } } }; })); if (!slips.length) { (await import("./attach")).notePage(doc, f, ITEM[k].label, "No approved payroll for these months."); return; } const src = await PDFDocument.load(await buildPayslips(slips)); (await doc.copyPages(src, src.getPageIndices())).forEach((p) => doc.addPage(p)); return; }
-      case "recoveries": await perMonth((v) => recoveriesTable(doc, f, v)); return;
+      case "recoveries": await recoveriesTable(doc, f, x); return;   // one page for the bill, a heading per month (29 Dec 2026)
       case "attendance": await perMonth((v) => attendanceTable(doc, f, v)); return;
       case "pf": if (!x.pfRegistered) { await pfNote(doc, f, x, o.seal); return; } if (na) { await naNote(doc, f, x, k, na, o.seal); return; }
         await perMonth(async (v) => { for (const sp of v.statutory.filter((z) => z.kind === "pf")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `PF ${PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
