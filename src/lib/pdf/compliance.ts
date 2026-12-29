@@ -359,7 +359,7 @@ export async function undertakingPdf(x: PackData, ref: UndertakingRef = {}): Pro
 // the papers of a remittance recorded in Payroll → Statutory, in the order the client reads them: challan, ECR, receipt
 const PAPER: Record<string, string> = { challan: "challan", ecr: "ECR", receipt: "payment receipt", other: "proof of payment" };
 const byPaper = <T extends { kind: string }>(fs: T[]) => [...fs].sort((a, b) => ["challan", "ecr", "receipt", "other"].indexOf(a.kind) - ["challan", "ecr", "receipt", "other"].indexOf(b.kind));
-export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>>; undertaking?: UndertakingRef; pt?: () => Promise<import("../ptStatement").PtInput | null> }): Promise<Uint8Array> {
+export async function buildPart(x: PackData, states: ItemState[], part: ItemKey | "pack", o: { seal: boolean; read: (path: string) => Promise<Uint8Array | null>; photos: () => Promise<Record<string, Uint8Array | null>>; undertaking?: UndertakingRef; esi?: () => Promise<import("../esiStatement").EsiInput | null>; pt?: () => Promise<import("../ptStatement").PtInput | null> }): Promise<Uint8Array> {
   const doc = await newDoc(); const f = await embedFonts(doc);
   const st = (k: ItemKey) => states.find((s) => s.key === k)!;
   const add = async (k: ItemKey) => {
@@ -381,11 +381,15 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
         { const st = o.pt ? await o.pt() : null; if (st && st.months.some((m) => m.rows.length)) await (await import("./ptStatement")).ptPages(doc, f, st); }   // the PT statement for these months, then the challans
         for (const sp of x.statutory.filter((z) => z.kind === "pt")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `Professional tax ${PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
         await filesOf(doc, f, x, ["pt"], o.read, fileLabel); return;
+      case "esi": if (na) { await naNote(doc, f, x, k, na, o.seal); return; } if (s.state === "na") { await naNote(doc, f, x, k, s.note, o.seal); return; }
+        { const es = o.esi ? await o.esi() : null; if (es && es.months.some((m) => m.rows.length)) await (await import("./esiStatement")).esiPages(doc, f, es, o.seal); }   // the ESI statement for these months, then the challans
+        for (const sp of x.statutory.filter((z) => z.kind === "esi")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `ESI ${fl.kind === "ecr" ? "contribution statement" : PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path));
+        return;
       case "bonus": case "bonus_register": await bonusNote(doc, f, x, o.seal); return;
       case "left": await leftTable(doc, f, x); await settlementLetters(doc, f, x, o.seal, o.read); return;
     }
   };
-  if (part === "pack") { await cover(doc, f, x, states); for (const i of ITEMS) { if (i.key === "bonus_register") continue; await add(i.key); } }   // one bonus note covers 10 and 12
+  if (part === "pack") { await cover(doc, f, x, states); for (const i of ITEMS) { if (i.key === "bonus_register") continue; await add(i.key); } }   // one bonus note covers both bonus items (11 and 13)
   else await add(part);
   return doc.save();
 }

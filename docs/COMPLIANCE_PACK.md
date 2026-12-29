@@ -4,7 +4,7 @@
 **Built:** 6 Dec 2026 (migrations `2026-12-compliance-pack.sql`, `2026-12-pt-company.sql`). This guide was first written on 18 Dec 2026, with the "View all (PDF)" change.
 
 ## Why it was built
-The client's HR asks for the same 12 papers with every RA bill, to check that the people on the job are paid and covered properly. Collecting them by hand each month was slow and easy to get wrong. The pack builds what the app already knows (registers, slips, attendance), holds the uploads it cannot make (challans, receipts, the signed undertaking), and will not let a bill go out incomplete without a stated reason.
+The client's HR asks for the same papers with every RA bill (12 at first, 13 since ESI was added on 29 Dec 2026), to check that the people on the job are paid and covered properly. Collecting them by hand each month was slow and easy to get wrong. The pack builds what the app already knows (registers, slips, attendance), holds the uploads it cannot make (challans, receipts, the signed undertaking), and will not let a bill go out incomplete without a stated reason.
 
 ## What is in a pack
 
@@ -18,10 +18,11 @@ The client's HR asks for the same 12 papers with every RA bill, to check that th
 | 6 | Recoveries | Made from advances and deductions |
 | 7 | Attendance | Made from the attendance sheet |
 | 8 | PF challan, ECR, receipt | The papers attached to the PF payment in Payroll → Statutory, or uploaded here per month; or a signed exemption note while the company is PF exempt (Company page) |
-| 9 | Professional Tax payments, challans and receipt | The PT statement (made), plus the **challan and payment receipt attached to the PT payment in Payroll → Statutory**. Nothing is uploaded in the pack: each month shows the papers found there, or an "Add in Payroll → Statutory" button that opens that project and month |
-| 10 | Bonus | A signed note (no bonus paid) |
-| 11 | Left workmen and F&F | Made from exits and settlements. For someone who left without notice, the absence notices sent to them come before their settlement |
-| 12 | Bonus register | A signed note |
+| 9 | ESI contribution statement, challan and receipt | The ESI statement (made), plus the **challan, contribution statement and payment receipt attached to the ESI payment in Payroll → Statutory**. Not applicable when nobody on the payroll of those months is covered (docs/ESI.md) |
+| 10 | Professional Tax payments, challans and receipt | The PT statement (made), plus the **challan and payment receipt attached to the PT payment in Payroll → Statutory**. Nothing is uploaded in the pack: each month shows the papers found there, or an "Add in Payroll → Statutory" button that opens that project and month |
+| 11 | Bonus | A signed note (no bonus paid) |
+| 12 | Left workmen and F&F | Made from exits and settlements. For someone who left without notice, the absence notices sent to them come before their settlement |
+| 13 | Bonus register | A signed note |
 
 ## How to use it
 1. Open the bill and go to **Compliance pack**. The salary months are set from the bill (the month after the project's previous pack, up to the month before this bill) and can be changed.
@@ -81,3 +82,4 @@ Employer contributions (employer PF, admin charges, employer ESI) are **delibera
 - **27 Dec 2026:** establishment and client on every paper of the pack (`heads` in `src/lib/pdf/compliance.ts`, so the PDFs and the Excel registers alike). The **establishment** is now the client record's legal name at the project's place (Chromeni Steels Limited, Mundra, Gujarat) and the **client** is the project's name (JSL); before, they were the other way round. The statutory forms (Form IV, Form I, overtime, attendance) keep their own heading "Name of the Owner", which now carries the client (JSL); the cover, the salary summary and the signed notes say "Client" where they said "Principal employer". Packs downloaded earlier show the old way.
 - **27 Dec 2026 (later):** the undertaking and the signed notes of the pack (PF exemption, no bonus, "not applicable") are drawn on the company's own letterhead through the same routine every letter uses (`Writer` in `src/lib/pdf/letters.ts`: logo, name, address, GST and Udyam lines, the Date line at the right, the seal and signature block as on the official letters). They had a plain name-and-address header of their own before. The undertaking runs to two pages; its last declaration travels with the place to sign so a signature is never alone on a page. Test: `tests/payroll/undertaking.test.ts` (19).
 - **27 Dec 2026 (later still):** item 1 of the pack. With **no file uploaded**, the pack (and "PDF" on item 1) carries the filled-in undertaking, unsigned, with a small note at the foot of its pages saying so. **Any file uploaded for item 1 comes first** and the filled-in copy is then left out: JSL's own format if it has one, or the signed copy of ours. Item 1 still counts as missing until something is uploaded, so the bill's issue gate is unchanged. The standalone "Filled-in copy to sign (PDF)" has no such note, so sign that one. Test: `tests/payroll/undertaking.test.ts` (21).
+- **29 Dec 2026:** ESI added as item 9, before Professional Tax (the user's order); Professional Tax is now 10, Bonus 11, Left workmen 12 and the Bonus register 13. See docs/ESI.md.

@@ -7,7 +7,7 @@ import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 import RedactDialog from "@/components/pdf/RedactDialog";
 import { openViewer } from "@/lib/viewer";
 
-// The compliance pack of one bill: the 12 items the client's HR asks for, for the salary months the bill covers (see src/lib/compliance.ts).
+// The compliance pack of one bill: the 13 items the client's HR asks for, for the salary months the bill covers (see src/lib/compliance.ts).
 // Generated items open as PDFs; proofs are uploaded here; an item can be marked not applicable with a reason. The bill is issued only with the pack
 // complete, or with an Admin's reason for issuing without it (the gate is in the database: 2026-12-compliance-pack.sql).
 
@@ -83,9 +83,11 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
       {blackOut(item) && <button type="button" className="text-blue-700 hover:underline disabled:opacity-50" disabled={!!busy} title="Hide details on this file and replace it" onClick={() => editFile(f)}>{busy === `edit|${f.id}` ? "Opening…" : "Redact"}</button>}
       <button type="button" className="text-slate-400 hover:text-red-700" aria-label={`Remove ${f.name}`} onClick={() => remove(f)}>✕</button></span>));
   // the papers attached to the remittance in Payroll → Statutory (2026-12-statutory-files.sql): shown here, never uploaded here
-  const PAPER: Record<string, string> = { challan: "Challan", ecr: "ECR", receipt: "Payment receipt", other: "Proof" };
+  const PAPER: Record<string, string> = { challan: "Challan", ecr: "ECR / statement", receipt: "Payment receipt", other: "Proof" };
   const payrollHref = (m: string) => `/payroll?tab=statutory${r.projectId ? `&p=${r.projectId}` : ""}&m=${m.slice(0, 7)}`;
   const fromPayroll = (kind: string, m: string) => r.statutory.filter((s) => s.kind === kind && s.pay_month === m).flatMap((s, i) => s.files.map((f, j) => <a key={`${i}-${j}`} className="inline-flex items-center gap-1 rounded-full bg-green-50 text-green-800 px-2 py-0.5 text-xs underline" href={`/api/payroll/proof?path=${encodeURIComponent(f.path)}`} target="_blank" rel="noreferrer" title="From Payroll → Statutory">{PAPER[f.kind] ?? "Proof"}{s.challan_no ? ` (${s.challan_no})` : ""}</a>));
+  const esiMonth = (m: string) => { const got = r.statutory.some((s) => s.kind === "esi" && s.pay_month === m && s.files.length);
+    return <a className={got ? "tlink text-xs" : "btn btn-sm"} href={payrollHref(m)}>{got ? "Payroll → Statutory" : "Record in Payroll → Statutory"}</a>; };
   const ptMonth = (m: string) => { const got = r.statutory.some((s) => s.kind === "pt" && s.pay_month === m && s.files.length) || files.some((f) => f.item === "pt" && f.month === m);
     return <a className={got ? "tlink text-xs" : "btn btn-sm"} href={payrollHref(m)}>{got ? "Payroll → Statutory" : "Add in Payroll → Statutory"}</a>; };
 
@@ -96,6 +98,7 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
     if (k === "payment_proof") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fileChips("payment_proof", m)}{upBtn("payment_proof", m)}</div>)}
       <p className="text-[11px] text-slate-500">Uploaded once for each month: every bill of this project that covers the month uses the same proof.</p></div>;
     if (k === "pf") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pf", m)}{PF_PARTS.map((p) => <span key={p.key} className="inline-flex flex-wrap items-center gap-1">{fileChips(p.key, m)}{upBtn(p.key, m, p.label)}</span>)}</div>)}</div>;
+    if (k === "esi") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("esi", m)}{esiMonth(m)}</div>)}<p className="text-xs text-slate-400">File the month on the ESIC portal and pay the challan, then record the payment in Payroll → Statutory with the challan, the contribution statement and the receipt. The pack takes them from there, with the ESI statement.</p></div>;
     if (k === "pt") return <div className="space-y-1.5">{months.map((m) => <div key={m} className="flex flex-wrap items-center gap-2"><span className="w-20 text-xs text-slate-500">{monthShort(m)}</span>{fromPayroll("pt", m)}{fileChips("pt", m)}{ptMonth(m)}</div>)}<p className="text-xs text-slate-400">The PT challan and receipt are attached to the payment in Payroll → Statutory; the pack takes them from there.</p></div>;
     return null;
   };
@@ -130,7 +133,7 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
               <span className="ml-auto flex flex-wrap gap-1.5">
                 {(gen || (i.key === "pf" && !r.pfRegistered && months.length) || ((i.key === "bonus" || i.key === "bonus_register") && months.length) || (na && months.length)) && <a className="btn btn-sm" href={doc(i.key)} target="_blank" rel="noreferrer">PDF</a>}
                 {/* an uploaded item as a whole: every month's files (and, for PT, the PT statement) in one PDF */}
-                {i.kind === "upload" && !na && s.state !== "na" && months.length > 0 && (i.key === "pt" || i.key === "payment_proof" || (i.key === "pf" && r.pfRegistered && (files.some((f) => f.item.startsWith("pf_")) || r.statutory.some((z) => z.kind === "pf"))) || (i.key === "undertaking" && files.some((f) => f.item === "undertaking"))) && <a className="btn btn-sm" href={doc(i.key)} target="_blank" rel="noreferrer">View all (PDF)</a>}
+                {i.kind === "upload" && !na && s.state !== "na" && months.length > 0 && (i.key === "pt" || i.key === "esi" || i.key === "payment_proof" || (i.key === "pf" && r.pfRegistered && (files.some((f) => f.item.startsWith("pf_")) || r.statutory.some((z) => z.kind === "pf"))) || (i.key === "undertaking" && files.some((f) => f.item === "undertaking"))) && <a className="btn btn-sm" href={doc(i.key)} target="_blank" rel="noreferrer">View all (PDF)</a>}
                 {(i.key === "form4" || i.key === "form1") && gen && <a className="btn btn-sm" href={doc(i.key, true)}>Excel</a>}
                 {CAN_NA.includes(i.key) && (na ? <button type="button" className="btn btn-sm" onClick={() => undoNa(i.key)}>Undo not applicable</button> : s.state === "missing" && <button type="button" className="btn btn-sm" onClick={() => markNa(i.key)}>Not applicable…</button>)}
               </span>

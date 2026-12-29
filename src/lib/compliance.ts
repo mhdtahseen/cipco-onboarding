@@ -1,8 +1,8 @@
-// The compliance pack that goes with each running bill (RA invoice) to the client's HR: the 12 items on their list, for the salary months the bill covers.
+// The compliance pack that goes with each running bill (RA invoice) to the client's HR: the items on their list (12, and ESI since 29 Dec 2026), for the salary months the bill covers.
 // Pure (no database): the item list, the months a pack covers, and whether each item is ready. The server gathers the facts (complianceServer.ts)
 // and the screen shows the result (components/invoices/CompliancePack.tsx). Tables: 2026-12-compliance-pack.sql.
 
-export type ItemKey = "undertaking" | "form4" | "form1" | "payment_proof" | "payslips" | "recoveries" | "attendance" | "pf" | "pt" | "bonus" | "left" | "bonus_register";
+export type ItemKey = "undertaking" | "form4" | "form1" | "payment_proof" | "payslips" | "recoveries" | "attendance" | "pf" | "pt" | "bonus" | "left" | "bonus_register" | "esi";
 /** generated: made by the app from its records · upload: a file you add · fixed: not applicable by its nature (no bonus is paid) */
 export type ItemKind = "generated" | "upload" | "fixed";
 export type ItemDef = { key: ItemKey; no: number; label: string; kind: ItemKind; help: string };
@@ -16,14 +16,15 @@ export const ITEMS: ItemDef[] = [
   { key: "recoveries", no: 6, label: "Register for Loan / Recoveries", kind: "generated", help: "Advances given and recovered from salaries." },
   { key: "attendance", no: 7, label: "Attendance Register", kind: "generated", help: "The month's attendance, day by day." },
   { key: "pf", no: 8, label: "PF Challan, ECR copy and payment receipt", kind: "upload", help: "For each month: the challan, the ECR and the payment receipt." },
-  { key: "pt", no: 9, label: "Professional Tax payments, challans and receipt", kind: "upload", help: "The PT challan and receipt of each month, attached to the payment in Payroll → Statutory." },
-  { key: "bonus", no: 10, label: "Statutory Bonus payment and proof", kind: "fixed", help: "No bonus is paid." },
-  { key: "left", no: 11, label: "Left workmen details with full & final copy", kind: "generated", help: "Who left in these months, with their full and final settlement letter (and, for those who left without notice, the absence notices sent to them)." },
-  { key: "bonus_register", no: 12, label: "Bonus Register (Form C & D)", kind: "fixed", help: "No bonus is paid." },
+  { key: "esi", no: 9, label: "ESI contribution statement, challan and payment receipt", kind: "upload", help: "For each month with ESI due: the statement of covered people (made by the app) and the challan, contribution statement and receipt attached to the payment in Payroll → Statutory." },
+  { key: "pt", no: 10, label: "Professional Tax payments, challans and receipt", kind: "upload", help: "The PT challan and receipt of each month, attached to the payment in Payroll → Statutory." },
+  { key: "bonus", no: 11, label: "Statutory Bonus payment and proof", kind: "fixed", help: "No bonus is paid." },
+  { key: "left", no: 12, label: "Left workmen details with full & final copy", kind: "generated", help: "Who left in these months, with their full and final settlement letter (and, for those who left without notice, the absence notices sent to them)." },
+  { key: "bonus_register", no: 13, label: "Bonus Register (Form C & D)", kind: "fixed", help: "No bonus is paid." },
 ];
 export const ITEM = Object.fromEntries(ITEMS.map((i) => [i.key, i])) as Record<ItemKey, ItemDef>;
 /** Items that can be marked "not applicable" by hand, with a reason */
-export const CAN_NA: ItemKey[] = ["undertaking", "payment_proof", "pf", "pt"];
+export const CAN_NA: ItemKey[] = ["undertaking", "payment_proof", "pf", "pt", "esi"];
 export const PF_PARTS = [{ key: "pf_challan", label: "Challan" }, { key: "pf_ecr", label: "ECR" }, { key: "pf_receipt", label: "Receipt" }] as const;
 /**
  * Months whose PF, deducted before the company's PF exemption was settled, is left out of the compliance pack (user's decision, 7 Dec 2026: October 2026 only).
@@ -64,6 +65,8 @@ export type Facts = {
   ptDeducted: string[];                       // months with professional tax deducted from someone
   ptProof: string[];                          // months with a PT payment that has its proof attached (Payroll → Statutory)
   pfProof: string[];                          // months with a PF payment that has its proof attached (counts as the challan)
+  esiDue?: string[];                          // months in which someone on the payroll is covered by ESI (docs/ESI.md)
+  esiProof?: string[];                        // months with an ESI payment that has a paper attached (Payroll → Statutory)
   pfRegistered: boolean;
   na: Record<string, string>;                 // marked not applicable by hand: item -> reason
   people: number;                             // on the Employees Register
@@ -97,6 +100,12 @@ export function itemStates(x: Facts): ItemState[] {
         if (!due.length) return { key: k, state: "na", note: "No professional tax deducted in these months" };
         const miss = due.filter((m) => !has("pt", m) && !x.ptProof.includes(m));
         return miss.length ? { key: k, state: "missing", note: `Add the PT challan for ${miss.map(monthShort).join(", ")}` } : { key: k, state: "ready", note: "" };
+      }
+      case "esi": {
+        const due = x.months.filter((m) => (x.esiDue || []).includes(m));
+        if (!due.length) return { key: k, state: "na", note: "Nobody on the payroll of these months is covered by ESI" };
+        const miss = due.filter((m) => !(x.esiProof || []).includes(m));
+        return miss.length ? { key: k, state: "missing", note: `Record the ESI payment with its challan for ${miss.map(monthShort).join(", ")}` } : { key: k, state: "ready", note: "" };
       }
       case "bonus": case "bonus_register": return { key: k, state: "na", note: "No bonus paid" };
       case "left": return x.fnfNoProof?.length ? { key: k, state: "missing", note: `Add the F&F proof of payment for ${x.fnfNoProof.join(", ")} (their Exit tab)` } : { key: k, state: "ready", note: x.left ? `${x.left} left` : "Nobody left: a nil statement" };

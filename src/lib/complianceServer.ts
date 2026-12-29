@@ -186,7 +186,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
 export function factsOf(d: PackData): Facts {
   const ptDeducted = [...new Set([...d.lines.filter((l) => l.pt > 0).map((l) => l.pay_month), ...d.ptCompanyMonths])];   // PT owed that month: deducted, or paid by the company
   const proof = (k: string) => [...new Set(d.statutory.filter((s) => s.kind === k && s.files.length).map((s) => s.pay_month))];
-  return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), pfRegistered: d.pfRegistered, na: d.pack.na || {}, noClientCode: d.clientCodes ? d.people.filter((e) => !d.clientCodes![e.id]).map((e) => e.full_name) : [], people: d.people.length, left: d.leavers.length, fnfNoProof: d.leavers.filter((l) => l.fnf && !l.fnf.proof_path).map((l) => l.employee.full_name) };
+  return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), esiDue: [...new Set(d.lines.filter((l) => l.esi_emp > 0 || l.esi_er > 0).map((l) => l.pay_month))], esiProof: proof("esi"), pfRegistered: d.pfRegistered, na: d.pack.na || {}, noClientCode: d.clientCodes ? d.people.filter((e) => !d.clientCodes![e.id]).map((e) => e.full_name) : [], people: d.people.length, left: d.leavers.length, fnfNoProof: d.leavers.filter((l) => l.fnf && !l.fnf.proof_path).map((l) => l.employee.full_name) };
 }
 
 /** Works out each item, and keeps the pack's complete / missing up to date (the gate on issuing reads them). */

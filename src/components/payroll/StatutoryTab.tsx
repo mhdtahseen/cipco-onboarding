@@ -12,9 +12,9 @@ const KIND = { pf: "Provident fund", esi: "ESI", pt: "Professional tax", tds: "T
 type Kind = keyof typeof KIND;
 type FileKind = "challan" | "receipt" | "ecr" | "other";
 type SFile = { id: string; payment_id: string; kind: FileKind; path: string; name: string };
-const FILE_LABEL: Record<FileKind, string> = { challan: "Challan", ecr: "ECR", receipt: "Payment receipt", other: "Proof" };
+const FILE_LABEL: Record<FileKind, string> = { challan: "Challan", ecr: "ECR / contribution statement", receipt: "Payment receipt", other: "Proof" };
 /** The papers each kind of remittance has (2026-12-statutory-files.sql). The compliance pack reads them from here. */
-const FILES_OF: Record<Kind, FileKind[]> = { pf: ["challan", "ecr", "receipt"], esi: ["challan", "receipt"], pt: ["challan", "receipt"], tds: ["challan", "receipt"], other: ["other"] };
+const FILES_OF: Record<Kind, FileKind[]> = { pf: ["challan", "ecr", "receipt"], esi: ["challan", "ecr", "receipt"], pt: ["challan", "receipt"], tds: ["challan", "receipt"], other: ["other"] };
 const dm = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
 // Payroll → Statutory: what is to be remitted to the authorities for the month (from the approved payroll), what has been remitted, and its papers.
@@ -85,7 +85,7 @@ export default function StatutoryTab({ P, pid, ym, today }: { P: P; pid: string;
     </div>
     <div className={`grid gap-3 ${FILES_OF[rec.kind].length > 2 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>{(legacy ? (["other"] as FileKind[]) : FILES_OF[rec.kind]).map((k) => <label key={k} className="block rounded-xl border border-dashed border-slate-300 p-3"><span className="lbl">{FILE_LABEL[k]}</span>
       <input type="file" accept="image/*,application/pdf" className="block w-full text-sm" onChange={(e) => setRec({ ...rec, files: { ...rec.files, [k]: e.target.files?.[0] } })} /><span className="text-xs text-slate-400">{rec.files[k] ? rec.files[k]!.name : "Photo or PDF. It can be added later."}</span></label>)}</div>
-    <p className="text-xs text-slate-500">It posts to the project&apos;s Statutory / compliance expenses and comes off Expenses → Due.{rec.kind === "pf" || rec.kind === "pt" ? " The papers go into the compliance pack of the bill for this month: nothing needs uploading there." : ""} A payment is never edited: void it and record the right one.</p>
+    <p className="text-xs text-slate-500">It posts to the project&apos;s Statutory / compliance expenses and comes off Expenses → Due.{rec.kind === "pf" || rec.kind === "pt" || rec.kind === "esi" ? " The papers go into the compliance pack of the bill for this month: nothing needs uploading there." : ""} A payment is never edited: void it and record the right one.</p>
     <div className="form-actions flex flex-wrap gap-2"><button type="button" className="btn btn-primary" disabled={busy === "new"} onClick={save}>{busy === "new" ? "Saving…" : "Record payment"}</button><button type="button" className="btn" onClick={() => setRec(null)}>Cancel</button></div>
   </section>;
   return (
@@ -108,6 +108,7 @@ export default function StatutoryTab({ P, pid, ym, today }: { P: P; pid: string;
       <section className="card space-y-2"><div className="flex flex-wrap items-center gap-2"><h2 className="font-medium sm:mr-auto">Other remittances <span className="text-xs font-normal text-slate-400">TDS and anything else</span></h2>
         {!rec && <><button type="button" className="btn btn-sm" onClick={() => open("tds")}>Record TDS</button><button type="button" className="btn btn-sm" onClick={() => open("other")}>Record another</button></>}</div>
         {others.length ? <div className="divide-y divide-slate-100">{others.map((s) => <div key={s.id}><div className="text-xs text-slate-400 pt-1.5">{KIND[s.kind]}</div><ul>{payment(s)}</ul></div>)}</div> : <p className="text-sm text-slate-400">None for {monthName(ym)}.</p>}</section>
+      <EsiStatement pid={pid} ym={ym} />
       <PtStatement pid={pid} ym={ym} />
     </div>
   );
@@ -129,6 +130,26 @@ function PtStatement({ pid, ym }: { pid: string; ym: string }) {
         <div><label className="lbl">For</label><select className="inp !w-44" value={all ? "all" : "this"} onChange={(e) => setAll(e.target.value === "all")}><option value="this">This project</option><option value="all">All projects</option></select></div>
         <a className={`btn btn-primary ${ok ? "" : "pointer-events-none opacity-50"}`} href={href(false)} target="_blank" rel="noreferrer">PDF</a>
         <a className={`btn ${ok ? "" : "pointer-events-none opacity-50"}`} href={href(true)}>Excel</a>
+      </div>
+    </section>);
+}
+
+/** The ESI contribution statement for one or more months: everyone covered on the approved payroll, with their ESIC number, days, wages and both shares, and
+ *  what was remitted. The Excel also has a sheet in the ESIC portal's upload columns. For this project, or all projects (the contribution is filed for the company). */
+function EsiStatement({ pid, ym }: { pid: string; ym: string }) {
+  const [from, setFrom] = useState(ym); const [to, setTo] = useState(ym); const [all, setAll] = useState(false);
+  useEffect(() => { setFrom(ym); setTo(ym); }, [ym]);
+  const ok = /^\d{4}-\d{2}$/.test(from) && /^\d{4}-\d{2}$/.test(to) && from <= to;
+  const href = (xlsx: boolean) => `/api/payroll-esi?from=${from}&to=${to}${all ? "" : `&project=${pid}`}${xlsx ? "&fmt=xlsx" : ""}`;
+  return (
+    <section className="card space-y-2" data-esi-statement><h2 className="font-medium">ESI contribution statement</h2>
+      <p className="text-xs text-slate-500">Everyone covered by ESI on the approved payroll (monthly pay of ₹21,000 or less): ESIC number, days, wages, the employee&apos;s 0.75% and the employer&apos;s 3.25%. The Excel also has a sheet in the ESIC portal&apos;s upload columns: copy its rows into the portal&apos;s template, file the monthly contribution, pay the challan, then record the payment above with the challan, the contribution statement and the receipt.</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div><label className="lbl">From</label><input type="month" className="inp !w-40" value={from} onChange={(e) => { setFrom(e.target.value); if (e.target.value > to) setTo(e.target.value); }} /></div>
+        <div><label className="lbl">To</label><input type="month" className="inp !w-40" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></div>
+        <div><label className="lbl">For</label><select className="inp !w-44" value={all ? "all" : "this"} onChange={(e) => setAll(e.target.value === "all")}><option value="this">This project</option><option value="all">All projects</option></select></div>
+        <a className={`btn btn-primary ${ok ? "" : "pointer-events-none opacity-50"}`} href={href(false)} target="_blank" rel="noreferrer">PDF</a>
+        <a className={`btn ${ok ? "" : "pointer-events-none opacity-50"}`} href={href(true)}>Excel (with portal upload sheet)</a>
       </div>
     </section>);
 }
