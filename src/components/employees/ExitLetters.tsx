@@ -13,6 +13,8 @@ import { sharesOf, type JLine } from "@/lib/mobilisation";
 
 type Slip = { line_id: string; pay_month: string; project: string | null; net: number; held: boolean };
 const EX_GRATIA = "Ex-gratia payment";
+const NOTICE_WAIVED = "Salary in lieu of the one month's notice not served";
+const NOTICE_PARA = "The one month's notice required under your appointment letter was not served. As an exception, the management has decided not to recover salary in lieu of notice from you";
 const KINDS: ExitLetterKind[] = ["relieving", "experience", "recommendation", "settlement", "absconding_notice"];
 const plusDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("sv-SE"); };
 const monthName = (iso: string) => new Date(iso.slice(0, 7) + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" });
@@ -170,6 +172,17 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
     setTouched(true); setRows(rs); redraftNet(rs); setXg(null);
   }
 
+  // notice not served, recovery waived: a ₹0 line that records the clause and the waiver (₹0 lines are not put in the payroll),
+  // with a sentence before the closing paragraph. One per settlement: adding again replaces it.
+  const [nw, setNw] = useState<{ amount: string; reason: string } | null>(null);
+  function addNoticeWaived() {
+    const amt = Math.round(Number((nw?.amount ?? "").replace(/[^\d.]/g, "")) || 0), why = (nw?.reason ?? "").trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
+    const rs = [...rows.filter((r) => !r.label.startsWith(NOTICE_WAIVED)), { label: `${NOTICE_WAIVED} under the appointment letter${amt > 0 ? ` (${rupees(amt)})` : ""}: not recovered; waived by management as an exception${why ? ` ${why}` : ""}.`, amount: 0, tag: "adj" }];
+    const paras = text.split(/\n\s*\n/).filter((p) => !p.startsWith(NOTICE_PARA)); const at = Math.max(0, paras.length - 1);
+    paras.splice(at, 0, `${NOTICE_PARA}${why ? ` ${why}` : ""}, and your salary earned up to your last working day is paid in full.`);
+    setTouched(true); setRows(rs); setText(paras.join("\n\n")); setNw(null);
+  }
+
   const blankDays = est.reduce((t, x) => t + x.blank, 0);
   const block = kind ? letterBlock(kind, exit, items, loginOk, { records, today }) ?? (kind === "settlement" && blankDays ? `Attendance has ${blankDays} blank day${blankDays === 1 ? "" : "s"} up to the last working day, so the salary is only an estimate. Fill them in (Attendance) to settle the exact amount now, or wait for the payroll.` : null) : null;
   const body = (preview: boolean, override = false) => JSON.stringify({ employee_id: emp.id, kind, exit_id: exit?.id ?? null, subject, paragraphs: text.split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean), rows: kind === "settlement" ? rows : undefined, disc: kind && ADMIN_LETTERS.includes(kind) ? disc : undefined, with_seal: seal, preview, override });
@@ -243,6 +256,7 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
             <button type="button" className="text-xs text-red-700 underline" onClick={() => { setTouched(true); setRows(rows.filter((_, j) => j !== i)); }}>remove</button></div>)}
           <div className="flex flex-wrap items-center gap-3"><button type="button" className="btn btn-sm" onClick={() => { setTouched(true); setRows([...rows, { label: "", amount: 0 }]); }}>+ Add line</button>
             <button type="button" className="btn btn-sm" onClick={() => setXg(xg ? null : { amount: "", reason: "" })}>+ Ex-gratia payment</button>
+            {exit?.exit_type !== "terminated" && <button type="button" className="btn btn-sm" onClick={() => setNw(nw ? null : { amount: String(noticePay(emp) || ""), reason: "" })}>+ Notice waived</button>}
             <span className="text-sm">Net: <b className={net < 0 ? "text-rose-700" : ""}>{net < 0 ? "(-) " : ""}{rupees(net)}</b> {net < 0 ? "recoverable from them" : "payable to them"}</span></div>
           {xg && <div className="rounded-lg border border-slate-200 p-2.5 space-y-2 text-sm">
             <div className="text-xs text-slate-500">A one-time goodwill payment at the company&apos;s discretion. It is not a statutory bonus and does not replace one they may be owed. On the letter as &quot;{EX_GRATIA} (one-time, at the company&apos;s discretion; not a statutory bonus): <i>reason</i>&quot;; paid on their last month&apos;s payroll with no PF, ESI or PT.</div>
@@ -251,6 +265,14 @@ export default function ExitLetters({ emp, exit, items, records = [], slips, adv
               <input className="inp flex-1 min-w-[14rem]" aria-label="Reason" placeholder="Reason, e.g. in appreciation of their service at the site" maxLength={110} value={xg.reason} onChange={(e) => setXg({ ...xg, reason: e.target.value })} />
               <button type="button" className="btn btn-sm btn-primary" disabled={!(Number(xg.amount.replace(/[^\d.]/g, "")) > 0) || !xg.reason.trim()} onClick={addExGratia}>{rows.some((r) => r.label.startsWith(EX_GRATIA)) ? "Replace line" : "Add line"}</button>
               <button type="button" className="btn btn-sm" onClick={() => setXg(null)}>Cancel</button>
+            </div></div>}
+          {nw && <div className="rounded-lg border border-slate-200 p-2.5 space-y-2 text-sm" data-notice-waived>
+            <div className="text-xs text-slate-500">They left without serving the one month&apos;s notice in their appointment letter, and the company is not recovering salary in lieu of it. Adds a ₹0 line &quot;{NOTICE_WAIVED} under the appointment letter (₹…): not recovered; waived by management as an exception&quot; and a sentence to the letter. Nothing changes in the payroll.</div>
+            <div className="flex flex-wrap items-start gap-2">
+              <input className="inp !w-32 text-right" aria-label="One month's salary" placeholder="One month ₹" inputMode="decimal" value={nw.amount} onChange={(e) => setNw({ ...nw, amount: e.target.value })} />
+              <input className="inp flex-1 min-w-[14rem]" aria-label="Reason (optional)" placeholder="Optional, e.g. on medical grounds" maxLength={80} value={nw.reason} onChange={(e) => setNw({ ...nw, reason: e.target.value })} />
+              <button type="button" className="btn btn-sm btn-primary" onClick={addNoticeWaived}>{rows.some((r) => r.label.startsWith(NOTICE_WAIVED)) ? "Replace line" : "Add line"}</button>
+              <button type="button" className="btn btn-sm" onClick={() => setNw(null)}>Cancel</button>
             </div></div>}
         </div>}
         <label className="block text-xs text-slate-500">Subject<input className="inp mt-1" value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
