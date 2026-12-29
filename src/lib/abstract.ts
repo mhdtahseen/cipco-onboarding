@@ -61,7 +61,11 @@ export function sectionsOf(rows: Measurement[]): Section[] {
   if (order.includes("Other") && sorted.some((m) => !name(m))) { order.splice(order.indexOf("Other"), 1); order.unshift("Other"); }
   return order.map((n) => { const rs = sorted.filter((m) => (name(m) || "Other") === n); return { name: n, rows: rs, kg: r(rs.reduce((s, m) => s + (m.is_part ? 0 : Number(m.weight_kg || 0)), 0), 2), qty: measuredTotal(rs) }; });
 }
-export const measuredTotal = (rows: Measurement[]) => r(rows.reduce((s, m) => s + Number(m.qty || 0), 0), 3);
+/** The quantity a line's rows add up to, to the 3 decimals a bill carries, rounded as the database rounds it (half up). Each row's quantity is stored to
+ *  5 decimals, so the rows are added as whole numbers of 0.00001 and rounded once: adding them as decimals made 45.5185 come out as 45.518499999… and round
+ *  down, a thousandth short of the database (found on Bill 1, 29 Dec 2026). */
+export const sumQty = (qtys: (number | string | null | undefined)[]) => { const units = qtys.reduce<number>((s, q) => s + Math.round((Number(q) || 0) * 100000), 0); return Math.sign(units) * Math.round(Math.abs(units) / 100) / 1000; };
+export const measuredTotal = (rows: Measurement[]) => sumQty(rows.map((m) => m.qty));
 /** Rows listed but not yet measurable: equipment without a weight */
 export const pendingRows = (rows: Measurement[]) => rows.filter((m) => m.kind === "weight" && !m.is_part && !(Number(m.unit_wt) > 0));
 

@@ -14,6 +14,7 @@ import UnitSelect from "@/components/UnitSelect";
 import { PageLoader } from "@/components/Loader";
 import CompliancePack, { type PackSummary } from "@/components/invoices/CompliancePack";
 import Measurements from "./Measurements";
+import { sumQty } from "@/lib/abstract";
 import PromptDialog, { type PromptSpec } from "@/components/PromptDialog";
 
 type Row = { key: string; id?: string; woItemId: string | null; description: string; unit: string; rate: string; prev: number; cum: string };
@@ -25,12 +26,13 @@ const BADGE = { draft: "bg-amber-50 text-amber-800", issued: "bg-green-50 text-g
 // After that only receipts can be added, or the invoice cancelled with a reason.
 /** rows of wo_measurements → the measured total per work-order line, to the 3 decimals a bill carries */
 function sumMeasured(list: { work_order_item_id: string; qty: number | string }[]): Record<string, number> {
-  const m: Record<string, number> = {}; list.forEach((x) => { m[x.work_order_item_id] = (m[x.work_order_item_id] || 0) + Number(x.qty); }); Object.keys(m).forEach((k) => { m[k] = Math.round(m[k] * 1000) / 1000; }); return m;
+  const by: Record<string, (number | string)[]> = {}; list.forEach((x) => { (by[x.work_order_item_id] ??= []).push(x.qty); });
+  return Object.fromEntries(Object.entries(by).map(([k, qs]) => [k, sumQty(qs)]));   // rounded as the database and the abstract round it (sumQty)
 }
 
 /** A line with measurements takes its quantity from them: to date = billed earlier + measured on this bill. Other lines are left as they are. */
 function withMeasured<T extends { woItemId: string | null; prev: number; cum: string }>(rows: T[], m: Record<string, number>): T[] {
-  return rows.map((r) => (r.woItemId && m[r.woItemId] !== undefined ? { ...r, cum: String(Math.round((r.prev + m[r.woItemId]) * 1000) / 1000) } : r));
+  return rows.map((r) => (r.woItemId && m[r.woItemId] !== undefined ? { ...r, cum: String(sumQty([r.prev, m[r.woItemId]])) } : r));
 }
 
 export default function InvoiceView({ id }: { id: string }) {

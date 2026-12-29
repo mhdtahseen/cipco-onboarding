@@ -2,7 +2,7 @@
 // a line's measured total, measured against billed, and the lines an abstract prints.
 // Run with `npx tsx tests/payroll/abstract.test.ts`, or `npm test`.
 import { lineTag, splitLine } from "../../src/lib/pdf/abstract";
-import { abstractLines, abstractValue, calcRow, kindsFor, lineStatus, measuredTotal, pendingRows, unitKg, type Measurement, type MKind } from "../../src/lib/abstract";
+import { sumQty, abstractLines, abstractValue, calcRow, kindsFor, lineStatus, measuredTotal, pendingRows, unitKg, type Measurement, type MKind } from "../../src/lib/abstract";
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else fail++; console.log(c ? "PASS" : "FAIL", m); };
@@ -54,5 +54,13 @@ ok(lineTag(shortLine).text === "Short 6.317" && lineTag(shortLine).kind === "sho
 const next = abstractLines(items, [P(1000, 1000, 10)], { c: { earlier: 2.683, thisBill: 0.471 } })[0];
 ok(next.earlier === 2.683 && next.thisBill === 0.471 && next.status === "match", "Bill 2 carries Bill 1's 2.683 MT as earlier and adds its own 0.471");
 
+// rounding a line's total as the database does (29 Dec 2026): Bill 1's erection rows (Rev. 4) add to exactly 45.5185 MT
+{ const erection = [2.0, 1.34, 2.25, 1.8, 1.8, 1.8, 1.725, 0.4025, 5.1935, 7.0, 0.605, 1.34, 6.415, 0.605, 0.4025, 1.315, 0.955, 2.61, 1.5, 4.46];
+  ok(Math.abs(erection.reduce((s, x) => s + x, 0) - 45.5185) < 1e-9 && Math.round(erection.reduce((s, x) => s + x, 0) * 1000) / 1000 === 45.518, "(added as decimals they come out just under 45.5185, which used to round down to 45.518)");
+  ok(sumQty(erection) === 45.519, "45.5185 MT rounds up to 45.519, as in the database");
+  ok(sumQty([0.1, 0.2]) === 0.3 && sumQty([2.08, 0.62]) === 2.7, "decimals that do not add exactly in floating point still give the right total");
+  ok(sumQty([1.0005]) === 1.001 && sumQty([1.00049]) === 1, "half a thousandth rounds up; just under it rounds down");
+  ok(sumQty([-1.0005]) === -1.001 && sumQty([]) === 0, "a negative total rounds away from zero, as the database does; nothing adds to 0");
+  ok(sumQty(["2.68297", 0]) === 2.683, "quantities given as text (as the database returns them) are read as numbers"); }
 console.log(`${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
