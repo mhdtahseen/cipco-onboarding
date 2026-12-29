@@ -136,6 +136,14 @@ Per person: pay by, payee details (bank / account / IFSC or UPI ID, with a red n
 | **⬇ UPI list CSV** | Name, employee no., UPI ID, amount, narration for everyone unpaid by UPI |
 | **Mark all bank paid / Mark all UPI paid** | Records a payment for everyone left in that group, today, with one batch reference you type |
 
+### Paying a salary into another person's account
+
+On the Pay tab, under a bank-paid person: **pay into another person's account** (or **change account**). Pick whose account receives this salary. The list offers everyone onboarded, grouped as **This project**, **Head office** and each other project (since 29 Dec 2026; before, only this project's people), so a salary can go into a head-office employee's account. Someone who is themselves paid into another account is not offered, and a person with no bank account on record is marked so.
+
+The salary still belongs to the employee: their payroll line, pay slip and payment are theirs, and the Pay tab shows **Paid** on their own row with "paid into <name>'s account" under the bank details. Only the bank details point to the other account: the bank letter and the transfer CSV name that person as the account holder (the bank needs the holder's name), and Payments due follows. The receiving person's own salary, if they have one, is untouched.
+
+`employees.pay_to_employee_id` (2026-11-pay-to-account.sql); `bankFor` in `src/lib/payee.ts`; the list and the lookup across projects in `src/components/payroll/PayTab.tsx`.
+
 **Payments list:** every payment with date, person, amount, mode and reference, and **Void** (the project's salary expense goes down by that amount). Payments are never edited or deleted; a wrong one is voided and entered again. A payment can never exceed the person's net.
 
 ### 4.3 Statutory
