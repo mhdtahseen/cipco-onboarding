@@ -28,10 +28,10 @@ async function month(doc: PDFDocument, f: Fonts, x: EsiInput, m: EsiMonth, seal:
   const rows: Cell[][] = [...m.rows.map((r, i) => [String(i + 1), r.ipNo || "—", r.empNo, r.name, ...(x.projectName ? [] : [r.project]), r.kind, String(r.days), amt(r.wages), amt(r.emp), r.borne, amt(r.er), amt(r.total)]),
     ...(m.rows.length ? [["", "", "", "Total", ...(x.projectName ? [] : [""]), "", "", amt(m.wages), amt(m.emp), "", amt(m.er), amt(m.total)]] : [])];
   const cols = [{ h: "Sr", w: 2, align: "center" as const }, { h: "ESIC IP no.", w: 6 }, { h: "Emp no.", w: 5 }, { h: "Name", w: 11 }, ...(x.projectName ? [] : [{ h: "Project", w: 5 }]), { h: "Paid", w: 4.6 }, { h: "Days", w: 3, align: "right" as const },
-    { h: "Wages of the month (₹)", w: 6, align: "right" as const }, { h: "Employee's share 0.75% (₹)", w: 5.4, align: "right" as const }, { h: "Employee's share borne by", w: 5 }, { h: "Employer's share 3.25% (₹)", w: 5.4, align: "right" as const }, { h: "Total (₹)", w: 5, align: "right" as const }];
+    { h: "Wages for ESI (₹)", w: 6, align: "right" as const }, { h: "Employee's share 0.75% (₹)", w: 5.4, align: "right" as const }, { h: "Employee's share borne by", w: 5 }, { h: "Employer's share 3.25% (₹)", w: 5.4, align: "right" as const }, { h: "Total (₹)", w: 5, align: "right" as const }];
   const end = await table(doc, f, { size: A4L, title: "ESI CONTRIBUTION STATEMENT", sub: `${mname(m.month)} · ${scope(x)}`, meta: meta(x, m.month), cols, rows, numbers: false, font: 7.6,
     empty: "Nobody on the approved payroll of this month is covered by ESI.",
-    foot: `${m.rows.length} ${m.rows.length === 1 ? "person" : "people"} covered (monthly pay of ₹21,000 or less). Contribution ₹${amt(m.total)}: 4% of the wages paid in the month, each share rounded up to the next rupee. Where the employee's share was not deducted from pay, the company has borne it.\n${paidLine(x, m)}` });
+    foot: `${m.rows.length} ${m.rows.length === 1 ? "person" : "people"} covered: wages of ₹21,000 a month or less under the Code on Social Security, 2020 (wages = basic pay, and not less than half of total pay). Contribution ₹${amt(m.total)}: 4% of the month's wages, each share rounded up to the next rupee. The company bears the employee's share; nothing is deducted from pay.\n${paidLine(x, m)}` });
   await sign(doc, f, end, seal);
 }
 /** The statement's pages, into a document being built (also used by the invoice compliance pack) */
@@ -53,7 +53,7 @@ export async function buildEsiStatementExcel(x: EsiInput): Promise<Buffer> {
   for (const m of x.months) {
     const short = new Date(m.month + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "numeric" });
     const ws = wb.addWorksheet(`${short} statement`);
-    head(ws, ["Sr", "ESIC IP no.", "Emp no.", "Name", "Project", "Paid", "Days", "Wages of the month", "Employee's share 0.75%", "Employee's share borne by", "Employer's share 3.25%", "Total"]);
+    head(ws, ["Sr", "ESIC IP no.", "Emp no.", "Name", "Project", "Paid", "Days", "Wages for ESI", "Employee's share 0.75%", "Employee's share borne by", "Employer's share 3.25%", "Total"]);
     m.rows.forEach((r, i) => ws.addRow([i + 1, r.ipNo, r.empNo, r.name, r.project, r.kind, r.days, r.wages, r.emp, r.borne, r.er, r.total]));
     const tot = ws.addRow(["", "", "", "Total", "", "", "", m.wages, m.emp, "", m.er, m.total]); tot.font = { bold: true };
     m.payments.forEach((p) => ws.addRow(["", "", "", `Remitted ${p.paid_on}${p.challan_no ? `, challan ${p.challan_no}` : ""}${x.projectName ? "" : ` (${p.project})`}`, "", "", "", "", "", "", "", p.amount]));

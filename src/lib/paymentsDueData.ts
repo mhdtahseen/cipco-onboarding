@@ -46,7 +46,7 @@ export async function loadPaymentsDue(sb: SupabaseClient): Promise<PaymentsDue> 
     all<Rent>(() => sb.from("accommodation_rents").select("*")),
     all<{ room_id: string; amount: number; for_month: string | null; stay_id?: string | null }>(() => sb.from("accommodation_payments").select("*").is("voided_at", null)),   // * : stay_id exists once 2026-11-accommodation-day-rooms.sql is run
     all<{ id: string; project_id: string; pay_month: string; status: string }>(() => sb.from("payroll_runs").select("id, project_id, pay_month, status")),
-    all<any>(() => sb.from("payroll_lines").select("id, run_id, employee_id, project_id, net, held, pay_mode, kind, pf_emp, pf_er, pf_admin, esi_emp, esi_er, pt, gross, items, snapshot")),
+    all<any>(() => sb.from("payroll_lines").select("id, run_id, employee_id, project_id, net, held, pay_mode, kind, pf_emp, pf_er, pf_admin, esi_emp, esi_er, pt, gross, items, paid_days, days_in_month, snapshot")),
     all<{ line_id: string; amount: number }>(() => sb.from("payroll_payments").select("line_id, amount").is("voided_at", null)),
     all<{ project_id: string; pay_month: string; kind: string; amount: number }>(() => sb.from("statutory_payments").select("project_id, pay_month, kind, amount").is("voided_at", null)),
     sb.from("payee_bank").select("*").then((r: any) => (r.error ? [] : (r.data || []) as any[])),   // not created yet = no bank details yet

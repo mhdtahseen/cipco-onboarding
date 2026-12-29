@@ -21,7 +21,12 @@ const sh = computeLine(base, "2026-12", att(), [], [], [], [], {}, null, ot({ ho
 ok(items(sh).length === 1 && items(sh)[0].amount === Math.round(day) && items(sh)[0].label.includes("holiday worked (25 Dec)"), `salaried holiday worked: +1 day (${items(sh)[0]?.amount} = ${Math.round(day)})`);
 ok(sh.gross === s0.gross + Math.round(day) && (sh.snapshot.ot as unknown[]).length === 1, "gross goes up by it and the slip keeps the detail");
 ok(sh.pf_emp === s0.pf_emp, "no PF on overtime");
-ok(sh.esi_emp === s0.esi_emp + Math.ceil(Math.round(day) * 0.0075), `ESI on overtime (${s0.esi_emp} → ${sh.esi_emp})`);
+// ESI (Code on Social Security, 29 Dec 2026): overtime is part of total pay, and ESI wages are the higher of basic and half of total pay, so the overtime adds
+// only where half of the new total is above basic: here basic is half of gross, so ESI rises on half of the overtime
+{ const basicPaid = s0.items.filter((i) => /^Basic salary/.test(i.label)).reduce((t, i) => t + i.amount, 0);
+  const extra = Math.max(basicPaid, (s0.gross + Math.round(day)) / 2) - Math.max(basicPaid, s0.gross / 2);
+  ok(sh.esi_emp === s0.esi_emp + Math.ceil(extra * 0.0075 - 1e-9) && sh.esi_emp > s0.esi_emp, `ESI on overtime, on half of it (${s0.esi_emp} → ${sh.esi_emp})`);
+  ok(!sh.items.some((i) => /^ESI/.test(i.label)) && sh.net === sh.gross - sh.deductions, "nothing is deducted for ESI: the company bears the employee's share"); }
 // holiday pay switched off
 const off = computeLine(base, "2026-12", att(), [], [], [], [], {}, null, ot({ policy: { ...OT_DEFAULT, holiday_pay: false }, holidays: new Set(["2026-12-25"]) })).line!;
 ok(items(off).length === 0, "holiday pay switched off in the settings: nothing extra");
