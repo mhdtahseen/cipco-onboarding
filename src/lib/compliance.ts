@@ -19,8 +19,8 @@ export const ITEMS: ItemDef[] = [
   { key: "esi", no: 9, label: "ESI contribution statement, challan and payment receipt", kind: "upload", help: "For each month with ESI due: the statement of covered people (made by the app) and the challan, contribution statement and receipt attached to the payment in Payroll → Statutory." },
   { key: "pt", no: 10, label: "Professional Tax payments, challans and receipt", kind: "upload", help: "The PT challan and receipt of each month, attached to the payment in Payroll → Statutory." },
   { key: "bonus", no: 11, label: "Statutory Bonus payment and proof", kind: "generated", help: "The bonus paid for each month's wages with its date and UTR, then the proofs, from Payroll → Statutory → Statutory bonus (docs/BONUS.md). A month with no bonus lines: the signed \"no bonus\" note." },
-  { key: "left", no: 12, label: "Left workmen details with full & final copy", kind: "generated", help: "Who left in these months, with their full and final settlement letter (and, for those who left without notice, the absence notices sent to them)." },
-  { key: "bonus_register", no: 13, label: "Bonus Register (Form C & D)", kind: "generated", help: "Form C for each month with bonus lines (Form D is the annual return, filed after the accounting year). A month with none: the signed \"no bonus\" note." },
+  { key: "bonus_register", no: 12, label: "Bonus Register (Form C & D)", kind: "generated", help: "Form C for each month with bonus lines (Form D is the annual return, filed after the accounting year). A month with none: the signed \"no bonus\" note." },
+  { key: "left", no: 13, label: "Left workmen details with full & final copy", kind: "generated", help: "Who left in these months, with their full and final settlement letter (and, for those who left without notice, the absence notices sent to them)." },
 ];
 export const ITEM = Object.fromEntries(ITEMS.map((i) => [i.key, i])) as Record<ItemKey, ItemDef>;
 /** Items that can be marked "not applicable" by hand, with a reason */

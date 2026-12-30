@@ -454,7 +454,7 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
             for (const sp of v.statutory.filter((z) => z.kind === "esi")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `ESI ${fl.kind === "ecr" ? "contribution statement" : PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path)); }); }
         return;
       case "bonus": case "bonus_register": {
-        // the statutory bonus lines of each month (docs/BONUS.md): item 11 the payments with their UTR, then the proofs (each file once); item 13 Form C.
+        // the statutory bonus lines of each month (docs/BONUS.md): item 11 the payments with their UTR, then the proofs (each file once); item 12 Form C.
         // With no bonus line in any month of the bill: the signed "no bonus" note, as before. A month without lines in a bill that has some: a short line.
         if (!(x.bonus || []).length) { await bonusNote(doc, f, x, o.seal); return; }
         const { formCPages, paymentPages } = await import("./bonus"); const h = heads(x);

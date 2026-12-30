@@ -8,7 +8,7 @@ import { prepareUpload, MAX_UPLOAD } from "@/lib/compress";
 //   1. "Add" the bonus lines worked out from the approved payroll (everyone with 30 paid days this accounting year, every month they were paid in)
 //   2. the payment statement says how much to transfer to whom; transfer it outside the payroll
 //   3. tick the lines paid and record the payment: date, mode, UTR, and the proof (one file can cover several lines)
-// The compliance pack of a bill takes the lines of its months (item 11: payments and proofs; item 13: Form C).
+// The compliance pack of a bill takes the lines of its months (item 11: payments and proofs; item 12: Form C).
 type Rec = { id: string; employee_id: string; wage_month: string; paid_days: number; basic: number; amount: number; paid_on: string | null; mode: string | null; reference: string; proof_path: string | null };
 const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const mShort = (m: string) => new Date(m.slice(0, 7) + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "numeric" });

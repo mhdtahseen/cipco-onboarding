@@ -49,7 +49,7 @@ The user's decision, 30 Dec 2026: **October and November stay a separate payout*
 - **Compliance pack** (`src/lib/compliance.ts`, `complianceServer.ts`, `pdf/compliance.ts`):
   - Items 11 and 13 are now generated.
   - With no bonus line in any month of the bill: the signed "no bonus" note, as before.
-  - With lines: item 11 is each month's payments then the proofs (each file once); item 13 is each month's Form C. A month without lines gets a one-line page.
+  - With lines: item 11 is each month's payments then the proofs (each file once); item 12 is each month's Form C. A month without lines gets a one-line page.
   - Item 11 is **missing** while any line is unpaid or paid without a proof. Item 13 is ready once the lines exist.
   - The undertaking's "The Payment of Bonus and receipt" enclosure follows the months with bonus.
 - **With the salary** (no migration): `bonusInput(pastLines, person, records, runMonth)` in `src/lib/bonus.ts` gives a person's standing (paid days so far, barred or not, months still owed); `fetchPayroll` loads it as `d.bonusIn` from the approved payroll of the accounting year, any project; `computeLine(…, bonus)` adds the earnings and records them in `snapshot.bonus`. `bonusRows` adds those as rows marked `with_salary`, with the salary payment's date, mode and reference. Form I's "Advance Bonus" column is filled from the slip.
@@ -62,7 +62,7 @@ Each month, after the payroll is approved:
 1. **Payroll → Statutory**, pick the month. The **Statutory bonus** card shows the lines **to add**: everyone due, every month not yet settled. Open "Not due yet or not eligible" to see who is left out and why. Click **Add these lines**.
 2. **Payment statement (PDF)** lists how much to transfer to whom, with the account on file. Make the transfers outside the payroll. Narration: "Statutory bonus <months>".
 3. **Record the payment:** tick the lines paid (or **Tick all unpaid**), then **Record payment**: date, how, UTR, and the proof (the bank statement or the transfer confirmation). One file can cover all the ticked lines. Paid each person separately? Tick one line at a time so each keeps its own UTR. A proof can also be added later on each line (**+ Proof**).
-4. The bill's compliance pack picks it up: item 11 (payments and proofs) and item 13 (Form C). **Form C (PDF)** is also on the card.
+4. The bill's compliance pack picks it up: item 11 (payments and proofs) and item 12 (Form C). **Form C (PDF)** is also on the card.
 
 A wrong line: **Void** it. It is then proposed again, worked out from the payroll.
 
