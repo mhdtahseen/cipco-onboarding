@@ -21,12 +21,11 @@ const sh = computeLine(base, "2026-12", att(), [], [], [], [], {}, null, ot({ ho
 ok(items(sh).length === 1 && items(sh)[0].amount === Math.round(day) && items(sh)[0].label.includes("holiday worked (25 Dec)"), `salaried holiday worked: +1 day (${items(sh)[0]?.amount} = ${Math.round(day)})`);
 ok(sh.gross === s0.gross + Math.round(day) && (sh.snapshot.ot as unknown[]).length === 1, "gross goes up by it and the slip keeps the detail");
 ok(sh.pf_emp === s0.pf_emp, "no PF on overtime");
-// ESI (Code on Social Security, 29 Dec 2026): overtime is part of total pay, and ESI wages are the higher of basic and half of total pay, so the overtime adds
-// only where half of the new total is above basic: here basic is half of gross, so ESI rises on half of the overtime
-{ const basicPaid = s0.items.filter((i) => /^Basic salary/.test(i.label)).reduce((t, i) => t + i.amount, 0);
-  const extra = Math.max(basicPaid, (s0.gross + Math.round(day)) / 2) - Math.max(basicPaid, s0.gross / 2);
-  ok(sh.esi_emp === s0.esi_emp + Math.ceil(extra * 0.0075 - 1e-9) && sh.esi_emp > s0.esi_emp, `ESI on overtime, on half of it (${s0.esi_emp} → ${sh.esi_emp})`);
-  ok(!sh.items.some((i) => /^ESI/.test(i.label)) && sh.net === sh.gross - sh.deductions, "nothing is deducted for ESI: the company bears the employee's share"); }
+// ESI (docs/ESI.md, 30 Dec 2026): the 4% is on full pay, so overtime counts in full; the employee's 0.75% is rounded up once on the month's wages
+{ ok(sh.snapshot.esi_wages === s0.snapshot.esi_wages + Math.round(day) && sh.esi_emp === Math.ceil(Number(sh.snapshot.esi_wages) * 0.0075 - 1e-9) && sh.esi_emp > s0.esi_emp, `ESI on all of the overtime (${s0.esi_emp} → ${sh.esi_emp})`);
+  ok(sh.items.some((i) => i.label === "ESI (employee)" && i.amount === sh.esi_emp) && sh.net === sh.gross - sh.deductions && sh.er_total === sh.pf_er + sh.pf_admin + sh.esi_er, "from December 2026 the employee's 0.75% is deducted from pay (and is not in the employer's cost)");
+  const nov = computeLine(base, "2026-11", att(), [], [], []).line;
+  ok(!nov || (!nov.items.some((i) => /^ESI/.test(i.label)) && nov.er_total === nov.pf_er + nov.pf_admin + nov.esi_er + nov.esi_emp), "before December the company bore it: nothing deducted"); }
 // holiday pay switched off
 const off = computeLine(base, "2026-12", att(), [], [], [], [], {}, null, ot({ policy: { ...OT_DEFAULT, holiday_pay: false }, holidays: new Set(["2026-12-25"]) })).line!;
 ok(items(off).length === 0, "holiday pay switched off in the settings: nothing extra");

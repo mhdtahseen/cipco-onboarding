@@ -1,4 +1,5 @@
 import { DEFAULT_CFG, ESI_CEILING, PF_WAGE_CEILING, calcSalary, ptSlab, type SalaryCfg } from "./salary";
+import { PF_HIDDEN_MONTHS } from "./compliance";
 
 // Payroll: calendar-month pay, calculated on the last day of the month and credited between the 1st and 4th of the next month.
 // Joined on or before the 20th: paid for the month. Joined after the 20th: paid in the next run (the full next month plus the days from joining
@@ -7,14 +8,21 @@ import { DEFAULT_CFG, ESI_CEILING, PF_WAGE_CEILING, calcSalary, ptSlab, type Sal
 // settlement goes with it. All maths here is pure so it can be tested; the page only gathers the data and saves the result.
 export const JOIN_CUTOFF_DAY = 20, CREDIT_FROM = 1, CREDIT_TO = 4;
 const PF_EE = 0.12, PF_ER = 0.12, ADMIN_EDLI = 0.01, ESI_EE = 0.0075, ESI_ER = 0.0325;
-/** ESI under the Code on Social Security, 2020 (user's decision, 29 Dec 2026; docs/ESI.md). "Wages" are the higher of basic pay (there is no DA here)
- *  and half of total pay. A person is covered when their monthly wages are ₹21,000 or less: with basic at or under half, up to ₹42,000 of salary; a
- *  daily-wage worker (no allowances: the whole wage counts) up to ₹21,000 a month. ESI_BASE is what the 4% is charged on: "code" (those wages; until the
- *  labour consultant confirms) or "gross" (total pay). The company bears the employee's 0.75% for everyone: nothing is deducted from pay. */
-export const ESI_WAGE_CEILING = 21000, ESI_RULE = "code-2026-12";
-export const ESI_BASE = "code" as "code" | "gross";   // change to "gross" if the consultant says the 4% is on total pay
-/** Wages for ESI: the higher of basic and half of total pay (total = basic + allowances, and overtime); "gross": the total */
+/** ESI (docs/ESI.md). Who is covered follows the Code on Social Security, 2020 (user's decision, 29 Dec 2026): "wages" are the higher of basic pay (there
+ *  is no DA here) and half of total pay, and a person is covered when those are ₹21,000 a month or less: with basic at or under half, up to ₹42,000 of
+ *  salary; a daily-wage worker (no allowances: the whole wage counts) up to ₹21,000 a month. The 4% is charged on the month's full pay (ESI_BASE "gross",
+ *  30 Dec 2026, as the labour consultant files it with ESIC); "code" would charge it on the Code's wages instead. The employee's 0.75% is rounded up per
+ *  person, the employer's 3.25% once on the month's total wages (esiEmployer). The employee's 0.75% comes off pay from ESI_DEDUCT_FROM (December 2026,
+ *  user's decision 30 Dec 2026), for everyone covered, daily wage included; for the months before (October and November 2026) the company bore it. */
+export const ESI_WAGE_CEILING = 21000, ESI_RULE = "full-2026-12";
+export const ESI_BASE = "gross" as "code" | "gross";
+export const ESI_DEDUCT_FROM = "2026-12";
+/** Who bears the employee's 0.75% in a pay month (YYYY-MM or YYYY-MM-DD): the employee from ESI_DEDUCT_FROM, the company before it */
+export const esiBorneBy = (month: string) => (String(month).slice(0, 7) >= ESI_DEDUCT_FROM ? "Employee" : "Company") as "Employee" | "Company";
+/** Wages the 4% is charged on: the month's full pay (basic + allowances, arrears and overtime); "code": the higher of basic and half of that */
 export const esiWages = (basic: number, total: number) => (ESI_BASE === "gross" ? total : Math.max(basic, total / 2));
+/** The employer's 3.25% on a month's total ESI wages, rounded up once, as ESIC works it out for the month's contribution */
+export const esiEmployer = (wages: number) => (wages > 0 ? Math.ceil(wages * ESI_ER - 1e-9) : 0);
 const esiCovered = (monthlyBasic: number, monthlyGross: number) => monthlyGross > 0 && Math.max(monthlyBasic, monthlyGross / 2) <= ESI_WAGE_CEILING;   // the test is always on the Code's wages
 
 export type DayStatus = "present" | "half" | "absent" | "off" | "holiday" | null;   // holiday: a holiday with no work mark, filled in by payrollData (2026-12-holidays.sql)
@@ -197,14 +205,15 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   if (kind === "daily") items.push({ kind: "earning", label: `Daily wages (₹${R(part.rateOrGross).toLocaleString("en-IN")} × ${part.paid} days)`, amount: part.gross });
   else { items.push({ kind: "earning", label: "Basic salary", amount: part.basic }); if (part.hra) items.push({ kind: "earning", label: "House rent allowance", amount: part.hra }); if (part.special) items.push({ kind: "earning", label: "Special allowance", amount: part.special }); }
   let earnings = part.gross, pf = part.pf, esi = part.esi, erPF = part.erPF, erAdmin = part.erAdmin, erESI = part.erESI;
-  if (arr && "part" in arr) { const a = arr.part; items.push({ kind: "earning", label: `Arrears ${fmtShort(a.from)} to ${fmtShort(a.to)} (${a.paid} days)`, amount: a.gross }); earnings += a.gross; pf += a.pf; esi += a.esi; erPF += a.erPF; erAdmin += a.erAdmin; erESI += a.erESI; }
+  let esiW = part.esi || part.erESI ? esiWages(part.basic, part.gross) : 0;   // the month's wages the 4% is on, recorded on the line (snapshot.esi_wages)
+  if (arr && "part" in arr) { const a = arr.part; items.push({ kind: "earning", label: `Arrears ${fmtShort(a.from)} to ${fmtShort(a.to)} (${a.paid} days)`, amount: a.gross }); earnings += a.gross; pf += a.pf; esi += a.esi; erPF += a.erPF; erAdmin += a.erAdmin; erESI += a.erESI; if (a.esi || a.erESI) esiW += esiWages(a.basic, a.gross); }
   // salary revision arrears for months already approved: only when ticked for this person on the run
   const revPaid = adjs.some((a) => a.kind === "rev_arrears") ? revArr : []; let revDed = 0;
   for (const a of revPaid) {
     const m = monthName(a.ym);
     if (a.gross > 0) { items.push({ kind: "earning", label: `Salary arrears (revision), ${m}`, amount: a.gross }); earnings += a.gross; }
     else if (a.gross < 0) { items.push({ kind: "deduction", label: `Salary over-paid (revision), ${m}`, amount: -a.gross }); revDed += -a.gross; }
-    pf += a.pf; esi += a.esi; erPF += a.erPF; erAdmin += a.erAdmin; erESI += a.erESI;
+    pf += a.pf; esi += a.esi; erPF += a.erPF; erAdmin += a.erAdmin; erESI += a.erESI; if (a.esi || a.erESI) esiW += a.gross;
   }
   // a revision that took PF / ESI off an earlier month: what was deducted then comes back to the person (never a negative deduction)
   if (pf < 0) { if (kind !== "daily") { items.push({ kind: "earning", label: "PF deducted earlier, refunded (revision)", amount: -pf }); earnings += -pf; } pf = 0; }
@@ -232,8 +241,10 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
     add(`Overtime: extended hours (${qty(hh)} h)`, hh);
     const otPay = otRows.reduce((t, x) => t + x.amount, 0);
     if (otPay > 0 && (esi > 0 || erESI > 0)) { const extra = esiWages(part.basic, part.gross + otPay) - esiWages(part.basic, part.gross);
-      if (extra > 0) { esi += Math.ceil(extra * ESI_EE - 1e-9); erESI += Math.ceil(extra * ESI_ER - 1e-9); } }
+      if (extra > 0) { esi += Math.ceil(extra * ESI_EE - 1e-9); erESI += Math.ceil(extra * ESI_ER - 1e-9); esiW += extra; } }
   }
+  // the shares on the person's whole month (pay, arrears and overtime), each rounded up once
+  if ((esi > 0 || erESI > 0) && esiW > 0) { esi = Math.ceil(esiW * ESI_EE - 1e-9); erESI = Math.ceil(esiW * ESI_ER - 1e-9); }
   erPF = Math.max(0, erPF); erAdmin = Math.max(0, erAdmin); erESI = Math.max(0, erESI);
   // Professional Tax is on the month's earnings (Maharashtra slab, ₹300 in February; an override on the salary is a fixed monthly amount)
   const monthGross = part.gross; let pt = cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "" ? Number(cfg.pt_monthly) : ptSlab(monthGross, e.gender); if (monthGross <= 0) pt = 0; if (pt === 200 && wm.endsWith("-02") && !(cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "")) pt = 300;
@@ -244,8 +255,8 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
     else if (a.kind === "lop_waiver") { const amt = R(perDay * (a.days || 0)); items.push({ kind: "earning", label: `${a.label || "LOP waived"} (${a.days} day${(a.days || 0) === 1 ? "" : "s"})`, amount: amt, note: a.reason }); additions += amt; waived += Number(a.days) || 0; }
     else { items.push({ kind: "deduction", label: a.label, amount: a.amount, note: a.reason }); otherDed += a.amount; }
   }
-  if (pf) items.push({ kind: "deduction", label: "Provident fund (employee)", amount: pf });  if (pt) items.push({ kind: "deduction", label: "Professional tax", amount: pt });
-  const esiDed = 0;   // the company bears the employee's ESI share for everyone (29 Dec 2026): nothing comes off pay
+  const esiDed = esi > 0 && esiBorneBy(ym) === "Employee" ? esi : 0;   // from December 2026 the employee's 0.75% comes off pay; before it the company bore it
+  if (pf) items.push({ kind: "deduction", label: "Provident fund (employee)", amount: pf }); if (esiDed) items.push({ kind: "deduction", label: "ESI (employee)", amount: esiDed }); if (pt) items.push({ kind: "deduction", label: "Professional tax", amount: pt });
   let available = earnings + additions - pf - esiDed - pt - otherDed, recovery = 0;
   // their final run: the whole advance still owed is recovered, as in the full and final settlement. On call: whenever no visit carries on past this month.
   const leaving = oc ? !(e.visits ?? []).some((v) => !v.to_date || v.to_date > monthEnd(ym)) : !!e.left_on && finalRunOf(e.left_on) === ym;
@@ -266,8 +277,8 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   // a waived LOP day is paid, so the day counts shown on the slip follow it (never below zero LOP)
   const waivedDays = kind === "salaried" ? Math.min(waived, part.lop) : 0;
   if (kind === "salaried" && waived > part.lop) out.warnings.push(`${e.full_name}: ${waived} LOP days waived but only ${part.lop} were lost, so the waiver pays for ${waived - part.lop} extra`);
-  out.line = { kind, days_in_month: part.n, paid_days: part.paid + waivedDays, lop_days: part.lop - waivedDays, gross, deductions, net, pf_emp: pf, pf_er: erPF, pf_admin: erAdmin, esi_emp: esi, esi_er: erESI, pt, er_total: erPF + erAdmin + erESI + esi, pay_mode: mode, items,
-    snapshot: { esi_rule: ESI_RULE, esi_wages: esi || erESI ? R(esiWages(part.basic, part.gross)) : 0, name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, on_call: oc ? { days: ocDays, visit_paid: visitPaid } : null, final_for: final ? wm : null, ot: otRows, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday, leave: counts.leave }, leave_balance: leaveBalance, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
+  out.line = { kind, days_in_month: part.n, paid_days: part.paid + waivedDays, lop_days: part.lop - waivedDays, gross, deductions, net, pf_emp: pf, pf_er: erPF, pf_admin: erAdmin, esi_emp: esi, esi_er: erESI, pt, er_total: erPF + erAdmin + erESI + (esiDed ? 0 : esi), pay_mode: mode, items,
+    snapshot: { esi_rule: ESI_RULE, esi_wages: esi || erESI ? Math.max(0, Math.round(esiW * 100) / 100) : 0, name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, on_call: oc ? { days: ocDays, visit_paid: visitPaid } : null, final_for: final ? wm : null, ot: otRows, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday, leave: counts.leave }, leave_balance: leaveBalance, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
   return out;
 }
 
@@ -308,28 +319,35 @@ export function fundsNeeded(lines: { net: number; gross: number; pf_emp: number;
 
 // ── statutory ──
 export type StatLine = { pf_emp: number; pf_er: number; pf_admin: number; esi_emp: number; esi_er: number; pt: number; gross?: number; items?: { kind: string; label: string; amount: number }[] | null;
-  kind?: string; paid_days?: number; days_in_month?: number; snapshot?: Record<string, unknown> | null };
-/** ESI on a stored payroll line (docs/ESI.md): whether the person is covered, the month's ESI wages, and both shares. A line run under the Code rule
- *  (snapshot.esi_rule) carries them. A line approved before it (October and November 2026) is worked out again from what it stored: the monthly rate in
- *  its snapshot, and the month's basic, allowances, arrears and overtime in its items, so the missed months follow the rule without the payroll being edited. */
+  kind?: string; paid_days?: number; days_in_month?: number; snapshot?: Record<string, unknown> | null; pay_month?: string | null };
+/** ESI on a stored payroll line (docs/ESI.md): whether the person is covered, the month's ESI wages, the employee's share (rounded up) and the employer's
+ *  3.25% to the paisa (the month's total is rounded once: esiEmployer). A line run under the rule (snapshot.esi_rule) carries its wages. A line approved
+ *  before it (October and November 2026) is worked out again from what it stored: the monthly rate in its snapshot, and the month's basic, allowances,
+ *  arrears and overtime in its items, so the missed months follow the rule without the payroll being edited. In a month whose PF the compliance pack leaves
+ *  out (PF_HIDDEN_MONTHS, pay_month given), the pay is taken as the pack shows it: lowered by that PF, as the consultant filed it. */
 export type EsiOfLine = { covered: boolean; wages: number; emp: number; er: number; total: number };
 export function esiOfLine(l: StatLine): EsiOfLine {
   const none = { covered: false, wages: 0, emp: 0, er: 0, total: 0 };
   const snap = (l.snapshot || {}) as Record<string, any>;   // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (snap.esi_rule) { const emp = Number(l.esi_emp) || 0, er = Number(l.esi_er) || 0; return emp || er ? { covered: true, wages: Number(snap.esi_wages) || 0, emp, er, total: emp + er } : none; }
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  if (snap.esi_rule) { const emp = Number(l.esi_emp) || 0, er = Number(l.esi_er) || 0; if (!emp && !er) return none; const wages = Number(snap.esi_wages) || 0; const er2 = wages ? r2(wages * ESI_ER) : er; return { covered: true, wages, emp, er: er2, total: r2(emp + er2) }; }
   const es = (l.items || []).filter((i) => i.kind === "earning"); const sum = (re: RegExp) => es.filter((i) => re.test(i.label)).reduce((t, i) => t + (Number(i.amount) || 0), 0);
   const daily = l.kind === "daily" || es.some((i) => /^Daily wages/.test(i.label));
-  const wageTotal = es.length ? sum(/^(Basic salary|House rent allowance|Special allowance|Daily wages|Arrears )/) : Number(l.gross) || 0, ot = sum(/^Overtime/);
-  const basic = daily ? sum(/^Daily wages/) || wageTotal : sum(/^Basic salary/);
+  let wageTotal = es.length ? sum(/^(Basic salary|House rent allowance|Special allowance|Daily wages|Arrears )/) : Number(l.gross) || 0; const ot = sum(/^Overtime/);
+  let basic = daily ? sum(/^Daily wages/) || wageTotal : sum(/^Basic salary/);
   // the monthly rate the test is on
   let mBasic = 0, mGross = 0;
   if (daily) { mGross = (Number(snap.rate) || 0) * 26; mBasic = mGross; if (!mGross) { mGross = wageTotal; mBasic = wageTotal; } }
   else { mGross = Number(snap.monthly_gross) || 0; const paid = Number(l.paid_days) || 0, dim = Number(l.days_in_month) || 0; mBasic = paid > 0 && dim > 0 ? basic * dim / paid : basic; }
   if (!esiCovered(mBasic, mGross)) return none;
-  const wages = Math.round(esiWages(basic, wageTotal + ot) * 100) / 100;
-  const emp = Math.ceil(wages * ESI_EE - 1e-9), er = Math.ceil(wages * ESI_ER - 1e-9);
-  return { covered: true, wages, emp, er, total: emp + er };
+  const pm = l.pay_month ? `${String(l.pay_month).slice(0, 7)}-01` : ""; const pf = Number(l.pf_emp) || 0;
+  if (pm && pf > 0 && PF_HIDDEN_MONTHS.includes(pm)) { const cut = Math.min(pf, wageTotal), fromAllow = Math.min(cut, Math.max(0, wageTotal - basic)); wageTotal -= cut; basic -= cut - fromAllow; }   // as hidePf: allowances first, then basic
+  const wages = r2(esiWages(basic, wageTotal + ot));
+  const emp = Math.ceil(wages * ESI_EE - 1e-9), er = r2(wages * ESI_ER);
+  return { covered: true, wages, emp, er, total: r2(emp + er) };
 }
-export const statutoryTotals = (lines: StatLine[], ptCompany = 0) => { const t = { pf: 0, esi: 0, pt: 0, ptEmp: 0, ptEr: 0, pfEmp: 0, pfEr: 0, pfAdmin: 0, esiEmp: 0, esiEr: 0 }; lines.forEach((l) => { t.pfEmp += Number(l.pf_emp); t.pfEr += Number(l.pf_er); t.pfAdmin += Number(l.pf_admin); const es = esiOfLine(l); t.esiEmp += es.emp; t.esiEr += es.er; t.ptEmp += Number(l.pt); }); t.ptEr = Number(ptCompany) || 0; t.pt = t.ptEmp + t.ptEr; t.pf = t.pfEmp + t.pfEr + t.pfAdmin; t.esi = t.esiEmp + t.esiEr; return t; };
+/** A month's PF, ESI and PT from its approved lines. ESI: the employees' shares added up, the employer's 3.25% on the month's total ESI wages rounded once.
+ *  payMonth (when the lines do not carry it) lets ESI take a PF_HIDDEN_MONTHS month as the pack shows it. */
+export const statutoryTotals = (lines: StatLine[], ptCompany = 0, payMonth?: string) => { const t = { pf: 0, esi: 0, pt: 0, ptEmp: 0, ptEr: 0, pfEmp: 0, pfEr: 0, pfAdmin: 0, esiEmp: 0, esiEr: 0, esiWages: 0 }; lines.forEach((l) => { t.pfEmp += Number(l.pf_emp); t.pfEr += Number(l.pf_er); t.pfAdmin += Number(l.pf_admin); const es = esiOfLine(payMonth && !l.pay_month ? { ...l, pay_month: payMonth } : l); t.esiEmp += es.emp; t.esiWages += es.wages; t.ptEmp += Number(l.pt); }); t.esiWages = Math.round(t.esiWages * 100) / 100; t.esiEr = esiEmployer(t.esiWages); t.ptEr = Number(ptCompany) || 0; t.pt = t.ptEmp + t.ptEr; t.pf = t.pfEmp + t.pfEr + t.pfAdmin; t.esi = t.esiEmp + t.esiEr; return t; };
 /** Statutory due dates for a payroll month: PF and ESI by the 15th of the next month; Professional Tax by the last day of the payroll month. */
 export const statDue = (ym: string, kind: "pf" | "esi" | "pt") => (kind === "pt" ? monthEnd(ym) : `${addMonth(ym, 1)}-15`);

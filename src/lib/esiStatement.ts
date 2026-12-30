@@ -1,9 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { esiOfLine } from "./payroll";
+import { esiBorneBy, esiEmployer, esiOfLine } from "./payroll";
 
 // ESI contribution statement (docs/ESI.md): for each month, everyone on the approved payroll who is covered by ESI, with their ESIC number, the days and
 // wages of the month, the employee's 0.75% and the employer's 3.25%, and what has been remitted. For one project (what a client asks for) or all projects
-// (the monthly contribution is filed for the company). Covered = monthly wages under the Code of ₹21,000 or less (esiOfLine in payroll.ts).
+// (the monthly contribution is filed for the company). Covered = monthly wages under the Code of ₹21,000 or less; the 4% is on full pay, the employee's
+// share rounded up per person and the employer's once on the month's total wages (esiOfLine, esiEmployer in payroll.ts).
 // Server only; Admin (payroll is Admin only).
 export type EsiRow = { ipNo: string; empNo: string; name: string; project: string; kind: string; days: number; wages: number; emp: number; er: number; total: number; borne: "Employee" | "Company"; lastDay: string };
 export type EsiMonth = { month: string; rows: EsiRow[]; wages: number; emp: number; er: number; total: number; payments: { project: string; amount: number; paid_on: string; challan_no: string }[] };
@@ -23,15 +24,16 @@ export async function esiData(sb: SupabaseClient, months: string[], projectId: s
   const { data: st } = await sq;
   return months.map((m) => {
     const rs = runList.filter((r) => String(r.pay_month).slice(0, 7) === m);
-    const rows: EsiRow[] = lines.filter((l) => rs.some((r) => r.id === l.run_id)).map((l) => ({ l, es: esiOfLine({ ...l, pf_emp: n(l.pf_emp), pf_er: n(l.pf_er), pf_admin: n(l.pf_admin), esi_emp: n(l.esi_emp), esi_er: n(l.esi_er), pt: n(l.pt) }) }))
+    const rows: EsiRow[] = lines.filter((l) => rs.some((r) => r.id === l.run_id)).map((l) => ({ l, es: esiOfLine({ ...l, pay_month: m, pf_emp: n(l.pf_emp), pf_er: n(l.pf_er), pf_admin: n(l.pf_admin), esi_emp: n(l.esi_emp), esi_er: n(l.esi_er), pt: n(l.pt) }) }))
       .filter((x) => x.es.covered).map(({ l, es }) => {
       const run = rs.find((r) => r.id === l.run_id)!; const e = emp[l.employee_id];
       const left = e?.left_on && String(e.left_on).slice(0, 7) === m ? String(e.left_on) : "";
       return { ipNo: e?.esic_no ?? "", empNo: String(l.snapshot?.emp_no || e?.emp_no || ""), name: String(l.snapshot?.name ?? ""), project: pName(run.project_id), kind: l.kind === "daily" ? "Daily wage" : "Monthly",
-        days: n(l.paid_days), wages: es.wages, emp: es.emp, er: es.er, total: es.total, borne: "Company" as EsiRow["borne"], lastDay: left };   // the company bears the employee's share for everyone (29 Dec 2026)
+        days: n(l.paid_days), wages: es.wages, emp: es.emp, er: es.er, total: es.total, borne: esiBorneBy(m), lastDay: left };   // the employee's share is deducted from pay from December 2026; the company bore it before
     }).sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
     const sum = (k: "wages" | "emp" | "er" | "total") => Math.round(rows.reduce((s, r) => s + r[k], 0) * 100) / 100;
     const pays = ((st || []) as any[]).filter((s) => String(s.pay_month).slice(0, 7) === m).map((s) => ({ project: pName(s.project_id), amount: n(s.amount), paid_on: s.paid_on, challan_no: s.challan_no ?? "" }));   // eslint-disable-line @typescript-eslint/no-explicit-any
-    return { month: m, rows, wages: sum("wages"), emp: sum("emp"), er: sum("er"), total: sum("total"), payments: pays };
+    const wages = sum("wages"), ee = sum("emp"), er = esiEmployer(wages);   // the employer's 3.25% rounded once on the month, as ESIC does
+    return { month: m, rows, wages, emp: ee, er, total: ee + er, payments: pays };
   });
 }

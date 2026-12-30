@@ -31,7 +31,7 @@ async function month(doc: PDFDocument, f: Fonts, x: EsiInput, m: EsiMonth, seal:
     { h: "Wages for ESI (₹)", w: 6, align: "right" as const }, { h: "Employee's share 0.75% (₹)", w: 5.4, align: "right" as const }, { h: "Employee's share borne by", w: 5 }, { h: "Employer's share 3.25% (₹)", w: 5.4, align: "right" as const }, { h: "Total (₹)", w: 5, align: "right" as const }];
   const end = await table(doc, f, { size: A4L, title: "ESI CONTRIBUTION STATEMENT", sub: `${mname(m.month)} · ${scope(x)}`, meta: meta(x, m.month), cols, rows, numbers: false, font: 7.6,
     empty: "Nobody on the approved payroll of this month is covered by ESI.",
-    foot: `${m.rows.length} ${m.rows.length === 1 ? "person" : "people"} covered: wages of ₹21,000 a month or less under the Code on Social Security, 2020 (wages = basic pay, and not less than half of total pay). Contribution ₹${amt(m.total)}: 4% of the month's wages, each share rounded up to the next rupee. The company bears the employee's share; nothing is deducted from pay.\n${paidLine(x, m)}` });
+    foot: `${m.rows.length} ${m.rows.length === 1 ? "person" : "people"} covered: wages of ₹21,000 a month or less under the Code on Social Security, 2020 (wages = basic pay, and not less than half of total pay). Contribution ₹${amt(m.total)}: 4% of the month's full pay; the employee's 0.75% rounded up for each person, the employer's 3.25% rounded up once on the month's total. ${m.month >= "2026-12" ? "The employee's share is deducted from pay." : "The company bore the employee's share; nothing was deducted from pay."}\n${paidLine(x, m)}` });
   await sign(doc, f, end, seal);
 }
 /** The statement's pages, into a document being built (also used by the invoice compliance pack) */

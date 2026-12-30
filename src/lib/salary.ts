@@ -86,7 +86,7 @@ function calcDaily(cfg: SalaryCfg, gender?: string | null): Calc | null {
   const annual: Month = { basic: A("basic"), hra: 0, special: 0, gross: A("gross"), pf: A("pf"), esi: A("esi"), pt: ptA, ded: 0, net: 0, erPF: A("erPF"), erAdmin: A("erAdmin"), erESI: A("erESI"), erTotal: A("erTotal"), ctc: 0 };
   annual.ded = annual.pf + annual.esi + annual.pt; annual.net = annual.gross - annual.ded; annual.ctc = annual.gross + annual.erTotal;
   const warnings = [`Estimate: ₹${rate.toLocaleString("en-IN")} per day × ${days} working days. Actual pay follows days worked (${DAILY_DAYS_PER_WEEK}-day week, one weekly off).`];
-  if (gross <= ESI_CEILING) warnings.push("Estimated monthly earnings are ₹21,000 or below, so ESI applies (0.75% employee + 3.25% employer). The company pays both shares; nothing is deducted from wages for it.");
+  if (gross <= ESI_CEILING) warnings.push("Estimated monthly earnings are ₹21,000 or below, so ESI applies (0.75% employee + 3.25% employer). The employee's 0.75% is deducted from pay (from December 2026).");
   return { cfg, monthly: m, annual, ptAnnual: ptA, exact: true, diff: 0, warnings, daily: { rate, days },
     labels: { basic: `Daily Wages (₹${rate.toLocaleString("en-IN")} × ${days} days)`, hra: "", special: "", pf: `Employee PF Contribution (12% of wages${cfg.pf_cap && gross > PF_WAGE_CEILING ? ", capped at ₹15k statutory ceiling" : ""})`, esi: "Employee ESI Contribution (Gross > ₹21,000 = nil)", pt: "Professional Tax (PT - Maharashtra Standard)" } };
 }

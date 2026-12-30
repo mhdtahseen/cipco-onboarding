@@ -26,7 +26,7 @@ export default function StatutoryTab({ P, pid, ym, today }: { P: P; pid: string;
   const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState("");
   const [rec, setRec] = useState<{ kind: Kind; amount: string; paid_on: string; challan_no: string; note: string; files: Partial<Record<FileKind, File>> } | null>(null);
   const [files, setFiles] = useState<SFile[]>([]); const [legacy, setLegacy] = useState(false);   // legacy: before 2026-12-statutory-files.sql, one proof per payment
-  const t = statutoryTotals(approved ? d.lines : [], approved ? d.ptCompany : 0);
+  const t = statutoryTotals(approved ? d.lines : [], approved ? d.ptCompany : 0, ym);
   const mine = d.stat.filter((s) => s.pay_month === monthStart(ym) || s.pay_month.slice(0, 7) === ym);
   const ids = mine.map((s) => s.id).join(",");
   async function loadFiles() {
