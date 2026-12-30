@@ -2,7 +2,7 @@
 // every month they were paid in; a joining month paid as arrears in the next run counts for the month it was earned in. The figures are the live JSL
 // payrolls of October and November 2026 (₹18,444 for 10 people, agreed with the user on 30 Dec 2026). From the wages of December 2026 the bonus is on the payroll line, paid with the salary (computeLine, bonusInput). Also the pack's bonus items.
 // Run with `npx tsx tests/payroll/bonus.test.ts`, or `npm test`.
-import { BONUS_IN_SALARY_FROM, bonusInput, bonusOf, fyStart, proposeBonus, splitLine, type BLine, type BonusInput, type BPast, type BPerson } from "../../src/lib/bonus";
+import { BONUS_IN_SALARY_FROM, bonusInput, bonusOf, overBonusCeiling, fyStart, proposeBonus, splitLine, type BLine, type BonusInput, type BPast, type BPerson } from "../../src/lib/bonus";
 import { computeLine, eachDay, type DayStatus, type PayEmp } from "../../src/lib/payroll";
 import { itemStates, type Facts } from "../../src/lib/compliance";
 
@@ -63,6 +63,10 @@ ok(dec.add.filter((a) => a.employee_id === "N").map((a) => a.wage_month).join() 
   // a daily wage is all basic; a leaver's last days carry it too
   const dw = run(emp({ salary: { basis: "daily", amount: 600 }, left_on: "2026-12-07" }), "2026-12", att("2026-12-01", "2026-12-07"), std);
   ok(bon(dw).length === 1 && bon(dw)[0].amount === bonusOf(dw.items.find((i) => /^Daily wages/.test(i.label))!.amount), "a daily-wage worker who leaves on 7 Dec: 8.33% of the days' wages, with the final pay"); }
+
+// basic of exactly ₹21,000 a month is within the ceiling, whatever part of the month was paid (₹15,581 for 23 of 31 days scales to ₹21,000.48)
+ok(!overBonusCeiling(15581, 23, 31) && !overBonusCeiling(21000, 31, 31) && overBonusCeiling(21001, 31, 31) && overBonusCeiling(15600, 23, 31) && !overBonusCeiling(0, 0, 31), "the ceiling test gives back the rupee rounding: ₹21,000 is in, ₹21,001 is out");
+{ const r21 = proposeBonus([sal("Z", "2026-11", 23, 15581, 6232, 9348), sal("Z", "2026-10", 31, 21000, 8400, 12600)], [P("Z")], [], "2026-11"); ok(r21.add.filter((a) => a.employee_id === "Z").length === 2 && !r21.excluded.some((x) => x.employee_id === "Z"), "basic ₹21,000 with a part month: due the bonus, not left out as over the ceiling"); }
 
 // the pack: no lines → not applicable; lines unpaid → item 11 missing; paid with proof → both ready
 const facts = (x: Partial<Facts>): Facts => ({ months: ["2026-10-01", "2026-11-01"], approved: ["2026-10-01", "2026-11-01"], files: [], ptDeducted: [], ptProof: [], pfProof: [], pfRegistered: false, na: {}, people: 10, left: 0, ...x });

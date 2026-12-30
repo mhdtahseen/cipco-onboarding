@@ -1,6 +1,6 @@
 import { CONTRACT, CONTRACT_FACTOR, DEFAULT_CFG, ESI_CEILING, PF_WAGE_CEILING, calcSalary, isContract, ptSlab, type SalaryCfg } from "./salary";
 import { PF_HIDDEN_MONTHS } from "./compliance";
-import { BONUS_IN_SALARY_FROM, BONUS_MIN_DAYS, BONUS_RATE, BONUS_WAGE_CEILING, bonusOf, type BonusInput, type SalaryBonus } from "./bonus";
+import { BONUS_IN_SALARY_FROM, BONUS_MIN_DAYS, BONUS_RATE, bonusOf, overBonusCeiling, type BonusInput, type SalaryBonus } from "./bonus";
 
 // Payroll: calendar-month pay, calculated on the last day of the month and credited between the 1st and 4th of the next month.
 // Joined on or before the 20th: paid for the month. Joined after the 20th: paid in the next run (the full next month plus the days from joining
@@ -265,8 +265,8 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   if (cBonus > 0) bonusPaid.push({ wage_month: wm, basic: cs!.wage, paid_days: part.paid, amount: cBonus });
   if (bonus && !bonus.barred) {
     const due = [...(aPart && !aPart.c ? [{ wage_month: aPart.from.slice(0, 7), basic: aPart.basic, paid_days: aPart.paid }] : []), ...(cs ? [] : [{ wage_month: wm, basic: part.basic, paid_days: part.paid }])];
-    const days = bonus.priorDays + part.paid + (aPart?.paid ?? 0), full = !cs && part.paid > 0 ? (part.basic * part.n) / part.paid : 0;   // the ceiling is on the usual structure's basic
-    if (days >= BONUS_MIN_DAYS && full <= BONUS_WAGE_CEILING) { let onTop = 0;
+    const days = bonus.priorDays + part.paid + (aPart?.paid ?? 0), over = !cs && overBonusCeiling(part.basic, part.paid, part.n);   // the ceiling is on the usual structure's basic
+    if (days >= BONUS_MIN_DAYS && !over) { let onTop = 0;
       for (const x of [...bonus.catchUp, ...due].sort((a, b) => a.wage_month.localeCompare(b.wage_month))) {
         if (x.wage_month < BONUS_IN_SALARY_FROM || x.basic <= 0 || bonusPaid.some((b) => b.wage_month === x.wage_month)) continue;
         const amount = bonusOf(x.basic); if (amount <= 0) continue;

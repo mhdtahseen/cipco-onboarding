@@ -97,3 +97,4 @@ A wrong line: **Void** it. It is then proposed again, worked out from the payrol
 
 - **30 Dec 2026:** built. October and November: 10 people, ₹18,444 (basic, no cap, paid days). Migration `2026-12-bonus.sql` run 30 Dec 2026.
 - **30 Dec 2026 (later):** from the wages of December 2026 the bonus is on the salary slip. On the draft December payroll: ₹5,607 for 11 people; the ten December joiners are caught up in January.
+- **31 Dec 2026 (fix):** a basic of exactly ₹21,000 a month was left out as "over ₹21,000" when the person was paid for part of a month: the slip's basic is in whole rupees, and scaling it back up to a full month landed a few paise over (₹15,581 for 23 of 31 days gives ₹21,000.48). The test now gives back the half rupee of rounding (`overBonusCeiling`), on the card and on the slip. ₹21,001 is still out.

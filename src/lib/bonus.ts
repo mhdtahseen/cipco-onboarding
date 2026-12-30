@@ -34,6 +34,9 @@ const prevMonth = (m: string) => { const y = Number(m.slice(0, 4)), mo = Number(
 /** "2026-11" → "2026-04": the first month of its accounting year */
 export const fyStart = (m: string) => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)); return `${mo >= 4 ? y : y - 1}-04`; };
 export const bonusOf = (basic: number, rate = BONUS_RATE) => Math.round((basic * rate) / 100);
+/** Is a full month's basic over the ceiling, judged from the basic earned in a part month? The slip's basic is in whole rupees, so scaling it up can land a
+ *  few paise over (basic ₹21,000 for 23 of 31 days is ₹15,581 on the slip, ₹21,000.48 scaled up): the half rupee of rounding is given back before the test. */
+export const overBonusCeiling = (basic: number, paidDays: number, daysInMonth: number) => paidDays > 0 && ((basic - 0.5) * daysInMonth) / paidDays > BONUS_WAGE_CEILING;
 
 const BASIC = /^(Basic salary|Basic pay|Dearness allowance|Daily wages)/, ALLOW = /^(House rent allowance|Special allowance|Advance bonus|Leave wages|Holiday wages)/;   // the contract format's Basic + DA is its basic
 const ARREARS = /^Arrears .*\((\d+(?:\.\d+)?) days?\)/;
@@ -62,7 +65,7 @@ export function bonusInput(past: BPast[], person: BPerson | undefined, records: 
   const priorDays = r2([...by.values()].reduce((s, x) => s + x.paid_days, 0));
   let barred: string | null = null;
   if (person?.exit_type === "terminated" && person.exit_cause && BONUS_DISQUALIFY.includes(person.exit_cause)) barred = "Dismissed for misconduct that takes the bonus away";
-  else if (mine.some((l) => { const own = splitLine(l)[0]; return own.paid_days > 0 && (own.basic * Number(l.days_in_month)) / own.paid_days > BONUS_WAGE_CEILING; })) barred = `Basic over ₹${BONUS_WAGE_CEILING.toLocaleString("en-IN")} a month`;
+  else if (mine.some((l) => { const own = splitLine(l)[0]; return overBonusCeiling(own.basic, own.paid_days, Number(l.days_in_month)); })) barred = `Basic over ₹${BONUS_WAGE_CEILING.toLocaleString("en-IN")} a month`;
   const paid = new Set(mine.flatMap((l) => (l.snapshot?.bonus || []).map((b) => b.wage_month)));
   const catchUp = [...by.values()].filter((x) => x.wage_month >= BONUS_IN_SALARY_FROM && x.basic > 0 && !paid.has(x.wage_month) && !records.some((r) => ym(r.wage_month) === x.wage_month))
     .sort((a, b) => a.wage_month.localeCompare(b.wage_month)).map((x) => ({ wage_month: x.wage_month, basic: x.basic, paid_days: r2(x.paid_days) }));
@@ -86,8 +89,7 @@ export function proposeBonus(lines: BLine[], people: BPerson[], records: BRecord
     if (days < BONUS_MIN_DAYS) { excluded.push({ employee_id: id, name, reason: `${days} paid days this year so far (needs ${BONUS_MIN_DAYS})` }); continue; }
     if (e?.exit_type === "terminated" && e.exit_cause && BONUS_DISQUALIFY.includes(e.exit_cause)) { excluded.push({ employee_id: id, name, reason: "Dismissed for misconduct that takes the bonus away" }); continue; }
     // the wage ceiling on a full month's basic (a part month is scaled up to the whole month)
-    const full = lines.filter((l) => l.employee_id === id && Number(l.paid_days) > 0).map((l) => { const own = splitLine(l)[0]; return own.paid_days > 0 ? (own.basic * Number(l.days_in_month)) / own.paid_days : 0; });
-    if (full.length && Math.max(...full) > BONUS_WAGE_CEILING) { excluded.push({ employee_id: id, name, reason: `Basic over ₹${BONUS_WAGE_CEILING.toLocaleString("en-IN")} a month` }); continue; }
+    if (lines.some((l) => { if (l.employee_id !== id) return false; const own = splitLine(l)[0]; return overBonusCeiling(own.basic, own.paid_days, Number(l.days_in_month)); })) { excluded.push({ employee_id: id, name, reason: `Basic over ₹${BONUS_WAGE_CEILING.toLocaleString("en-IN")} a month` }); continue; }
     for (const x of [...ms.values()].sort((a, b) => a.wage_month.localeCompare(b.wage_month))) {
       if (x.wage_month >= BONUS_IN_SALARY_FROM) continue;   // paid with the salary
       if (x.basic <= 0 || records.some((r) => r.employee_id === id && ym(r.wage_month) === x.wage_month)) continue;
