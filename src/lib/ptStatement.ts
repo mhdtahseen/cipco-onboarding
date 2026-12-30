@@ -10,7 +10,7 @@ export type PtMonth = { month: string; rows: PtRow[]; slabs: PtSlab[]; deducted:
 export type PtInput = { projectName: string | null; months: PtMonth[]; ptrc: string };
 
 // the wage items of a payroll line: what was earned for the days themselves (PT is on this, not on one-off additions or reimbursements)
-const WAGE_ITEM = /^(Basic salary|House rent allowance|Special allowance|Daily wages|Arrears )/;
+const WAGE_ITEM = /^(Basic salary|Basic pay|Dearness allowance|Advance bonus|Leave wages|Holiday wages|House rent allowance|Special allowance|Daily wages|Arrears )/;
 const n = (x: unknown) => Number(x) || 0;
 
 /** The slab a month's earnings fall in (Maharashtra). February's ₹300 applies to the ₹200 slab. */

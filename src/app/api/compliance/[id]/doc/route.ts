@@ -24,9 +24,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   const d = await gather(sb, invoice, pack);
   const base = `${d.project.name} ${invoice.invoice_no ?? `Bill ${invoice.bill_no}`} ${periodLabel(d.months)}`.replace(/[^\w .,-]/g, "-");
   if (xlsx) {
-    if (!["form4", "form1", "registers"].includes(part)) return new NextResponse("Excel is available for Form IV and Form I.", { status: 400 });
-    const buf = await registersExcel(d, part === "form4" ? "form4" : part === "form1" ? "form1" : "both");
-    const fname = `${part === "form4" ? "Form IV Employee Register" : part === "form1" ? "Form I Wages Register" : "Form IV and Form I"} - ${base}.xlsx`;
+    if (!["form4", "form1", "attendance", "registers"].includes(part)) return new NextResponse("Excel is available for Form IV, Form I and Form No. 14.", { status: 400 });
+    const buf = await registersExcel(d, part === "form4" ? "form4" : part === "form1" ? "form1" : part === "attendance" ? "form14" : "both");
+    const fname = `${part === "form4" ? "Form IV Employee Register" : part === "form1" ? "Form I Wages Register" : part === "attendance" ? "Form 14 Attendance Register" : "Form IV, Form I and Form 14"} - ${base}.xlsx`;
     return new NextResponse(new Uint8Array(buf), { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="${encodeURIComponent(fname)}"` } });
   }
   if (part === "registers") return new NextResponse("Bad request", { status: 400 });

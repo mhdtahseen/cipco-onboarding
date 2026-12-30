@@ -24,6 +24,7 @@ export type PackData = {
   runs: { id: string; pay_month: string; status: string }[]; lines: PLine[];
   people: Employee[];                                    // the Employees Register, in order: Sr. No. = index + 1
   holidays?: string[];
+  gatePass?: Record<string, string>;   // each person's gate pass number on this project, where it is recorded (2026-12-gate-pass.sql): Form 14, column 2
   clientCodes?: Record<string, string> | null;   // the client's own employee code per person (2026-12-client-codes.sql); null when the client does not number our people
   leave?: Record<string, number>;   // "<employee>|<date>": how much of an absent day leave paid (2026-12-leave.sql): L, or ½L   // holiday dates on this project in the window (2026-12-holidays.sql): an unmarked day shows H
   attendance: { employee_id: string; work_date: string; status: string | null; breakfast_vendor_id?: string | null; lunch_vendor_id?: string | null; dinner_vendor_id?: string | null }[];
@@ -33,6 +34,8 @@ export type PackData = {
   payments: { line_id: string; amount: number; mode: string; paid_on: string; reference: string }[];
   statutory: { id: string; kind: string; pay_month: string; amount: number; paid_on: string; challan_no: string; proof_path: string | null; files: { kind: string; path: string; name: string }[] }[];   // files: the challan, receipt and ECR attached in Payroll → Statutory (2026-12-statutory-files.sql)
   files: PackFile[]; pfRegistered: boolean; onRolls: number; ptCompanyMonths: string[];
+  linesAll?: PLine[];   // in a month's view: the payroll lines of all the pack's months
+  bonusAll?: BonusRow[];   // in a month's view: the bonus lines of all the pack's months (Form I puts a joining month's bonus on the line that paid those days)
   bonus?: BonusRow[];   // the statutory bonus lines of these wage months (2026-12-bonus.sql; none before it)
 };
 
@@ -130,6 +133,8 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
     const rows = (kc || []) as { employee_id: string; code: string }[];
     if (!ce && !ke && ((cp as { emp_code_prefix: string | null } | null)?.emp_code_prefix || rows.length)) { clientCodes = {}; rows.forEach((r) => (clientCodes![r.employee_id] = r.code)); } }
   // leave: the absent days leave paid show L / ½L on the register (empty before 2026-12-leave.sql)
+  const gatePass: Record<string, string> = {};
+  { const { data, error } = await sb.from("gate_passes").select("employee_id, pass_no").eq("project_id", pid); if (!error) ((data || []) as { employee_id: string; pass_no: string | null }[]).forEach((g) => { if (g.pass_no && String(g.pass_no).trim()) gatePass[g.employee_id] = String(g.pass_no).trim(); }); }
   const leave: Record<string, number> = {};
   if (windowFrom && windowTo) for (const c of chunks(ids)) { const { data, error } = await sb.rpc("leave_days", { p_employees: c, p_from: windowFrom, p_to: windowTo });
     if (!error) ((data || []) as { employee_id: string; on_date: string; covered: number; co?: number }[]).forEach((r) => { if (Number(r.covered) > 0) leave[`${r.employee_id}|${r.on_date}`] = Number(r.co ?? 0) > 0 ? -Number(r.covered) : Number(r.covered); }); }   // negative: comp-off
@@ -182,7 +187,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
   }
   const bonus = months.length ? (await bonusRows(sb, months.map((m) => m.slice(0, 7)), pid)).rows : [];
   return {
-    bonus, invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leave, clientCodes, leavers, exitOf, advances, recoveries, payments,
+    bonus, invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leave, gatePass, clientCodes, leavers, exitOf, advances, recoveries, payments,
     statutory: ((st || []) as any[]).map((s) => { const fs = statFiles.filter((f) => f.payment_id === s.id).map((f) => ({ kind: f.kind, path: f.path, name: f.name }));   // before the files table: the one proof on the payment
       return { ...s, pay_month: String(s.pay_month), amount: n(s.amount), files: fs.length || !s.proof_path ? fs : [{ kind: "other", path: s.proof_path, name: "Proof of payment" }] }; }), files: (filesRes.data || []) as PackFile[],
     pfRegistered: (company.pfStatus || "").trim() === PF_REGISTERED, onRolls, ptCompanyMonths,

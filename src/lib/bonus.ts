@@ -35,7 +35,8 @@ const prevMonth = (m: string) => { const y = Number(m.slice(0, 4)), mo = Number(
 export const fyStart = (m: string) => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)); return `${mo >= 4 ? y : y - 1}-04`; };
 export const bonusOf = (basic: number, rate = BONUS_RATE) => Math.round((basic * rate) / 100);
 
-const BASIC = /^(Basic salary|Daily wages)/, ALLOW = /^(House rent allowance|Special allowance)/, ARREARS = /^Arrears .*\((\d+(?:\.\d+)?) days?\)/;
+const BASIC = /^(Basic salary|Basic pay|Dearness allowance|Daily wages)/, ALLOW = /^(House rent allowance|Special allowance|Advance bonus|Leave wages|Holiday wages)/;   // the contract format's Basic + DA is its basic
+const ARREARS = /^Arrears .*\((\d+(?:\.\d+)?) days?\)/;
 /** A line's basic and paid days, split between its own month and the month before (the joining arrears) */
 export function splitLine(l: BLine): BMonth[] {
   const es = l.items.filter((i) => i.kind === "earning");

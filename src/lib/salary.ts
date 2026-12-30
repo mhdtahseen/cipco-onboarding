@@ -13,7 +13,24 @@ export type SalaryCfg = {
   employer_in_ctc: boolean;                    // CTC = gross + employer PF/admin/ESI  (false: CTC = gross)
   pt_monthly?: number | null;                  // override Professional Tax per month (blank = Maharashtra slab)
   days_per_month?: number;                     // daily wage only: working days the monthly estimate is based on (26 = 30 days less 4 weekly offs)
+  structure?: "standard" | "contract";         // "contract": the client's contract-labour format (docs/PAY_STRUCTURE.md): the gross split into Basic, DA, advance bonus, leave and holiday wages
 };
+
+/** The contract-labour pay format (JSL's "Compensation & statutory benefits" table; docs/PAY_STRUCTURE.md; user's decision 30 Dec 2026, uncapped: all of
+ *  the gross sits in the format's own rows). Basic + DA ("wages") = gross ÷ FACTOR; DA is the notified VDA; the rest is the bonus, leave and holiday wages.
+ *  Rates: Gujarat Zone II, skilled, 1 Oct 2026 to 31 Mar 2027 (to be confirmed against the notification; revised each April and October). */
+export const CONTRACT = { VDA_DAY: 72.5, DAYS: 26, BONUS_PCT: 8.33, LEAVE_PCT: 5, HOLIDAYS: 8, GRATUITY_PCT: 4.81, MIN_WAGE_MONTH: 13897, MIN_WAGE_DAY: 534.5 };
+export const CONTRACT_FACTOR = 1 + CONTRACT.BONUS_PCT / 100 + CONTRACT.LEAVE_PCT / 100 + CONTRACT.HOLIDAYS / (CONTRACT.DAYS * 12);   // 1.158941
+export const CONTRACT_DA_MONTH = Math.round(CONTRACT.VDA_DAY * CONTRACT.DAYS);   // ₹1,885
+export const isContract = (cfg: Partial<SalaryCfg> | null | undefined) => cfg?.structure === "contract";
+export type ContractSplit = { wage: number; basic: number; da: number; bonus: number; leave: number; holiday: number };
+/** A gross amount (a month's, or what was earned) in the format's rows. daMax: the DA for the period (a full month's VDA, or the VDA of the days paid).
+ *  Whole rupees; the holiday wages take the rounding so the rows add up to the gross. */
+export function contractSplit(gross: number, daMax = CONTRACT_DA_MONTH): ContractSplit {
+  const g = Math.round(gross), wage = Math.min(g, Math.round(g / CONTRACT_FACTOR)), da = Math.max(0, Math.min(Math.round(daMax), wage));
+  const bonus = Math.min(g - wage, Math.round((wage * CONTRACT.BONUS_PCT) / 100)), leave = Math.min(g - wage - bonus, Math.round((wage * CONTRACT.LEAVE_PCT) / 100));
+  return { wage, basic: wage - da, da, bonus, leave, holiday: g - wage - bonus - leave };
+}
 
 export const PF_WAGE_CEILING = 15000, ESI_CEILING = 21000;
 export const DAILY_DAYS_PER_WEEK = 6, DAILY_DEFAULT_DAYS = 26;
@@ -28,7 +45,9 @@ export const PRESETS: { key: string; label: string; cfg: Partial<SalaryCfg> }[] 
   { key: "pct_ctc", label: "Basic = 50% of CTC (engineer, CTC package)", cfg: { basic_mode: "pct_ctc", basic_value: 50, hra_pct: 40, pf_cap: true, employer_in_ctc: true } },
 ];
 
-export type Month = { basic: number; hra: number; special: number; gross: number; pf: number; esi: number; pt: number; ded: number; net: number; erPF: number; erAdmin: number; erESI: number; erTotal: number; ctc: number };
+/** Contract format: `basic` is Basic + DA together (the wages PF, ESI cover and gratuity work on), `special` the bonus, leave and holiday wages together;
+ *  the rows themselves are in `c` (basic there is Basic pay alone), with the gratuity provision that goes into the CTC. */
+export type Month = { basic: number; hra: number; special: number; gross: number; pf: number; esi: number; pt: number; ded: number; net: number; erPF: number; erAdmin: number; erESI: number; erTotal: number; ctc: number; c?: ContractSplit & { gratuity: number } };
 export type Calc = {
   cfg: SalaryCfg; monthly: Month; annual: Month; ptAnnual: number; exact: boolean; diff: number; warnings: string[];
   labels: { basic: string; hra: string; pf: string; esi: string; pt: string; special: string };
@@ -45,6 +64,15 @@ const ptYear = (pt: number) => (pt === 200 ? 2500 : pt * 12);   // ₹200 × 11 
 function build(cfg: SalaryCfg, gender: string | null | undefined, x: number): { m: Month; neg: boolean } {
   const R = Math.round, pfW = (b: number) => (cfg.pf_cap ? Math.min(b, PF_WAGE_CEILING) : b);
   let basic: number, gross: number, erPF = 0, erAdmin = 0, erESI = 0;
+  if (isContract(cfg)) {
+    // the client's format: wages (Basic + DA) = gross ÷ 1.15894; ESI when those wages are ₹21,000 or less, on the gross; gratuity 4.81% of the wages in the CTC
+    const c = contractSplit(x), covered = c.wage > 0 && c.wage <= ESI_CEILING; gross = Math.round(x);
+    const pf = cfg.pf_applicable ? R(pfW(c.wage) * PF_EE) : 0, esi = covered ? Math.ceil(gross * ESI_EE) : 0, gratuity = R((c.wage * CONTRACT.GRATUITY_PCT) / 100);
+    if (cfg.employer_in_ctc) { if (cfg.pf_applicable) { erPF = R(pfW(c.wage) * PF_ER); erAdmin = R(pfW(c.wage) * ADMIN_EDLI); } erESI = covered ? Math.ceil(gross * ESI_ER) : 0; }
+    const pt = cfg.pt_monthly != null && cfg.pt_monthly !== ("" as any) ? Number(cfg.pt_monthly) : ptSlab(gross, gender);
+    const ded = pf + esi + pt, erTotal = erPF + erAdmin + erESI;
+    return { m: { basic: c.wage, hra: 0, special: gross - c.wage, gross, pf, esi, pt, ded, net: gross - ded, erPF, erAdmin, erESI, erTotal, ctc: gross + erTotal + (cfg.employer_in_ctc ? gratuity : 0), c: { ...c, gratuity } }, neg: gross - ded < 0 };
+  }
   if (cfg.basic_mode === "pct_ctc") {
     const C = x; basic = R((C * cfg.basic_value) / 100);
     if (cfg.pf_applicable) { erPF = R(pfW(basic) * PF_ER); erAdmin = R(pfW(basic) * ADMIN_EDLI); }
@@ -68,6 +96,7 @@ function build(cfg: SalaryCfg, gender: string | null | undefined, x: number): { 
   return { m: { basic, hra, special, gross, pf, esi, pt, ded, net, erPF, erAdmin, erESI, erTotal, ctc: gross + erTotal }, neg: special < 0 || net < 0 };
 }
 
+const x12 = (c: NonNullable<Month["c"]>): NonNullable<Month["c"]> => ({ wage: c.wage * 12, basic: c.basic * 12, da: c.da * 12, bonus: c.bonus * 12, leave: c.leave * 12, holiday: c.holiday * 12, gratuity: c.gratuity * 12 });
 const pick = (m: Month, basis: SalaryCfg["basis"]) => (basis === "inhand" ? m.net : basis === "gross" ? m.gross : m.ctc);
 
 /** Daily wage: rate × working days = estimated monthly earnings. Weekly off is not a working day (unpaid unless you raise the days). */
@@ -82,9 +111,14 @@ function calcDaily(cfg: SalaryCfg, gender?: string | null): Calc | null {
   const erPF = 0, erAdmin = 0;
   const erESI = (eligible ? Math.ceil(gross * ESI_EE) : 0) + (cfg.employer_in_ctc && eligible ? Math.ceil(gross * ESI_ER) : 0), erTotal = erPF + erAdmin + erESI, ded = pf + esi + pt;
   const m: Month = { basic: gross, hra: 0, special: 0, gross, pf, esi, pt, ded, net: gross - ded, erPF, erAdmin, erESI, erTotal, ctc: gross + erTotal };
-  const ptA = m.pt === 0 ? 0 : ptYear(m.pt), A = (k: keyof Month) => m[k] * 12;
-  const annual: Month = { basic: A("basic"), hra: 0, special: 0, gross: A("gross"), pf: A("pf"), esi: A("esi"), pt: ptA, ded: 0, net: 0, erPF: A("erPF"), erAdmin: A("erAdmin"), erESI: A("erESI"), erTotal: A("erTotal"), ctc: 0 };
-  annual.ded = annual.pf + annual.esi + annual.pt; annual.net = annual.gross - annual.ded; annual.ctc = annual.gross + annual.erTotal;
+  if (isContract(cfg)) {   // the day's wage in the client's format: Basic + DA = rate ÷ 1.15894; the ESI test is on those wages; the employee's 0.75% is deducted
+    const c = contractSplit(gross, CONTRACT.VDA_DAY * days), covered = c.wage <= ESI_CEILING, gratuity = R((c.wage * CONTRACT.GRATUITY_PCT) / 100);
+    m.basic = c.wage; m.special = gross - c.wage; m.esi = covered ? Math.ceil(gross * ESI_EE) : 0; m.erESI = covered && cfg.employer_in_ctc ? Math.ceil(gross * ESI_ER) : 0; m.erTotal = m.erESI;
+    m.ded = m.pf + m.esi + m.pt; m.net = gross - m.ded; m.ctc = gross + m.erTotal + (cfg.employer_in_ctc ? gratuity : 0); m.c = { ...c, gratuity };
+  }
+  const ptA = m.pt === 0 ? 0 : ptYear(m.pt), A = (k: keyof Month) => (m[k] as number) * 12;
+  const annual: Month = { basic: A("basic"), hra: 0, special: A("special"), gross: A("gross"), pf: A("pf"), esi: A("esi"), pt: ptA, ded: 0, net: 0, erPF: A("erPF"), erAdmin: A("erAdmin"), erESI: A("erESI"), erTotal: A("erTotal"), ctc: 0, ...(m.c ? { c: x12(m.c) } : {}) };
+  annual.ded = annual.pf + annual.esi + annual.pt; annual.net = annual.gross - annual.ded; annual.ctc = annual.gross + annual.erTotal + (m.c && cfg.employer_in_ctc ? annual.c!.gratuity : 0);
   const warnings = [`Estimate: ₹${rate.toLocaleString("en-IN")} per day × ${days} working days. Actual pay follows days worked (${DAILY_DAYS_PER_WEEK}-day week, one weekly off).`];
   if (gross <= ESI_CEILING) warnings.push("Estimated monthly earnings are ₹21,000 or below, so ESI applies (0.75% employee + 3.25% employer). The employee's 0.75% is deducted from pay (from December 2026).");
   return { cfg, monthly: m, annual, ptAnnual: ptA, exact: true, diff: 0, warnings, daily: { rate, days },
@@ -97,7 +131,8 @@ export function calcSalary(cfg0: Partial<SalaryCfg>, gender?: string | null): Ca
   const amt = Number(cfg.amount); if (!amt || amt <= 0) return null;
   const target = cfg.period === "year" && cfg.basis !== "inhand" ? Math.round(amt / 12) : Math.round(amt);
   const warnings: string[] = [];
-  const direct = cfg.basis === "gross" && cfg.basic_mode !== "pct_ctc" || cfg.basis === "ctc" && cfg.basic_mode === "pct_ctc";
+  const contract = isContract(cfg), esiCut = contract ? Math.floor(ESI_CEILING * CONTRACT_FACTOR) : ESI_CEILING;   // the gross at which ESI stops
+  const direct = contract ? cfg.basis === "gross" : cfg.basis === "gross" && cfg.basic_mode !== "pct_ctc" || cfg.basis === "ctc" && cfg.basic_mode === "pct_ctc";
   let x = target, best = build(cfg, gender, x), exact = pick(best.m, cfg.basis) === target;
   if (!direct) {
     const f = (v: number) => pick(build(cfg, gender, v).m, cfg.basis);
@@ -109,7 +144,8 @@ export function calcSalary(cfg0: Partial<SalaryCfg>, gender?: string | null): Ca
       return { x: bx, d: bd };
     };
     const hi = Math.ceil(target * 2) + 5000;
-    const c = [cfg.basic_mode === "pct_ctc" ? null : seg(1, ESI_CEILING), seg(cfg.basic_mode === "pct_ctc" ? 1 : ESI_CEILING + 1, hi)].filter(Boolean) as { x: number; d: number }[];
+    const oneSeg = cfg.basic_mode === "pct_ctc" && !contract;
+    const c = [oneSeg ? null : seg(1, esiCut), seg(oneSeg ? 1 : esiCut + 1, hi)].filter(Boolean) as { x: number; d: number }[];
     if (!c.length) { x = hi; } else {
       c.sort((p, q) => p.d - q.d || q.x - p.x); x = c[0].x;
       if (c.length === 2 && c[0].d === 0 && c[1].d === 0) warnings.push("Two structures give this amount: one with ESI (gross ≤ ₹21,000) and one without. Showing the higher gross, without ESI.");
@@ -118,13 +154,16 @@ export function calcSalary(cfg0: Partial<SalaryCfg>, gender?: string | null): Ca
   }
   const m = best.m; const diff = pick(m, cfg.basis) - target;
   if (!exact) warnings.push(`Rounding: the ${cfg.basis === "inhand" ? "net in-hand" : cfg.basis === "ctc" ? "CTC" : "gross"} works out to ₹${pick(m, cfg.basis).toLocaleString("en-IN")} (₹${Math.abs(diff)} ${diff > 0 ? "above" : "below"} the target) because PF/ESI are rounded to whole rupees.`);
-  if (best.neg) warnings.push("This amount is too low for the chosen structure (special allowance or net goes negative). Adjust the basic % or HRA %.");
-  if (m.gross <= ESI_CEILING && m.gross > 0) warnings.push("Gross is ₹21,000 or below, so ESI (0.75% employee, 3.25% employer) is applied automatically.");
-  if (cfg.pf_applicable && cfg.basic_mode !== "fixed" && !cfg.pf_cap && m.basic > PF_WAGE_CEILING) warnings.push("PF is on the full basic (above the ₹15,000 ceiling). Tick ‘cap PF wage at ₹15,000’ if that is not intended.");
+  if (best.neg && !contract) warnings.push("This amount is too low for the chosen structure (special allowance or net goes negative). Adjust the basic % or HRA %.");
+  if (contract) {
+    if (m.basic < CONTRACT.MIN_WAGE_MONTH) warnings.push(`Basic + DA is ₹${m.basic.toLocaleString("en-IN")}, below the skilled minimum wage of ₹${CONTRACT.MIN_WAGE_MONTH.toLocaleString("en-IN")} a month (Gujarat Zone II). The gross needs to be at least ₹${Math.ceil(CONTRACT.MIN_WAGE_MONTH * CONTRACT_FACTOR).toLocaleString("en-IN")}, unless this person's category has a lower rate.`);
+    warnings.push(m.basic <= ESI_CEILING ? "Basic + DA is ₹21,000 or below, so ESI applies (0.75% employee, 3.25% employer, on the gross)." : "Basic + DA is above ₹21,000, so ESI does not apply. Cover this person under a workmen's compensation policy.");
+  } else if (m.gross <= ESI_CEILING && m.gross > 0) warnings.push("Gross is ₹21,000 or below, so ESI (0.75% employee, 3.25% employer) is applied automatically.");
+  if (!contract && cfg.pf_applicable && cfg.basic_mode !== "fixed" && !cfg.pf_cap && m.basic > PF_WAGE_CEILING) warnings.push("PF is on the full basic (above the ₹15,000 ceiling). Tick ‘cap PF wage at ₹15,000’ if that is not intended.");
   const ptA = m.pt === 0 ? 0 : cfg.pt_monthly != null && ("" + cfg.pt_monthly) !== "" ? ptYear(m.pt) : ptYear(m.pt);
-  const A = (k: keyof Month) => m[k] * 12;
-  const annual: Month = { basic: A("basic"), hra: A("hra"), special: A("special"), gross: A("gross"), pf: A("pf"), esi: A("esi"), pt: ptA, ded: 0, net: 0, erPF: A("erPF"), erAdmin: A("erAdmin"), erESI: A("erESI"), erTotal: A("erTotal"), ctc: 0 };
-  annual.ded = annual.pf + annual.esi + annual.pt; annual.net = annual.gross - annual.ded; annual.ctc = annual.gross + annual.erTotal;
+  const A = (k: keyof Month) => (m[k] as number) * 12;
+  const annual: Month = { basic: A("basic"), hra: A("hra"), special: A("special"), gross: A("gross"), pf: A("pf"), esi: A("esi"), pt: ptA, ded: 0, net: 0, erPF: A("erPF"), erAdmin: A("erAdmin"), erESI: A("erESI"), erTotal: A("erTotal"), ctc: 0, ...(m.c ? { c: x12(m.c) } : {}) };
+  annual.ded = annual.pf + annual.esi + annual.pt; annual.net = annual.gross - annual.ded; annual.ctc = annual.gross + annual.erTotal + (m.c && cfg.employer_in_ctc ? annual.c!.gratuity : 0);
   if (cfg.basis === "ctc" && cfg.period === "year") annual.ctc = Math.round(amt);
   const pct = cfg.basic_value;
   const labels = {
@@ -133,6 +172,7 @@ export function calcSalary(cfg0: Partial<SalaryCfg>, gender?: string | null): Ca
     pf: `Employee PF Contribution (12% of Basic${cfg.pf_cap && m.basic > PF_WAGE_CEILING ? ", capped at ₹15k statutory ceiling" : ""})`,
     esi: "Employee ESI Contribution (Gross > ₹21,000 = nil)", pt: "Professional Tax (PT - Maharashtra Standard)",
   };
+  if (contract) labels.basic = "Basic Pay + Dearness Allowance";
   return { cfg, monthly: m, annual, ptAnnual: ptA, exact, diff, warnings, labels };
 }
 
@@ -148,6 +188,7 @@ export const rupeesWords = (n: number) => `Rupees ${numToWordsIN(n)} Only`;
 export type AnnexureRow = { label: string; monthly: string; annual: string; kind?: "head" | "total" | "grand" | "row" };
 /** Rows exactly as printed in Annexure A (same order/wording as your existing letters). */
 export function annexureRows(c: Calc): AnnexureRow[] {
+  if (c.monthly.c) return contractRows(c);
   if (c.daily) return dailyRows(c);
   const m = c.monthly, a = c.annual, L = c.labels, r = (label: string, mv: number, av: number, kind: AnnexureRow["kind"] = "row"): AnnexureRow => ({ label, monthly: inr(mv), annual: inr(av), kind });
   const showEr = c.cfg.employer_in_ctc;
@@ -163,6 +204,20 @@ export function annexureRows(c: Calc): AnnexureRow[] {
     r("Total Cost to Company - CTC (A + D)", m.ctc, a.ctc, "grand"));
   return rows;
 }
+/** The client's "Compensation & statutory benefits" table, row for row, with the deductions and the net in-hand between the gross and the employer's part */
+export function contractRows(c: Calc): AnnexureRow[] {
+  const m = c.monthly, a = c.annual, x = m.c!, y = a.c!, d = c.daily, r = (label: string, mv: number, av: number, kind: AnnexureRow["kind"] = "row"): AnnexureRow => ({ label, monthly: inr(mv), annual: inr(av), kind });
+  const rows: AnnexureRow[] = [{ label: d ? `Compensation (estimate: ${inr(d.rate)} a day × ${d.days} working days)` : "Compensation", monthly: "", annual: "", kind: "head" },
+    r("Basic Pay", x.basic, y.basic), r("Dearness Allowance", x.da, y.da), r(`Advance Bonus @ ${CONTRACT.BONUS_PCT}%`, x.bonus, y.bonus), r("Leave Wages", x.leave, y.leave), r("Holiday Wages", x.holiday, y.holiday),
+    r("Gross Monthly Wages", m.gross, a.gross, "total"),
+    { label: "Employee Deductions", monthly: "", annual: "", kind: "head" },
+    ...(c.cfg.pf_applicable && m.pf ? [r("Employee PF Contribution (12% of Basic + DA)", m.pf, a.pf)] : []), ...(m.esi ? [r("Employee ESIC Contribution (0.75%)", m.esi, a.esi)] : []), r("Professional Tax", m.pt, a.pt),
+    r("Net In-Hand", m.net, a.net, "total")];
+  if (c.cfg.employer_in_ctc) rows.push({ label: "Statutory Benefits (paid by the Company)", monthly: "", annual: "", kind: "head" },
+    r("Employer PF Contribution", m.erPF + m.erAdmin, a.erPF + a.erAdmin), r("Employer ESIC Contribution (If applicable)", m.erESI, a.erESI), r("Gratuity", x.gratuity, y.gratuity),
+    r("Total Cost to Company (CTC)", m.ctc, a.ctc, "grand"));
+  return rows;
+}
 function dailyRows(c: Calc): AnnexureRow[] {
   const m = c.monthly, a = c.annual, d = c.daily!, L = c.labels, r = (label: string, mv: number, av: number, kind: AnnexureRow["kind"] = "row"): AnnexureRow => ({ label, monthly: inr(mv), annual: inr(av), kind });
   const info = (label: string, v: string): AnnexureRow => ({ label, monthly: v, annual: "", kind: "row" });
@@ -176,6 +231,13 @@ function dailyRows(c: Calc): AnnexureRow[] {
   return rows;
 }
 export function annexureNotes(c: Calc, tfa = true): string[] {
+  if (c.monthly.c) {
+    const n = [`Basic Pay and Dearness Allowance together are the wages. The statutory bonus (${CONTRACT.BONUS_PCT}%), leave wages (${CONTRACT.LEAVE_PCT}%) and holiday wages (${CONTRACT.HOLIDAYS} paid holidays a year) are worked on them and are paid every month as part of the gross wages shown; nothing further is payable for them.`,
+      "Gratuity is a provision in the cost to company. It is paid only when it becomes payable under the law.", "Professional Tax is deducted as applicable.",
+      ...(c.daily ? [`Wages are paid for each day actually worked. Monthly figures are an estimate based on ${c.daily.days} working days and will vary with actual attendance.`] : [])];
+    if (tfa) n.push("All Site Travel, Food, Lodging, and Local Transportation costs are borne directly by the company and are over and above the wages listed above.");
+    return n;
+  }
   if (c.daily) {
     const n = [`Wages are paid at the daily rate for each day actually worked. The working week is ${DAILY_DAYS_PER_WEEK} days with one weekly off, which is not a working day. Monthly figures are an estimate based on ${c.daily.days} working days and will vary with actual attendance.`,
       "Professional Tax is deducted per Maharashtra rules on the month's actual earnings (₹200/month for 11 months, ₹300 for February)."];

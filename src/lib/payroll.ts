@@ -1,4 +1,4 @@
-import { DEFAULT_CFG, ESI_CEILING, PF_WAGE_CEILING, calcSalary, ptSlab, type SalaryCfg } from "./salary";
+import { CONTRACT, CONTRACT_FACTOR, DEFAULT_CFG, ESI_CEILING, PF_WAGE_CEILING, calcSalary, isContract, ptSlab, type SalaryCfg } from "./salary";
 import { PF_HIDDEN_MONTHS } from "./compliance";
 import { BONUS_IN_SALARY_FROM, BONUS_MIN_DAYS, BONUS_RATE, BONUS_WAGE_CEILING, bonusOf, type BonusInput, type SalaryBonus } from "./bonus";
 
@@ -118,24 +118,27 @@ export const cfgOn = (e: Pick<PayEmp, "salary">, revs: Revision[], date: string)
   return hit ? hit.salary : e.salary;
 };
 
-type Part = { label: string; from: string; to: string; n: number; paid: number; lop: number; gross: number; basic: number; hra: number; special: number; pf: number; erPF: number; erAdmin: number; esi: number; erESI: number; rateOrGross: number };
+type Part = { label: string; from: string; to: string; n: number; paid: number; lop: number; gross: number; basic: number; hra: number; special: number; pf: number; erPF: number; erAdmin: number; esi: number; erESI: number; rateOrGross: number;
+  c?: { gross: number; wage: number; da: number } };   // the part of it earned on the contract-labour format (docs/PAY_STRUCTURE.md): its gross, Basic + DA, and the DA in that
 /** One wage month's worth of pay for a window of days, split wherever the salary changed inside it. */
 function wagePart(e: PayEmp, revs: Revision[], ym: string, from: string, to: string, counts: Counts, label: string, offAsLop = false, only: Set<string> | null = null): { part: Part; kind: "salaried" | "daily"; cfg: SalaryCfg; perDay: number; blockers: string[] } | { blockers: string[] } {
   const n = daysIn(ym); const segs: { cfg: Partial<SalaryCfg> | null; dates: string[] }[] = [];
   for (const d of eachDay(from, to)) { if (only && !only.has(d)) continue; const c = cfgOn(e, revs, d); const last = segs[segs.length - 1]; if (last && JSON.stringify(last.cfg) === JSON.stringify(c)) last.dates.push(d); else segs.push({ cfg: c, dates: [d] }); }
-  let gross = 0, basic = 0, hra = 0, paid = 0, lop = 0, kind: "salaried" | "daily" = "salaried"; let cfgLast: SalaryCfg = DEFAULT_CFG, perDay = 0, calcLast: ReturnType<typeof calcSalary> = null;
+  let gross = 0, basic = 0, hra = 0, paid = 0, lop = 0, cG = 0, cW = 0, cDa = 0, kind: "salaried" | "daily" = "salaried"; let cfgLast: SalaryCfg = DEFAULT_CFG, perDay = 0, calcLast: ReturnType<typeof calcSalary> = null;
   for (const s of segs) {
     const cfg = { ...DEFAULT_CFG, ...(s.cfg || {}) } as SalaryCfg; const calc = calcSalary(cfg, e.gender); if (!calc) return { blockers: [`${e.full_name}: no salary set`] };
     cfgLast = cfg; calcLast = calc; kind = cfg.basis === "daily" ? "daily" : "salaried";
-    if (kind === "daily") { const rate = Number(cfg.amount); let w = 0; for (const d of s.dates) { const st = counts.status[d]; w += st === "present" || st === "holiday" ? 1 : st === "half" ? 0.5 + (counts.cover[d] || 0) : st === "absent" ? counts.cover[d] || 0 : 0; } paid += w; gross += rate * w; basic += rate * w; perDay = rate; }
+    if (kind === "daily") { const rate = Number(cfg.amount); let w = 0; for (const d of s.dates) { const st = counts.status[d]; w += st === "present" || st === "holiday" ? 1 : st === "half" ? 0.5 + (counts.cover[d] || 0) : st === "absent" ? counts.cover[d] || 0 : 0; } paid += w; gross += rate * w; perDay = rate;
+      if (isContract(cfg)) { const wg = rate / CONTRACT_FACTOR; basic += wg * w; cG += rate * w; cW += wg * w; cDa += Math.min(CONTRACT.VDA_DAY, wg) * w; } else basic += rate * w; }   // contract format: Basic + DA = the day's wage ÷ 1.15894
     else { const m = calc.monthly; let pd = 0, lp = 0; for (const d of s.dates) { const st = counts.status[d]; if (st === "present" || st === "holiday" || (st === "off" && !offAsLop)) pd += 1;   // offAsLop: this person's off days (a marked Off and the weekly off) are unpaid this month, chosen on the payroll run
-           else if (st === "half") { const cv = counts.cover[d] || 0; pd += 0.5 + cv; lp += 0.5 - cv; } else if (st === "absent") { const cv = counts.cover[d] || 0; pd += cv; lp += 1 - cv; } else lp += 1; } paid += pd; lop += lp; const ratio = pd / n; gross += m.gross * ratio; basic += m.basic * ratio; hra += m.hra * ratio; perDay = m.gross / n; }
+           else if (st === "half") { const cv = counts.cover[d] || 0; pd += 0.5 + cv; lp += 0.5 - cv; } else if (st === "absent") { const cv = counts.cover[d] || 0; pd += cv; lp += 1 - cv; } else lp += 1; } paid += pd; lop += lp; const ratio = pd / n; gross += m.gross * ratio; basic += m.basic * ratio; hra += m.hra * ratio; perDay = m.gross / n;
+           if (m.c) { cG += m.gross * ratio; cW += m.basic * ratio; cDa += m.c.da * ratio; } }
   }
   const G = R(gross), B = R(basic), H = R(hra), S = G - B - H; const cfg = cfgLast; const wage = cfg.pf_cap ? Math.min(B, PF_WAGE_CEILING) : B;
   const daily = kind === "daily";   // daily-wage workers: no PF (and no employer PF / EDLI); the company pays their ESI; Professional Tax applies to everyone, on the month's earnings
   const pf = cfg.pf_applicable && !daily ? R(wage * PF_EE) : 0; const eligible = !!calcLast && esiCovered(calcLast.monthly.basic, calcLast.monthly.gross); const esiBase = esiWages(B, G); const esi = eligible ? Math.ceil(esiBase * ESI_EE - 1e-9) : 0;   // a daily wage is all basic, so its ESI wages are the whole wage
   const erPF = cfg.employer_in_ctc && cfg.pf_applicable && !daily ? R(wage * PF_ER) : 0, erAdmin = cfg.employer_in_ctc && cfg.pf_applicable && !daily ? R(wage * ADMIN_EDLI) : 0, erESI = eligible ? Math.ceil(esiBase * ESI_ER - 1e-9) : 0;   // the employer's 3.25% is due for every covered person, whatever the salary structure
-  return { part: { label, from, to, n, paid, lop, gross: G, basic: B, hra: H, special: S, pf, erPF, erAdmin, esi, erESI, rateOrGross: kind === "daily" ? Number(cfg.amount) : calcLast!.monthly.gross }, kind, cfg, perDay, blockers: [] };
+  return { part: { label, from, to, n, paid, lop, gross: G, basic: B, hra: H, special: S, pf, erPF, erAdmin, esi, erESI, rateOrGross: kind === "daily" ? Number(cfg.amount) : calcLast!.monthly.gross, ...(cG > 0 ? { c: { gross: Math.min(G, R(cG)), wage: Math.min(B, R(cW)), da: Math.min(R(cDa), R(cW)) } } : {}) }, kind, cfg, perDay, blockers: [] };
 }
 
 // The wage items of a saved line (not bonuses, waivers or revision arrears): what was paid for the days themselves.
@@ -203,8 +206,17 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   if (mode === "bank" && !(e.account_no && e.ifsc)) out.warnings.push(`${e.full_name}: bank account or IFSC missing`);
   if (mode === "upi" && !e.upi_id) out.warnings.push(`${e.full_name}: UPI ID missing`);
   const { part, kind, cfg, perDay } = cur; const items: Item[] = [];
-  if (kind === "daily") items.push({ kind: "earning", label: `Daily wages (₹${R(part.rateOrGross).toLocaleString("en-IN")} × ${part.paid} days)`, amount: part.gross });
-  else { items.push({ kind: "earning", label: "Basic salary", amount: part.basic }); if (part.hra) items.push({ kind: "earning", label: "House rent allowance", amount: part.hra }); if (part.special) items.push({ kind: "earning", label: "Special allowance", amount: part.special }); }
+  // the earnings. On the contract-labour format (docs/PAY_STRUCTURE.md) the same pay is shown in the client's rows: Basic, DA, advance bonus, leave and
+  // holiday wages, each a fixed share of what was earned (the holiday wages take the rounding); anything earned on the usual structure keeps its own rows.
+  const cs = part.c, stdG = part.gross - (cs?.gross ?? 0), stdB = part.basic - (cs?.wage ?? 0); let cBonus = 0;
+  if (kind === "daily") { if (!cs) items.push({ kind: "earning", label: `Daily wages (₹${R(part.rateOrGross).toLocaleString("en-IN")} × ${part.paid} days)`, amount: part.gross }); else if (stdG > 0) items.push({ kind: "earning", label: "Daily wages", amount: stdG }); }
+  else if (!cs || stdG > 0) { items.push({ kind: "earning", label: "Basic salary", amount: stdB }); if (part.hra) items.push({ kind: "earning", label: "House rent allowance", amount: part.hra }); const sp = stdG - stdB - part.hra; if (sp) items.push({ kind: "earning", label: "Special allowance", amount: sp }); }
+  if (cs) { const extra = cs.gross - cs.wage, leaveW = Math.min(extra, R((cs.wage * CONTRACT.LEAVE_PCT) / 100)); cBonus = Math.min(extra - leaveW, R((cs.wage * CONTRACT.BONUS_PCT) / 100));
+    items.push({ kind: "earning", label: kind === "daily" ? `Daily wages: basic pay (₹${R(part.rateOrGross).toLocaleString("en-IN")} a day in all × ${part.paid} days)` : stdG > 0 ? "Basic pay" : "Basic salary", amount: cs.wage - cs.da });
+    if (cs.da) items.push({ kind: "earning", label: "Dearness allowance", amount: cs.da });
+    if (cBonus) items.push({ kind: "earning", label: `Advance bonus (${CONTRACT.BONUS_PCT}% of Basic + DA)`, amount: cBonus });
+    if (leaveW) items.push({ kind: "earning", label: "Leave wages", amount: leaveW });
+    if (extra - leaveW - cBonus) items.push({ kind: "earning", label: "Holiday wages", amount: extra - leaveW - cBonus }); }
   let earnings = part.gross, pf = part.pf, esi = part.esi, erPF = part.erPF, erAdmin = part.erAdmin, erESI = part.erESI;
   let esiW = part.esi || part.erESI ? esiWages(part.basic, part.gross) : 0;   // the month's wages the 4% is on, recorded on the line (snapshot.esi_wages)
   if (arr && "part" in arr) { const a = arr.part; items.push({ kind: "earning", label: `Arrears ${fmtShort(a.from)} to ${fmtShort(a.to)} (${a.paid} days)`, amount: a.gross }); earnings += a.gross; pf += a.pf; esi += a.esi; erPF += a.erPF; erAdmin += a.erAdmin; erESI += a.erESI; if (a.esi || a.erESI) esiW += esiWages(a.basic, a.gross); }
@@ -247,20 +259,24 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   // Statutory bonus, paid with the salary from BONUS_IN_SALARY_FROM (docs/BONUS.md): 8.33% of the basic earned, for each wage month this run pays (its own
   // month, a joining month paid as arrears) and any earlier month still owed, once the person has 30 paid days in the accounting year. Not for a full
   // month's basic over the ceiling, or anyone barred. On top of the pay; ESIC counts a bonus paid monthly as wages, so it is in the ESI wages of a covered person.
-  const bonusPaid: SalaryBonus[] = [];
+  const bonusPaid: SalaryBonus[] = []; const aPart = arr && "part" in arr ? arr.part : null;
+  // on the contract-labour format the bonus is one of the rows of the pay itself: recorded for Form C, nothing added on top
+  if (aPart?.c) { const ab = R((aPart.c.wage * CONTRACT.BONUS_PCT) / 100); if (ab > 0) bonusPaid.push({ wage_month: aPart.from.slice(0, 7), basic: aPart.c.wage, paid_days: aPart.paid, amount: ab }); }
+  if (cBonus > 0) bonusPaid.push({ wage_month: wm, basic: cs!.wage, paid_days: part.paid, amount: cBonus });
   if (bonus && !bonus.barred) {
-    const due = [...(arr && "part" in arr ? [{ wage_month: arr.part.from.slice(0, 7), basic: arr.part.basic, paid_days: arr.part.paid }] : []), { wage_month: wm, basic: part.basic, paid_days: part.paid }];
-    const days = bonus.priorDays + due.reduce((t, x) => t + x.paid_days, 0), full = part.paid > 0 ? (part.basic * part.n) / part.paid : 0;
-    if (days >= BONUS_MIN_DAYS && full <= BONUS_WAGE_CEILING) {
+    const due = [...(aPart && !aPart.c ? [{ wage_month: aPart.from.slice(0, 7), basic: aPart.basic, paid_days: aPart.paid }] : []), ...(cs ? [] : [{ wage_month: wm, basic: part.basic, paid_days: part.paid }])];
+    const days = bonus.priorDays + part.paid + (aPart?.paid ?? 0), full = !cs && part.paid > 0 ? (part.basic * part.n) / part.paid : 0;   // the ceiling is on the usual structure's basic
+    if (days >= BONUS_MIN_DAYS && full <= BONUS_WAGE_CEILING) { let onTop = 0;
       for (const x of [...bonus.catchUp, ...due].sort((a, b) => a.wage_month.localeCompare(b.wage_month))) {
         if (x.wage_month < BONUS_IN_SALARY_FROM || x.basic <= 0 || bonusPaid.some((b) => b.wage_month === x.wage_month)) continue;
         const amount = bonusOf(x.basic); if (amount <= 0) continue;
-        bonusPaid.push({ wage_month: x.wage_month, basic: R(x.basic), paid_days: x.paid_days, amount });
+        bonusPaid.push({ wage_month: x.wage_month, basic: R(x.basic), paid_days: x.paid_days, amount }); onTop += amount;
         items.push({ kind: "earning", label: `Statutory bonus (advance), ${monthName(x.wage_month)}: ${BONUS_RATE}% of basic ₹${R(x.basic).toLocaleString("en-IN")}`, amount }); earnings += amount;
       }
-      if (esi > 0 || erESI > 0) esiW += bonusPaid.reduce((t, b) => t + b.amount, 0);
+      if (esi > 0 || erESI > 0) esiW += onTop;
     }
   }
+  bonusPaid.sort((a, b) => a.wage_month.localeCompare(b.wage_month));
   // the shares on the person's whole month (pay, arrears, overtime and bonus), each rounded up once
   if ((esi > 0 || erESI > 0) && esiW > 0) { esi = Math.ceil(esiW * ESI_EE - 1e-9); erESI = Math.ceil(esiW * ESI_ER - 1e-9); }
   erPF = Math.max(0, erPF); erAdmin = Math.max(0, erAdmin); erESI = Math.max(0, erESI);
@@ -296,7 +312,7 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   const waivedDays = kind === "salaried" ? Math.min(waived, part.lop) : 0;
   if (kind === "salaried" && waived > part.lop) out.warnings.push(`${e.full_name}: ${waived} LOP days waived but only ${part.lop} were lost, so the waiver pays for ${waived - part.lop} extra`);
   out.line = { kind, days_in_month: part.n, paid_days: part.paid + waivedDays, lop_days: part.lop - waivedDays, gross, deductions, net, pf_emp: pf, pf_er: erPF, pf_admin: erAdmin, esi_emp: esi, esi_er: erESI, pt, er_total: erPF + erAdmin + erESI + (esiDed ? 0 : esi), pay_mode: mode, items,
-    snapshot: { ...(bonusPaid.length ? { bonus: bonusPaid } : {}), esi_rule: ESI_RULE, esi_wages: esi || erESI ? Math.max(0, Math.round(esiW * 100) / 100) : 0, name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, on_call: oc ? { days: ocDays, visit_paid: visitPaid } : null, final_for: final ? wm : null, ot: otRows, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday, leave: counts.leave }, leave_balance: leaveBalance, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
+    snapshot: { ...(bonusPaid.length ? { bonus: bonusPaid } : {}), ...(cs ? { structure: "contract" } : {}), esi_rule: ESI_RULE, esi_wages: esi || erESI ? Math.max(0, Math.round(esiW * 100) / 100) : 0, name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, on_call: oc ? { days: ocDays, visit_paid: visitPaid } : null, final_for: final ? wm : null, ot: otRows, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday, leave: counts.leave }, leave_balance: leaveBalance, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
   return out;
 }
 

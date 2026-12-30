@@ -58,6 +58,6 @@ ok(oct.statutory.length === 1 && nov.statutory.length === 0 && oct.files.some((f
   if (process.env.REC_OUT) (await import("node:fs")).writeFileSync(process.env.REC_OUT, await buildPart(x, states, "recoveries", opts));
   if (process.env.MONTHLY_OUT) (await import("node:fs")).writeFileSync(process.env.MONTHLY_OUT, await buildPart(x, states, "form1", opts));
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await registersExcel(x, "both")) as unknown as ArrayBuffer);
-  ok(wb.worksheets.map((w) => w.name).join("|") === "Form IV Oct 2026|Form IV Nov 2026|Form I Oct 2026|Form I Nov 2026", "the Excel has a Form IV and a Form I sheet for each month");
+  ok(wb.worksheets.map((w) => w.name).join("|") === "Form IV Oct 2026|Form IV Nov 2026|Form I Oct 2026|Form I Nov 2026|Form 14 Oct 2026|Form 14 Nov 2026", "the Excel has a Form IV, a Form I and a Form 14 sheet for each month");
   console.log(`${pass} passed, ${fail} failed`); process.exitCode = fail ? 1 : 0;
 })();

@@ -14,7 +14,7 @@ export const ITEMS: ItemDef[] = [
   { key: "payment_proof", no: 4, label: "Payment Proof", kind: "upload", help: "The bank statement or transfer confirmation of each month's salaries. Uploaded once for a month and used by every bill of the project that covers it." },
   { key: "payslips", no: 5, label: "Pay slip / Salary Slip", kind: "generated", help: "Every salary slip of these months." },
   { key: "recoveries", no: 6, label: "Register for Loan / Recoveries", kind: "generated", help: "Advances given and recovered from salaries." },
-  { key: "attendance", no: 7, label: "Attendance Register", kind: "generated", help: "The month's attendance, day by day." },
+  { key: "attendance", no: 7, label: "Attendance Register (Form No. 14)", kind: "generated", help: "The muster roll in the client's format: a mark for each date, then the man-days worked, lost, on holiday and paid. Column 2 is the gate pass ID: the client's employee code (or a gate pass number recorded on the gate pass screen); the serial in the employee register until a person has one." },
   { key: "pf", no: 8, label: "PF Challan, ECR copy and payment receipt", kind: "upload", help: "For each month: the challan, the ECR and the payment receipt." },
   { key: "esi", no: 9, label: "ESI contribution statement, challan and payment receipt", kind: "upload", help: "For each month with ESI due: the statement of covered people (made by the app) and the challan, contribution statement and receipt attached to the payment in Payroll → Statutory." },
   { key: "pt", no: 10, label: "Professional Tax payments, challans and receipt", kind: "upload", help: "The PT challan and receipt of each month, attached to the payment in Payroll → Statutory." },

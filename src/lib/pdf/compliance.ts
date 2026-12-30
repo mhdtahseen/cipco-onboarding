@@ -28,7 +28,7 @@ export const heads = (x: PackData) => ({
   establishment: `${x.client || x.project.name}${x.project.location ? `, ${x.project.location}` : ""}`, owner: x.project.name, employer: COMPANY.name, pan: companyPan(),
 });
 
-export type Col = { h: string; w: number; align?: "left" | "right" | "center" };
+export type Col = { h: string; w: number; align?: "left" | "right" | "center"; no?: string };   // no: the number printed under the head, where the client's format numbers its columns its own way
 export type Cell = string | { photo: Uint8Array | null };
 export type Table = { size: [number, number]; title: string; sub?: string; rule?: string; meta: [string, string][]; cols: Col[]; rows: Cell[][]; numbers?: boolean; font?: number; minRowH?: number; empty?: string; foot?: string;
   /** go on from this point of a page already started (only the column heads are drawn there); a new page, with the full title block, if there is no room */
@@ -55,13 +55,13 @@ export async function table(doc: PDFDocument, f: Fonts, t: Table): Promise<{ pag
     // column heads
     t.cols.forEach((c, i) => { page.drawRectangle({ x: xs[i], y: y - headH, width: ws[i], height: headH, color: HEAD, borderColor: RULE, borderWidth: 0.5 }); const pad = (headH - headLines[i].length * (hs + 1.4)) / 2; headLines[i].forEach((l, j) => { const lw = f.bold.widthOfTextAtSize(l, hs); text(page, l, xs[i] + (ws[i] - lw) / 2, y - pad - (j + 1) * (hs + 1.4) + 2, hs, f.bold); }); });
     y -= headH;
-    if (t.numbers !== false) { t.cols.forEach((_, i) => { page.drawRectangle({ x: xs[i], y: y - 11, width: ws[i], height: 11, borderColor: RULE, borderWidth: 0.5 }); const s = String(i + 1), sw = f.bold.widthOfTextAtSize(s, 6.5); text(page, s, xs[i] + (ws[i] - sw) / 2, y - 8, 6.5, f.bold); }); y -= 11; }
+    if (t.numbers !== false) { t.cols.forEach((_, i) => { page.drawRectangle({ x: xs[i], y: y - 11, width: ws[i], height: 11, borderColor: RULE, borderWidth: 0.5 }); const s = t.cols[i].no ?? String(i + 1), sw = f.bold.widthOfTextAtSize(s, 6.5); text(page, s, xs[i] + (ws[i] - sw) / 2, y - 8, 6.5, f.bold); }); y -= 11; }
     text(page, `${COMPANY.name} · ${t.title}${t.sub ? ` · ${t.sub}` : ""} · page ${pageNo}`, M, 12, 6.5, f.reg, MUTE);
   };
   const heads = () => {   // the column heads (and their numbers) at y on the current page
     t.cols.forEach((c, i) => { page.drawRectangle({ x: xs[i], y: y - headH, width: ws[i], height: headH, color: HEAD, borderColor: RULE, borderWidth: 0.5 }); const pad = (headH - headLines[i].length * (hs + 1.4)) / 2; headLines[i].forEach((l, j) => { const lw = f.bold.widthOfTextAtSize(l, hs); text(page, l, xs[i] + (ws[i] - lw) / 2, y - pad - (j + 1) * (hs + 1.4) + 2, hs, f.bold); }); });
     y -= headH;
-    if (t.numbers !== false) { t.cols.forEach((_, i) => { page.drawRectangle({ x: xs[i], y: y - 11, width: ws[i], height: 11, borderColor: RULE, borderWidth: 0.5 }); const s2 = String(i + 1), sw = f.bold.widthOfTextAtSize(s2, 6.5); text(page, s2, xs[i] + (ws[i] - sw) / 2, y - 8, 6.5, f.bold); }); y -= 11; }
+    if (t.numbers !== false) { t.cols.forEach((_, i) => { page.drawRectangle({ x: xs[i], y: y - 11, width: ws[i], height: 11, borderColor: RULE, borderWidth: 0.5 }); const s2 = t.cols[i].no ?? String(i + 1), sw = f.bold.widthOfTextAtSize(s2, 6.5); text(page, s2, xs[i] + (ws[i] - sw) / 2, y - 8, 6.5, f.bold); }); y -= 11; }
   };
   if (t.at && t.at.y - (headH + 11 + 30) > M + 10) { page = t.at.page; y = t.at.y; pageNo = 1; heads(); } else start();
   if (!t.rows.length) { text(page, t.empty ?? "Nil", M + 6, y - 16, 9, f.ital, MUTE); y -= 24; }
@@ -111,17 +111,22 @@ export async function form4(doc: PDFDocument, f: Fonts, x: PackData, photos: Rec
 const earned = (l: PLine, re: RegExp) => l.items.filter((i) => i.kind === "earning" && re.test(i.label)).reduce((s, i) => s + Number(i.amount || 0), 0);
 export function form1Spec(x: PackData) {
   const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
-  const cols: Col[] = [["Sr. No. in Employee Register", 3], ["Employee Code", 3.8], ["Name of the Employee", 8], ["Designation", 5.5], ["Department", 4.5], ["Duration of Payment of Wages (Monthly / Fortnightly / Weekly / Daily / Piece-rated)", 6.5], ["Wage Period From", 4.2], ["Wage Period To", 4.2], ["Total No. of Days Worked During the Period", 4.2], ["Rates of Wages - Basic", 4.5], ["Rates of Wages - DA", 3.5], ["Advance Bonus", 3.5], ["Leave Wages", 3.5], ["Holiday Wages", 3.5], ["Overtime Earnings", 3.8], ["Nature of Acts and Omissions for Which Fine Imposed, with Date", 6.5], ["Amount of Fine Imposed", 3.8], ["Damage or loss caused to the employer by neglect or default of the employee", 6.5], ["Amount of Deduction from Wages", 4.5], ["Total Amount of Wages Paid", 4.8], ["Date of Payment", 4.2], ["Employee Signature / Attendance", 5]]
-    .map(([hh, w], i) => ({ h: hh as string, w: w as number, align: i === 0 ? "center" : i >= 8 && i <= 18 && i !== 15 && i !== 17 ? "right" : undefined }));
+  const cols: Col[] = [["Sr. No. in Employee Register", 3], ["Name of the Employee", 8], ["Designation", 5.5], ["Department", 4.5], ["Duration of Payment of Wages (Monthly / Fortnightly / Weekly / Daily / Piece-rated)", 6.5], ["Wage Period From", 4.2], ["Wage Period To", 4.2], ["Total No. of Days Worked During the Period", 4.2], ["Rates of Wages - Basic", 4.5], ["Rates of Wages - DA", 3.5], ["Advance Bonus", 3.5], ["Leave Wages", 3.5], ["Holiday Wages", 3.5], ["Overtime Earnings", 3.8], ["Nature of Acts and Omissions for Which Fine Imposed, with Date", 6.5], ["Amount of Fine Imposed", 3.8], ["Damage or loss caused to the employer by neglect or default of the employee", 6.5], ["Amount of Deduction from Wages", 4.5], ["Total Amount of Wages Paid", 4.8], ["Date of Payment", 4.2], ["Employee Signature / Attendance", 5]]
+    // the client's template (Form I as sent, 31 Dec 2026): no employee code column; Advance Bonus, Leave Wages and Holiday Wages carry no number, and the numbering goes on from 13
+    .map(([hh, w], i) => ({ h: hh as string, w: w as number, align: i === 0 ? "center" : i >= 7 && i <= 17 && i !== 14 && i !== 16 ? "right" : undefined, no: i < 10 ? String(i + 1) : i < 13 ? "" : String(i) }));
   const paidOn = (l: PLine) => x.payments.filter((p) => p.line_id === l.id).map((p) => p.paid_on).sort().pop();
+  // Advance Bonus: what is on the slip, and the bonus paid as a separate payout for these wages (October and November 2026; docs/BONUS.md), so the column
+  // agrees with Form C. A joining month paid as arrears in the next run has no line of its own: its bonus goes on the line that paid those days.
+  const sep = (x.bonusAll ?? x.bonus ?? []).filter((b) => !b.with_salary), every = x.linesAll ?? x.lines;
+  const bonusOut = (l: PLine) => sep.filter((b) => b.employee_id === l.employee_id && (`${b.wage_month}-01` === l.pay_month || (`${b.wage_month}-01` < l.pay_month && !every.some((o) => o.employee_id === l.employee_id && o.pay_month === `${b.wage_month}-01`) && !every.some((o) => o.employee_id === l.employee_id && o.pay_month > `${b.wage_month}-01` && o.pay_month < l.pay_month)))).reduce((t, b) => t + b.amount, 0);
   const rows: Cell[][] = [];
   for (const m of x.months) {
     const ls = x.lines.filter((l) => l.pay_month === m).sort((a, b) => (srOf[a.employee_id] ?? 999) - (srOf[b.employee_id] ?? 999));
     ls.forEach((l) => {
       const s = l.snapshot || {}; const daily = l.kind === "daily";
-      const basic = daily ? Number(s.rate || 0) : earned(l, /^Basic salary/) && l.paid_days ? Math.round((earned(l, /^Basic salary/) / l.paid_days) * l.days_in_month) : 0;
-      rows.push([String(srOf[l.employee_id] ?? ""), codeOf(x, { id: l.employee_id, emp_no: s.emp_no }), s.name ?? "", s.designation ?? "", s.department ?? "", "Monthly",   /* wages are paid monthly, daily-wage workers included (their rate stays per day, column 9) */ d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
-        `${amt(basic)}${daily ? " /day" : " /month"}`, "0.00", amt(earned(l, /^Statutory bonus/)), "0.00", "0.00", amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net), d(paidOn(l)), ""]);
+      const basic = daily ? (s.structure === "contract" && l.paid_days ? Math.round((earned(l, /^Daily wages: basic pay/) / l.paid_days) * 100) / 100 : Number(s.rate || 0)) : earned(l, /^Basic salary/) && l.paid_days ? Math.round((earned(l, /^Basic salary/) / l.paid_days) * l.days_in_month) : 0;
+      rows.push([String(srOf[l.employee_id] ?? ""), s.name ?? "", s.designation ?? "", s.department ?? "", "Monthly",   /* wages are paid monthly, daily-wage workers included (their rate stays per day, column 9) */ d(s.window?.from ?? m), d(s.window?.to ?? monthEndOf(m)), days(l.paid_days),
+        `${amt(basic)}${daily ? " /day" : " /month"}`, amt(earned(l, /^Dearness allowance/)), amt(earned(l, /^(Statutory bonus|Advance bonus)/) + bonusOut(l)), amt(earned(l, /^Leave wages/)), amt(earned(l, /^Holiday wages/)), amt(earned(l, /overtime/i)), "Nil", "0.00", "Nil", amt(l.deductions), amt(l.net), d(paidOn(l)), ""]);
     });
   }
   return { cols, rows };
@@ -233,26 +238,55 @@ export async function recoveriesTable(doc: PDFDocument, f: Fonts, x: PackData) {
   }
 }
 
-// ---------- 7. Attendance register (a page set per month) ----------
+// ---------- 7. Attendance register: Form No. 14, the muster roll (a page set per month) ----------
+// The client's format (Gujarat OSH & Working Conditions Rules, 2025, Rule 29(1)(b); the template sent on 31 Dec 2026; docs/COMPLIANCE_PACK.md). One row a
+// person (column 2: the gate pass ID, which at this client is the client's own employee code; the register serial until a person has one), a mark for each calendar date, then the man-days: worked, lost (strike, lay-off and lockout are not kept in the app: nil), holidays, paid weekly
+// offs, and paid in all. A half day is half worked and half leave without pay; leave and comp-off are leave with pay; a weekly off is a paid holiday for
+// salaried staff only (a daily wage is not paid for it). "Paid in all" is the payroll's paid days once the month's payroll is approved.
 const DAYN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-export async function attendanceTable(doc: PDFDocument, f: Fonts, x: PackData) {
-  const h = heads(x); const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
+export const FORM14 = { title: "FORM NO. 14 – ATTENDANCE REGISTER (MUSTER ROLL)", rule: "Gujarat OSH & Working Conditions Rules, 2025 – Rule 29(1)(b). Use daily attendance marks for each calendar date.",
+  foot: "P present · ½ half day · A absent (leave without pay) · L leave with pay · ½L half leave, half absent · CO comp-off (with pay) · WO weekly off · H festival or national holiday · M on site, meals only (not on duty, not paid) · – before joining or after leaving · blank: not marked. Strike, lay-off and lockout: nil." };
+export const form14Meta = (x: PackData, m: string): [string, string][] => { const h = heads(x); return [["Establishment / Factory", h.establishment], ["Month and Year", monthLabel(m)], ["Employer / Manager", h.owner], ["Department / Contractor (if applicable)", h.employer]]; };
+/** Form 14 for one month (x is that month's view, or the whole pack with `m` one of its months). excel: the dates as the template writes them (1/12/2026). */
+export function form14Spec(x: PackData, m: string, excel = false): { cols: Col[]; rows: string[][] } {
+  const srOf = Object.fromEntries(x.people.map((e, i) => [e.id, i + 1]));
   const mark: Record<string, string> = {}; const ate = new Set<string>();
   x.attendance.forEach((r) => { if (r.status) mark[`${r.employee_id}|${r.work_date}`] = r.status; if (r.breakfast_vendor_id || r.lunch_vendor_id || r.dinner_vendor_id) ate.add(`${r.employee_id}|${r.work_date}`); });
-  const CODE: Record<string, string> = { present: "P", absent: "A", half: "½", off: "WO" };
   const hol = new Set(x.holidays ?? []);   // holidays: H on a day with no mark (the weekly off stays WO)
-  for (const m of x.months) {
-    const end = monthEndOf(m); const n = Number(end.slice(8, 10)); const dates = Array.from({ length: n }, (_, i) => `${m.slice(0, 8)}${String(i + 1).padStart(2, "0")}`);
-    const who = x.people.filter((e) => dates.some((dt) => mark[`${e.id}|${dt}`]) || x.lines.some((l) => l.pay_month === m && l.employee_id === e.id));
-    const rows: Cell[][] = who.map((e) => {
-      const cells = dates.map((dt) => { if ((e.join_date && dt < e.join_date) || (e.left_on && dt > e.left_on)) return ate.has(`${e.id}|${dt}`) ? "M" : "–"; const s = mark[`${e.id}|${dt}`]; const lv = x.leave?.[`${e.id}|${dt}`] ?? 0; if (s === "absent" && lv < 0) return "CO"; if (s === "absent" && lv > 0) return lv >= 1 ? "L" : "½L"; if (s) return CODE[s] ?? ""; return e.week_off && DAYN[new Date(dt + "T00:00:00Z").getUTCDay()] === e.week_off ? "WO" : hol.has(dt) ? "H" : ""; });
-      const cnt = (c: string) => cells.filter((v) => v === c).length; const line = x.lines.find((l) => l.pay_month === m && l.employee_id === e.id);
-      return [String(srOf[e.id]), e.full_name, e.designation ?? "", ...cells, String(cnt("P")), String(cnt("½")), String(cnt("A") + cnt("½L") * 0.5), String(cnt("L") + cnt("½L") * 0.5 + cnt("CO")), String(cnt("WO")), line ? days(line.paid_days) : ""];
+  const end = monthEndOf(m); const n = Number(end.slice(8, 10)); const dates = Array.from({ length: n }, (_, i) => `${m.slice(0, 8)}${String(i + 1).padStart(2, "0")}`);
+  const who = x.people.filter((e) => dates.some((dt) => mark[`${e.id}|${dt}`]) || x.lines.some((l) => l.pay_month === m && l.employee_id === e.id));
+  const q = (v: number) => String(Math.round(v * 100) / 100);
+  const rows = who.map((e, idx) => {
+    const line = x.lines.find((l) => l.pay_month === m && l.employee_id === e.id); const daily = line ? line.kind === "daily" : (e as { salary?: { basis?: string } | null }).salary?.basis === "daily";
+    const offPaid = !daily && !(line?.snapshot as { off_as_lop?: boolean } | undefined)?.off_as_lop;   // a weekly off is paid for salaried staff, unless the run made this person's off days unpaid
+    let worked = 0, lwp = 0, lwop = 0, fest = 0, wo = 0, meals = 0;
+    const cells = dates.map((dt) => {
+      if ((e.join_date && dt < e.join_date) || (e.left_on && dt > e.left_on)) { if (ate.has(`${e.id}|${dt}`)) { meals++; return "M"; } return "–"; }
+      const st = mark[`${e.id}|${dt}`], lv = x.leave?.[`${e.id}|${dt}`] ?? 0, cover = Math.abs(lv);
+      if (st === "present") { worked += 1; return "P"; }
+      if (st === "half") { const c = Math.min(cover, 0.5); worked += 0.5; lwp += c; lwop += 0.5 - c; return "½"; }
+      if (st === "absent") { const c = Math.min(cover, 1); lwp += c; lwop += 1 - c; return c >= 1 ? (lv < 0 ? "CO" : "L") : c > 0 ? (lv < 0 ? "CO" : "½L") : "A"; }
+      if (st === "holiday") { fest += 1; return "H"; }
+      if (st === "off") { if (offPaid) wo += 1; return "WO"; }
+      if (st) return "";
+      if (e.week_off && DAYN[new Date(dt + "T00:00:00Z").getUTCDay()] === e.week_off) { if (offPaid) wo += 1; return "WO"; }
+      if (hol.has(dt)) { fest += 1; return "H"; }
+      return "";
     });
-    await table(doc, f, { size: A3L, title: "ATTENDANCE REGISTER", sub: monthLabel(m), meta: [["Name of the Establishment", h.establishment], ["Name of the Owner", h.owner], ["Name Of Employer", h.employer]], numbers: false, font: 6.4,
-      cols: [{ h: "Sr. No.", w: 2.2, align: "center" }, { h: "Name", w: 9 }, { h: "Designation", w: 5.5 }, ...dates.map((dt) => ({ h: `${Number(dt.slice(8))} ${DAYN[new Date(dt + "T00:00:00Z").getUTCDay()].slice(0, 2)}`, w: 1.55, align: "center" as const })), { h: "P", w: 1.7, align: "center" }, { h: "½", w: 1.7, align: "center" }, { h: "A", w: 1.7, align: "center" }, { h: "L / CO", w: 2.2, align: "center" }, { h: "WO", w: 1.9, align: "center" }, { h: "Paid days", w: 2.6, align: "center" }],
-      rows, foot: "P present · ½ half day · A absent · L leave (paid) · ½L half leave, half absent · CO comp-off (paid) · WO weekly off · H holiday · M on site, meals only (before joining or after the last working day; not on duty, not paid) · – before joining or after leaving · blank: not marked." });
-  }
+    const from = e.join_date && e.join_date > m ? e.join_date : m, to = e.left_on && e.left_on < end ? e.left_on : end;
+    const notes = [e.join_date && e.join_date > m && e.join_date <= end ? `Joined ${d(e.join_date)}` : "", e.left_on && e.left_on >= m && e.left_on <= end ? `Left ${d(e.left_on)}` : "", meals ? `Meals only: ${meals} day${meals === 1 ? "" : "s"}` : ""].filter(Boolean).join("; ");
+    return [String(idx + 1), x.gatePass?.[e.id] || x.clientCodes?.[e.id] || String(srOf[e.id] ?? ""), e.full_name, e.father_spouse_name ?? "", d(e.join_date), e.designation ?? "", from > to ? "" : `${d(from)} to ${d(to)}`, ...cells,
+      q(worked), "0", "0", "0", q(lwp), q(lwop), notes, q(fest), q(wo), line ? days(line.paid_days) : q(worked + lwp + fest + wo)];
+  });
+  const c = (h: string, w: number, align: Col["align"] = "center"): Col => ({ h, w, align });
+  const cols: Col[] = [c("1. Sr. No.", 2), c("2. Adult/child worker register serial no./ GATEPASS ID", 4.6), c("3. Name of worker", 7.4, "left"), c("4. Father's/Husband's name", 6.2, "left"), c("5. Date of appointment", 4.2), c("6. Occupation / group", 5.2, "left"), c("11. Period of work", 4.4),
+    ...dates.map((dt) => c(excel ? `${Number(dt.slice(8))}/${Number(dt.slice(5, 7))}/${dt.slice(0, 4)}` : `${Number(dt.slice(8))}/${Number(dt.slice(5, 7))}/ ${dt.slice(0, 4)}`, 1.95)),
+    c("Total man-days worked", 3.3), c("Man-days lost: strike", 3.1), c("Man-days lost: lay-off", 3.1), c("Man-days lost: lockout", 3.1), c("Man-days lost: leave with pay", 3.1), c("Man-days lost: leave without pay", 3.2), c("Other person / remarks", 5.2, "left"), c("Festival & national holidays", 3.3), c("Paid weekly holidays", 3.1), c("Total man-days paid", 3.3)];
+  return { cols, rows };
+}
+export async function attendanceTable(doc: PDFDocument, f: Fonts, x: PackData) {
+  for (const m of x.months) { const { cols, rows } = form14Spec(x, m);
+    await table(doc, f, { size: A3L, title: FORM14.title, rule: FORM14.rule, meta: form14Meta(x, m), numbers: false, font: 6, cols, rows, empty: "No attendance for this month.", foot: FORM14.foot }); }
 }
 
 // ---------- 11. Left workmen ----------
@@ -380,7 +414,7 @@ export function monthView(x: PackData, m: string): PackData {
     payments: x.payments.filter((p) => lineIds.has(p.line_id)), statutory: x.statutory.filter((z) => z.pay_month === m), files: x.files.filter((z) => !z.month || z.month === m),
     // advances given by the month's end, and what was recovered up to and in the month: a later advance or recovery is not on this month's register (found 29 Dec 2026)
     advances: x.advances.filter((a) => a.given_on <= end), recoveries: x.recoveries.filter((r) => !!r.pay_month && r.pay_month <= m),
-    bonus: (x.bonus || []).filter((b) => `${b.wage_month}-01` === m) };
+    bonusAll: x.bonusAll ?? x.bonus, linesAll: x.linesAll ?? x.lines, bonus: (x.bonus || []).filter((b) => `${b.wage_month}-01` === m) };
 }
 
 /** One item as its own PDF, or the whole pack (cover first, then 1 to 12) */

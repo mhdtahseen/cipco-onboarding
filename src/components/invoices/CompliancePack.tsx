@@ -114,7 +114,7 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
         <span className={`text-xs rounded-full px-2 py-0.5 ${pack.complete ? CHIP.ready : CHIP.missing}`}>{pack.complete ? "Complete" : `${ready} of ${states.length} ready`}</span>
         <span className="text-sm text-slate-500 sm:mr-auto">Salary months: {periodLabel(months)} · {r.people} on the register{r.leavers ? ` · ${r.leavers} left` : ""}</span>
         <a className="btn btn-sm btn-primary" href={doc("pack")} target="_blank" rel="noreferrer">Download pack (PDF)</a>
-        <a className="btn btn-sm" href={doc("registers", true)}>Form IV &amp; Form I (Excel)</a>
+        <a className="btn btn-sm" href={doc("registers", true)}>Form IV, Form I &amp; Form 14 (Excel)</a>
       </div>
       <div className="flex flex-wrap items-end gap-2 text-sm">
         <div><label className="lbl">First salary month</label><input type="month" className="inp !w-40" disabled={busy === "months"} defaultValue={ym(pack.from_month)} key={`f${pack.from_month}`} onBlur={(e) => e.target.value !== ym(pack.from_month) && setMonths(e.target.value, ym(pack.to_month))} /></div>
@@ -134,7 +134,7 @@ export default function CompliancePack({ invoiceId, seal, onChange }: { invoiceI
                 {(gen || (i.key === "pf" && !r.pfRegistered && months.length) || ((i.key === "bonus" || i.key === "bonus_register") && months.length) || (na && months.length)) && <a className="btn btn-sm" href={doc(i.key)} target="_blank" rel="noreferrer">PDF</a>}
                 {/* an uploaded item as a whole: every month's files (and, for PT, the PT statement) in one PDF */}
                 {i.kind === "upload" && !na && s.state !== "na" && months.length > 0 && (i.key === "pt" || i.key === "esi" || i.key === "payment_proof" || (i.key === "pf" && r.pfRegistered && (files.some((f) => f.item.startsWith("pf_")) || r.statutory.some((z) => z.kind === "pf"))) || (i.key === "undertaking" && files.some((f) => f.item === "undertaking"))) && <a className="btn btn-sm" href={doc(i.key)} target="_blank" rel="noreferrer">View all (PDF)</a>}
-                {(i.key === "form4" || i.key === "form1") && gen && <a className="btn btn-sm" href={doc(i.key, true)}>Excel</a>}
+                {(i.key === "form4" || i.key === "form1" || i.key === "attendance") && gen && <a className="btn btn-sm" href={doc(i.key, true)}>Excel</a>}
                 {CAN_NA.includes(i.key) && (na ? <button type="button" className="btn btn-sm" onClick={() => undoNa(i.key)}>Undo not applicable</button> : s.state === "missing" && <button type="button" className="btn btn-sm" onClick={() => markNa(i.key)}>Not applicable…</button>)}
               </span>
             </div>
