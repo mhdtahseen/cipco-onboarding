@@ -11,6 +11,15 @@ export const BONUS_WAGE_CEILING = 21000;
 /** Dismissal causes that take the bonus away (the bonus law's list): src/lib/termination.ts CAUSES */
 export const BONUS_DISQUALIFY = ["theft_fraud", "violence", "damage", "harassment"];
 export const BONUS_MIN_DAYS = 30;
+/** From this wage month the bonus is paid with the salary, as an earning on the payroll line (user's decision, 30 Dec 2026). Wage months before it
+ *  (October and November 2026) stay a separate payout, added and recorded on the Statutory bonus card. */
+export const BONUS_IN_SALARY_FROM = "2026-12";
+/** What the payroll needs to know about a person to put their bonus on the line: paid days and anything that bars them, from the approved payroll before
+ *  this run, and the earlier wage months (from BONUS_IN_SALARY_FROM) whose bonus is still to be paid (they had not reached 30 days then). */
+export type BonusInput = { priorDays: number; barred: string | null; catchUp: { wage_month: string; basic: number; paid_days: number }[] };
+/** A bonus paid with the salary, as recorded on the line (snapshot.bonus) */
+export type SalaryBonus = { wage_month: string; basic: number; paid_days: number; amount: number };
+export type BPast = BLine & { snapshot?: { bonus?: SalaryBonus[] | null } | null };
 
 export type BLine = { employee_id: string; pay_month: string; kind: "salaried" | "daily"; paid_days: number; days_in_month: number; items: { kind: string; label: string; amount: number }[] };
 export type BPerson = { id: string; full_name: string; emp_no: string | null; designation: string | null; exit_cause?: string | null; exit_type?: string | null };
@@ -41,8 +50,28 @@ export function splitLine(l: BLine): BMonth[] {
 }
 
 /**
+ * For the run of `runMonth` (YYYY-MM): a person's standing from their approved lines of earlier runs in the accounting year (any project): the paid days
+ * so far, whether they are barred (dismissed for a listed cause, or a full month's basic over the ceiling), and the wage months from BONUS_IN_SALARY_FROM
+ * that have no bonus yet: neither on a line (snapshot.bonus) nor as a separate bonus line (records).
+ */
+export function bonusInput(past: BPast[], person: BPerson | undefined, records: BRecord[], runMonth: string): BonusInput {
+  const from = fyStart(runMonth); const mine = past.filter((l) => ym(l.pay_month) < runMonth && ym(l.pay_month) >= from);
+  const by = new Map<string, BMonth>();
+  for (const x of mine.flatMap(splitLine).filter((x) => x.wage_month >= from)) { const cur = by.get(x.wage_month); by.set(x.wage_month, cur ? { ...cur, paid_days: cur.paid_days + x.paid_days, basic: r2(cur.basic + x.basic) } : x); }
+  const priorDays = r2([...by.values()].reduce((s, x) => s + x.paid_days, 0));
+  let barred: string | null = null;
+  if (person?.exit_type === "terminated" && person.exit_cause && BONUS_DISQUALIFY.includes(person.exit_cause)) barred = "Dismissed for misconduct that takes the bonus away";
+  else if (mine.some((l) => { const own = splitLine(l)[0]; return own.paid_days > 0 && (own.basic * Number(l.days_in_month)) / own.paid_days > BONUS_WAGE_CEILING; })) barred = `Basic over ₹${BONUS_WAGE_CEILING.toLocaleString("en-IN")} a month`;
+  const paid = new Set(mine.flatMap((l) => (l.snapshot?.bonus || []).map((b) => b.wage_month)));
+  const catchUp = [...by.values()].filter((x) => x.wage_month >= BONUS_IN_SALARY_FROM && x.basic > 0 && !paid.has(x.wage_month) && !records.some((r) => ym(r.wage_month) === x.wage_month))
+    .sort((a, b) => a.wage_month.localeCompare(b.wage_month)).map((x) => ({ wage_month: x.wage_month, basic: x.basic, paid_days: r2(x.paid_days) }));
+  return { priorDays, barred, catchUp };
+}
+
+/**
  * The bonus lines to add when settling up to `asOf` (YYYY-MM): for everyone with 30 paid days in the accounting year by then, each month of the year up to
  * `asOf` they were paid in and have no bonus line for yet. Lines from approved payroll only. Also who is left out and why.
+ * Only wage months before BONUS_IN_SALARY_FROM: from then the bonus is on the payroll line, paid with the salary (computeLine in payroll.ts).
  */
 export function proposeBonus(lines: BLine[], people: BPerson[], records: BRecord[], asOf: string): { add: BProposal[]; excluded: BExcluded[] } {
   const from = fyStart(asOf);
@@ -59,6 +88,7 @@ export function proposeBonus(lines: BLine[], people: BPerson[], records: BRecord
     const full = lines.filter((l) => l.employee_id === id && Number(l.paid_days) > 0).map((l) => { const own = splitLine(l)[0]; return own.paid_days > 0 ? (own.basic * Number(l.days_in_month)) / own.paid_days : 0; });
     if (full.length && Math.max(...full) > BONUS_WAGE_CEILING) { excluded.push({ employee_id: id, name, reason: `Basic over ₹${BONUS_WAGE_CEILING.toLocaleString("en-IN")} a month` }); continue; }
     for (const x of [...ms.values()].sort((a, b) => a.wage_month.localeCompare(b.wage_month))) {
+      if (x.wage_month >= BONUS_IN_SALARY_FROM) continue;   // paid with the salary
       if (x.basic <= 0 || records.some((r) => r.employee_id === id && ym(r.wage_month) === x.wage_month)) continue;
       add.push({ ...x, paid_days: r2(x.paid_days), amount: bonusOf(x.basic), name, emp_no: e?.emp_no ?? null, designation: e?.designation ?? null });
     }

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { useRole } from "@/lib/roles";
 import { computeLine, monthEnd, monthName, monthStart, type Adjustment, type OtRow } from "@/lib/payroll";
-import { otFor, type usePayroll } from "@/lib/payrollData";
+import { bonusFor, otFor, type usePayroll } from "@/lib/payrollData";
 
 // Payroll → Overtime (2026-12-overtime.sql, 2026-12-compoff.sql), for one project and month:
 //   · the settings (Admin): holiday pay, the multiplier, a day (gross ÷ 30), an hour (day ÷ 8), the daily maximum, the quarterly warning, comp-off
@@ -50,7 +50,7 @@ export default function OvertimeTab({ P, pid, ym, today }: { P: P; pid: string; 
   const fail = (m: string) => { setErr(m); setOk(""); };
 
   // what payroll pays for overtime this month (the run's own calculation)
-  const otOf = useMemo(() => d.emps.map((e) => { const r = computeLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], [], d.revArr[e.id] ?? [], d.leave?.[e.id] ?? {}, d.leaveBal?.[e.id] ?? null, otFor(d, e.id));
+  const otOf = useMemo(() => d.emps.map((e) => { const r = computeLine(e, ym, d.att[e.id] ?? {}, d.revs[e.id] ?? [], d.adjs.filter((a) => a.employee_id === e.id && !a.voided_at) as Adjustment[], [], d.revArr[e.id] ?? [], d.leave?.[e.id] ?? {}, d.leaveBal?.[e.id] ?? null, otFor(d, e.id), bonusFor(d, e.id));
     return { e, rows: ((r.line?.snapshot?.ot ?? []) as OtRow[]) }; }).filter((x) => x.rows.length), [d, ym]);
   const pendingH = d.ot?.pendingHours ?? {};
 

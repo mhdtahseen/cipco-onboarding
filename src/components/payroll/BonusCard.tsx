@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
-import { fyStart, proposeBonus, BONUS_RATE, type BLine, type BPerson } from "@/lib/bonus";
+import { fyStart, proposeBonus, BONUS_IN_SALARY_FROM, BONUS_RATE, type BLine, type BPerson } from "@/lib/bonus";
 import { prepareUpload, MAX_UPLOAD } from "@/lib/compress";
 
 // Payroll → Statutory → Statutory bonus (docs/BONUS.md; table 2026-12-bonus.sql). Settling up to the month on screen:
@@ -37,6 +37,8 @@ export default function BonusCard({ pid, ym, today }: { pid: string; ym: string;
   }
   useEffect(() => { load(); }, [pid, ym]);   // eslint-disable-line react-hooks/exhaustive-deps
   const prop = useMemo(() => proposeBonus(lines, people, recs, ym), [lines, people, recs, ym]);
+  // the bonus on this month's approved slips (paid with the salary)
+  const inSalary = useMemo(() => { const bs = lines.filter((l) => l.pay_month.slice(0, 7) === ym).map((l) => l.items.filter((i) => i.kind === "earning" && /^Statutory bonus/.test(i.label)).reduce((t, i) => t + Number(i.amount), 0)).filter((a) => a > 0); return { n: bs.length, amount: bs.reduce((t, a) => t + a, 0) }; }, [lines, ym]);
   const nameOf = (id: string) => people.find((p) => p.id === id)?.full_name ?? "—";
   const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(""), 6000); };
 
@@ -69,7 +71,8 @@ export default function BonusCard({ pid, ym, today }: { pid: string; ym: string;
     <section className="card space-y-3" data-bonus>
       <div className="flex flex-wrap items-start gap-2"><h2 className="font-medium flex-1">Statutory bonus <span className="text-xs font-normal text-slate-400">paid in advance, {mShort(`${from}-01`)} to {mShort(`${ym}-01`)}</span></h2>
         {recs.length > 0 && <span className={`text-xs rounded-full px-2 py-0.5 ${unpaid.length ? "bg-amber-50 text-amber-800" : noProof.length ? "bg-amber-50 text-amber-800" : "bg-green-50 text-green-800"}`}>{unpaid.length ? `₹${inr(sum(unpaid))} to pay` : noProof.length ? `${noProof.length} without proof` : "Paid ✓"}</span>}</div>
-      <p className="text-xs text-slate-500">{BONUS_RATE}% of the basic earned each month, for everyone with 30 paid days this accounting year (from April), every month they were paid in. Not for basic over ₹21,000 a month. Paid outside the payroll by bank transfer; the payments and Form C go into the bill&apos;s compliance pack.</p>
+      <p className="text-xs text-slate-500">{BONUS_RATE}% of the basic earned each month, for everyone with 30 paid days this accounting year (from April), every month they were paid in. Not for basic over ₹21,000 a month. Up to the wages of November 2026 it is paid outside the payroll by bank transfer and recorded here. From the wages of December 2026 it is on the salary slip and paid with the salary. The payments and Form C go into the bill&apos;s compliance pack either way.</p>
+      {ym >= BONUS_IN_SALARY_FROM && !loading && <p className="text-sm rounded-lg bg-slate-50 px-3 py-2" data-bonus-salary>{inSalary.n ? `With the salary of ${mShort(`${ym}-01`)}: ₹${inr(inSalary.amount)} for ${inSalary.n} ${inSalary.n === 1 ? "person" : "people"}, on their slips.` : `The bonus for ${mShort(`${ym}-01`)} goes on the salary slips when the payroll is approved (Run tab).`}</p>}
       {missing && <p className="warn">Run <code>2026-12-bonus.sql</code> in the Supabase SQL editor to start recording the bonus.</p>}
       {err && <p className="warn" role="alert">{err}</p>}{msg && <p className="text-sm text-green-700" role="status">{msg}</p>}
       {loading ? <p className="text-sm text-slate-400">Working it out…</p> : !missing && <>

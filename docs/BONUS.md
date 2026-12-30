@@ -14,7 +14,20 @@ The app had no bonus at all. The pack's items 11 and 13 were fixed as "No bonus 
 - **No cap.** The law works the bonus on ₹7,000 or the minimum wage, whichever is higher, where basic is above that. The user chose to pay on the full basic (about ₹640 more for October and November than the capped figure). Paying more than the law asks is allowed.
 - **Not for:** anyone whose basic for a full month is over ₹21,000, or anyone dismissed for theft or fraud, violence, wilful damage (sabotage) or sexual harassment. Dismissal for another reason (for example insubordination) does not take the bonus away.
 
-The rates and lists are constants at the top of `src/lib/bonus.ts`: `BONUS_RATE`, `BONUS_WAGE_CEILING`, `BONUS_MIN_DAYS`, `BONUS_DISQUALIFY`.
+The rates and lists are constants at the top of `src/lib/bonus.ts`: `BONUS_RATE`, `BONUS_WAGE_CEILING`, `BONUS_MIN_DAYS`, `BONUS_DISQUALIFY`, `BONUS_IN_SALARY_FROM`.
+
+## Paid with the salary, from the wages of December 2026
+
+The user's decision, 30 Dec 2026: **October and November stay a separate payout** (the card below). **From December the bonus is on the salary slip**, paid in the same transfer as the salary. Same rule, same amount; it is on top of the pay, not carved out of it.
+
+- **On the slip:** an earning "Statutory bonus (advance), December 2026: 8.33% of basic ₹15,000", one line per wage month. It adds to gross and net. PT and PF do not change.
+- **Who and when:** once the person has 30 paid days in the accounting year, counting this run. Someone who joins in December with 17 days gets nothing on December's slip; January's slip carries December's bonus and January's, two lines.
+- **A joining month paid as arrears** in the next run gets its bonus on that run's slip, for the month it was earned in.
+- **Leavers:** the bonus is on their last slip, so it is in the full and final settlement figure.
+- **ESI:** ESIC counts a bonus paid every month as wages. For someone covered by ESI the bonus is in that month's ESI wages (4% on it).
+- **Form C and the pack** read these from the approved payroll line. Paid on = the day the salary was paid, with the salary's mode and reference. There is no separate proof: the salary payment proof (pack item 4) covers it. Item 11 is missing only while that salary is unpaid.
+- **The card** no longer proposes December or later months. It says how much is on the month's slips.
+- **No bonus on a slip** when: under 30 days so far, basic over ₹21,000 for a full month, dismissed for a listed cause, or the bonus table is not in the database.
 
 ## Engineering
 
@@ -39,7 +52,8 @@ The rates and lists are constants at the top of `src/lib/bonus.ts`: `BONUS_RATE`
   - With lines: item 11 is each month's payments then the proofs (each file once); item 13 is each month's Form C. A month without lines gets a one-line page.
   - Item 11 is **missing** while any line is unpaid or paid without a proof. Item 13 is ready once the lines exist.
   - The undertaking's "The Payment of Bonus and receipt" enclosure follows the months with bonus.
-- **Tests** `tests/payroll/bonus.test.ts` (14): the October and November figures (₹18,444 for 10 people), the arrears split, the exclusions, December's catch-up, and the pack states.
+- **With the salary** (no migration): `bonusInput(pastLines, person, records, runMonth)` in `src/lib/bonus.ts` gives a person's standing (paid days so far, barred or not, months still owed); `fetchPayroll` loads it as `d.bonusIn` from the approved payroll of the accounting year, any project; `computeLine(…, bonus)` adds the earnings and records them in `snapshot.bonus`. `bonusRows` adds those as rows marked `with_salary`, with the salary payment's date, mode and reference. Form IV's "Advance Bonus" column is filled from the slip.
+- **Tests** `tests/payroll/bonus.test.ts` (27, with the salary bonus: 30 days, catch-up, barred, daily wage, ESI wages): the October and November figures (₹18,444 for 10 people), the arrears split, the exclusions, December's catch-up, and the pack states.
 
 ## How to use it (Admin)
 
@@ -76,6 +90,10 @@ A wrong line: **Void** it. It is then proposed again, worked out from the payrol
 - **Posting to Expenses:** the bonus transfers are not posted to the project's expenses.
 - **Someone paid on two projects in the same month:** one line per person per month, so only the first project gets it.
 
+- **Someone owed a December-or-later bonus who never gets another payroll run** (no later slip to carry it): not proposed anywhere. Add it by hand as a one-off earning on a run, or ask for it to be built.
+- **The re-split into JSL's pay format** (Basic, DA, bonus, leave and holiday wages inside the same gross): planned, not built.
+
 ## History
 
 - **30 Dec 2026:** built. October and November: 10 people, ₹18,444 (basic, no cap, paid days). Migration `2026-12-bonus.sql` run 30 Dec 2026.
+- **30 Dec 2026 (later):** from the wages of December 2026 the bonus is on the salary slip. On the draft December payroll: ₹5,607 for 11 people; the ten December joiners are caught up in January.

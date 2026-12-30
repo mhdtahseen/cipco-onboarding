@@ -4,7 +4,7 @@ import { supabase } from "@/lib/supabase/client";
 import { istToday } from "@/lib/attendance";
 import { compressPhoto } from "@/lib/photoCompress";
 import { computeLine, monthName, monthStart, type Adjustment } from "@/lib/payroll";
-import { fetchPayroll, otFor, owedFrom } from "@/lib/payrollData";
+import { fetchPayroll, bonusFor, otFor, owedFrom } from "@/lib/payrollData";
 import type { Employee } from "@/lib/types";
 
 // On-call people and their visits (2026-12-on-call.sql; docs/ON_CALL.md). A Regular person is on a site every day from joining. An On-call person
@@ -51,7 +51,7 @@ export default function VisitsCard({ emp, admin, onChanged }: { emp: Employee; a
     else if (d.run?.status === "approved") why = `The ${monthName(ym)} payroll is already approved: it pays them itself.`;
     else { const pe = d.emps.find((x) => x.id === emp.id);
       if (!pe) why = "They have no pay to work out for that month yet.";
-      else { const r = computeLine(pe, ym, d.att[pe.id] ?? {}, d.revs[pe.id] ?? [], d.adjs.filter((a) => a.employee_id === pe.id && !a.voided_at) as Adjustment[], owedFrom(d, pe.id), d.revArr[pe.id] ?? [], {}, null, otFor(d, pe.id));
+      else { const r = computeLine(pe, ym, d.att[pe.id] ?? {}, d.revs[pe.id] ?? [], d.adjs.filter((a) => a.employee_id === pe.id && !a.voided_at) as Adjustment[], owedFrom(d, pe.id), d.revArr[pe.id] ?? [], {}, null, otFor(d, pe.id), bonusFor(d, pe.id));
         if (r.blockers.length) why = r.blockers.join(" "); else if (!r.line) why = "Nothing to pay for that month."; else due = Math.max(0, Math.round(r.line.net)); } }
     setPay({ visit: v, ym, amount: due != null ? String(due) : "", due, why, paid_on: today, mode: "bank", ref: "", file: null });
   }

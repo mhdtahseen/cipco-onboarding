@@ -1,8 +1,9 @@
 // Statutory bonus (docs/BONUS.md): 8.33% of the basic earned each month, no cap, for everyone with 30 paid days in the accounting year by the month settled,
 // every month they were paid in; a joining month paid as arrears in the next run counts for the month it was earned in. The figures are the live JSL
-// payrolls of October and November 2026 (₹18,444 for 10 people, agreed with the user on 30 Dec 2026). Also the pack's bonus items.
+// payrolls of October and November 2026 (₹18,444 for 10 people, agreed with the user on 30 Dec 2026). From the wages of December 2026 the bonus is on the payroll line, paid with the salary (computeLine, bonusInput). Also the pack's bonus items.
 // Run with `npx tsx tests/payroll/bonus.test.ts`, or `npm test`.
-import { bonusOf, fyStart, proposeBonus, splitLine, type BLine, type BPerson } from "../../src/lib/bonus";
+import { BONUS_IN_SALARY_FROM, bonusInput, bonusOf, fyStart, proposeBonus, splitLine, type BLine, type BonusInput, type BPast, type BPerson } from "../../src/lib/bonus";
+import { computeLine, eachDay, type DayStatus, type PayEmp } from "../../src/lib/payroll";
 import { itemStates, type Facts } from "../../src/lib/compliance";
 
 let pass = 0, fail = 0;
@@ -29,9 +30,39 @@ ok(!r.add.some((a) => a.employee_id === "N") && r.excluded.some((x) => x.employe
 ok(!r.add.some((a) => a.employee_id === "R"), "20 days and gone: not eligible");
 ok(r.excluded.some((x) => x.employee_id === "S" && /over ₹21,000/.test(x.reason)), "basic over ₹21,000 a month: not eligible");
 ok(r.excluded.some((x) => x.employee_id === "T" && /misconduct/.test(x.reason)), "dismissed for theft or fraud: not eligible");
-// December: the November joiner crosses 30 days and is settled for November too; the lines already added are not proposed again
+// December: the November joiner crosses 30 days. November is a separate payout (added here); December's bonus is on the salary slip, not proposed here
 const dec = proposeBonus([...lines, sal("N", "2026-12", 31, 12500, 5000, 7500)], people, r.add.map((a) => ({ employee_id: a.employee_id, wage_month: `${a.wage_month}-01` })), "2026-12");
-ok(dec.add.filter((a) => a.employee_id === "N").map((a) => a.wage_month).join() === "2026-11,2026-12" && !dec.add.some((a) => a.employee_id === "A"), "December: the November joiner gets November and December; nothing added twice");
+ok(dec.add.filter((a) => a.employee_id === "N").map((a) => a.wage_month).join() === "2026-11" && !dec.add.some((a) => a.employee_id === "A") && !dec.add.some((a) => a.wage_month >= BONUS_IN_SALARY_FROM), "December: the November joiner's November is added here; nothing for December (it is on the slip); nothing added twice");
+
+// ── the bonus paid with the salary, from the wages of December 2026 ──
+{ const emp = (o: Record<string, unknown> = {}) => ({ id: "e", full_name: "Test", emp_no: null, designation: null, department: null, gender: "Male", join_date: "2026-10-01", left_on: null, week_off: "Sunday", salary: { basis: "gross", amount: 35000, period: "month", basic_mode: "fixed", basic_value: 15000 }, pan: null, uan: null, bank_name: null, account_no: "1", ifsc: "X", upi_id: null, pay_mode: "bank", ...o }) as unknown as PayEmp;
+  const SUN = (d: string) => new Date(d + "T00:00:00").getDay() === 0; const att = (from: string, to: string) => { const a: Record<string, DayStatus> = {}; for (const d of eachDay(from, to)) a[d] = SUN(d) ? "off" : "present"; return a; };
+  const run = (e: PayEmp, m: string, a: Record<string, DayStatus>, b: BonusInput | null) => computeLine(e, m, a, [], [], [], [], {}, null, null, b).line!;
+  const bon = (l: { items: { kind: string; label: string; amount: number }[] }) => l.items.filter((i) => /^Statutory bonus/.test(i.label));
+  const none = run(emp(), "2026-12", att("2026-12-01", "2026-12-31"), null), std: BonusInput = { priorDays: 60, barred: null, catchUp: [] };
+  const l = run(emp(), "2026-12", att("2026-12-01", "2026-12-31"), std);
+  ok(bon(none).length === 0 && bon(l).length === 1 && bon(l)[0].amount === 1250 && bon(l)[0].kind === "earning" && /December 2026: 8.33% of basic ₹15,000/.test(bon(l)[0].label), "with 30 days behind them: 8.33% of December's basic ₹15,000 = ₹1,250, an earning on the slip");
+  ok(l.gross === none.gross + 1250 && l.net === none.net + 1250 - (l.esi_emp - none.esi_emp) && l.pt === none.pt && l.pf_emp === none.pf_emp, "on top of the pay: gross up by the bonus; PT and PF unchanged");
+  ok(l.snapshot.esi_wages === Number(none.snapshot.esi_wages) + 1250 && l.esi_emp === Math.ceil(36250 * 0.0075 - 1e-9), "a covered person's ESI wages include the bonus paid with the salary");
+  ok(JSON.stringify(l.snapshot.bonus) === JSON.stringify([{ wage_month: "2026-12", basic: 15000, paid_days: 31, amount: 1250 }]), "the line records what it paid (for Form C and the pack)");
+  ok(bon(run(emp(), "2026-11", att("2026-11-01", "2026-11-30"), std)).length === 0, "nothing on a November slip: October and November are a separate payout");
+  // 30 days: a December joiner (17 Dec, 15 paid days) has none; in January the December bonus is caught up
+  const j = emp({ join_date: "2026-12-17" }); const dj = run(j, "2026-12", att("2026-12-17", "2026-12-31"), { priorDays: 0, barred: null, catchUp: [] });
+  ok(bon(dj).length === 0 && !dj.snapshot.bonus, "15 paid days so far: no bonus yet");
+  const past: BPast[] = [{ employee_id: "e", pay_month: "2026-12-01", kind: "salaried", paid_days: dj.paid_days, days_in_month: 31, items: dj.items, snapshot: dj.snapshot as BPast["snapshot"] }];
+  const inJan = bonusInput(past, P("e"), [], "2027-01");
+  ok(inJan.priorDays === 15 && inJan.barred === null && inJan.catchUp.length === 1 && inJan.catchUp[0].wage_month === "2026-12", "its standing for January: 15 days behind, December still owed");
+  const jj = run(j, "2027-01", att("2027-01-01", "2027-01-31"), inJan);
+  ok(bon(jj).length === 2 && /December 2026/.test(bon(jj)[0].label) && bon(jj)[0].amount === bonusOf(inJan.catchUp[0].basic) && bon(jj)[1].amount === 1250, "January, past 30 days: December's bonus caught up and January's own, two lines");
+  // once on a line, or added as a separate line, a month is not owed again
+  ok(bonusInput([{ ...past[0], snapshot: { bonus: [{ wage_month: "2026-12", basic: 7258, paid_days: 15, amount: 605 }] } }], P("e"), [], "2027-01").catchUp.length === 0 && bonusInput(past, P("e"), [{ employee_id: "e", wage_month: "2026-12-01" }], "2027-01").catchUp.length === 0, "a month already on a slip, or added as a separate bonus line, is not owed again");
+  ok(bonusInput([sal("e", "2026-11", 30, 15000, 6000, 14000)], P("e"), [], "2026-12").catchUp.length === 0, "November is never caught up through the salary");
+  // barred: dismissed for a listed cause; basic over the ceiling (before, or this month)
+  ok(bonusInput(past, P("e", { exit_type: "terminated", exit_cause: "theft_fraud" }), [], "2027-01").barred !== null && bon(run(emp(), "2026-12", att("2026-12-01", "2026-12-31"), { priorDays: 60, barred: "Dismissed", catchUp: [] })).length === 0, "dismissed for theft or fraud: no bonus on the slip");
+  ok(/over ₹21,000/.test(bonusInput([sal("e", "2026-11", 30, 50000, 20000, 30000)], P("e"), [], "2026-12").barred ?? "") && bon(run(emp({ salary: { basis: "gross", amount: 100000, period: "month", basic_mode: "pct_gross", basic_value: 50 } }), "2026-12", att("2026-12-01", "2026-12-31"), std)).length === 0, "basic over ₹21,000 a month: no bonus");
+  // a daily wage is all basic; a leaver's last days carry it too
+  const dw = run(emp({ salary: { basis: "daily", amount: 600 }, left_on: "2026-12-07" }), "2026-12", att("2026-12-01", "2026-12-07"), std);
+  ok(bon(dw).length === 1 && bon(dw)[0].amount === bonusOf(dw.items.find((i) => /^Daily wages/.test(i.label))!.amount), "a daily-wage worker who leaves on 7 Dec: 8.33% of the days' wages, with the final pay"); }
 
 // the pack: no lines → not applicable; lines unpaid → item 11 missing; paid with proof → both ready
 const facts = (x: Partial<Facts>): Facts => ({ months: ["2026-10-01", "2026-11-01"], approved: ["2026-10-01", "2026-11-01"], files: [], ptDeducted: [], ptProof: [], pfProof: [], pfRegistered: false, na: {}, people: 10, left: 0, ...x });

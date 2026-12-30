@@ -1,5 +1,6 @@
 import { DEFAULT_CFG, ESI_CEILING, PF_WAGE_CEILING, calcSalary, ptSlab, type SalaryCfg } from "./salary";
 import { PF_HIDDEN_MONTHS } from "./compliance";
+import { BONUS_IN_SALARY_FROM, BONUS_MIN_DAYS, BONUS_RATE, BONUS_WAGE_CEILING, bonusOf, type BonusInput, type SalaryBonus } from "./bonus";
 
 // Payroll: calendar-month pay, calculated on the last day of the month and credited between the 1st and 4th of the next month.
 // Joined on or before the 20th: paid for the month. Joined after the 20th: paid in the next run (the full next month plus the days from joining
@@ -177,7 +178,7 @@ export type LineResult = {
 };
 
 /** Work out one person's pay for the month `ym` from their attendance, salary and adjustments. */
-export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus>, revs: Revision[], adjs: Adjustment[], advances: OwedAdvance[], revArr: RevArrear[] = [], leave: LeaveCover = {}, leaveBalance: number | null = null, ot: OtInput | null = null): LineResult {
+export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus>, revs: Revision[], adjs: Adjustment[], advances: OwedAdvance[], revArr: RevArrear[] = [], leave: LeaveCover = {}, leaveBalance: number | null = null, ot: OtInput | null = null, bonus: BonusInput | null = null): LineResult {
   const tr = treatment(e, ym); const out: LineResult = { treatment: tr, blockers: [], warnings: [], flags: [] };
   if (tr === "no_joining_date") { out.blockers.push(`${e.full_name}: no joining date`); return out; }
   if (tr !== "in_run") return out;
@@ -243,7 +244,24 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
     if (otPay > 0 && (esi > 0 || erESI > 0)) { const extra = esiWages(part.basic, part.gross + otPay) - esiWages(part.basic, part.gross);
       if (extra > 0) { esi += Math.ceil(extra * ESI_EE - 1e-9); erESI += Math.ceil(extra * ESI_ER - 1e-9); esiW += extra; } }
   }
-  // the shares on the person's whole month (pay, arrears and overtime), each rounded up once
+  // Statutory bonus, paid with the salary from BONUS_IN_SALARY_FROM (docs/BONUS.md): 8.33% of the basic earned, for each wage month this run pays (its own
+  // month, a joining month paid as arrears) and any earlier month still owed, once the person has 30 paid days in the accounting year. Not for a full
+  // month's basic over the ceiling, or anyone barred. On top of the pay; ESIC counts a bonus paid monthly as wages, so it is in the ESI wages of a covered person.
+  const bonusPaid: SalaryBonus[] = [];
+  if (bonus && !bonus.barred) {
+    const due = [...(arr && "part" in arr ? [{ wage_month: arr.part.from.slice(0, 7), basic: arr.part.basic, paid_days: arr.part.paid }] : []), { wage_month: wm, basic: part.basic, paid_days: part.paid }];
+    const days = bonus.priorDays + due.reduce((t, x) => t + x.paid_days, 0), full = part.paid > 0 ? (part.basic * part.n) / part.paid : 0;
+    if (days >= BONUS_MIN_DAYS && full <= BONUS_WAGE_CEILING) {
+      for (const x of [...bonus.catchUp, ...due].sort((a, b) => a.wage_month.localeCompare(b.wage_month))) {
+        if (x.wage_month < BONUS_IN_SALARY_FROM || x.basic <= 0 || bonusPaid.some((b) => b.wage_month === x.wage_month)) continue;
+        const amount = bonusOf(x.basic); if (amount <= 0) continue;
+        bonusPaid.push({ wage_month: x.wage_month, basic: R(x.basic), paid_days: x.paid_days, amount });
+        items.push({ kind: "earning", label: `Statutory bonus (advance), ${monthName(x.wage_month)}: ${BONUS_RATE}% of basic ₹${R(x.basic).toLocaleString("en-IN")}`, amount }); earnings += amount;
+      }
+      if (esi > 0 || erESI > 0) esiW += bonusPaid.reduce((t, b) => t + b.amount, 0);
+    }
+  }
+  // the shares on the person's whole month (pay, arrears, overtime and bonus), each rounded up once
   if ((esi > 0 || erESI > 0) && esiW > 0) { esi = Math.ceil(esiW * ESI_EE - 1e-9); erESI = Math.ceil(esiW * ESI_ER - 1e-9); }
   erPF = Math.max(0, erPF); erAdmin = Math.max(0, erAdmin); erESI = Math.max(0, erESI);
   // Professional Tax is on the month's earnings (Maharashtra slab, ₹300 in February; an override on the salary is a fixed monthly amount)
@@ -278,7 +296,7 @@ export function computeLine(e: PayEmp, ym: string, att: Record<string, DayStatus
   const waivedDays = kind === "salaried" ? Math.min(waived, part.lop) : 0;
   if (kind === "salaried" && waived > part.lop) out.warnings.push(`${e.full_name}: ${waived} LOP days waived but only ${part.lop} were lost, so the waiver pays for ${waived - part.lop} extra`);
   out.line = { kind, days_in_month: part.n, paid_days: part.paid + waivedDays, lop_days: part.lop - waivedDays, gross, deductions, net, pf_emp: pf, pf_er: erPF, pf_admin: erAdmin, esi_emp: esi, esi_er: erESI, pt, er_total: erPF + erAdmin + erESI + (esiDed ? 0 : esi), pay_mode: mode, items,
-    snapshot: { esi_rule: ESI_RULE, esi_wages: esi || erESI ? Math.max(0, Math.round(esiW * 100) / 100) : 0, name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, on_call: oc ? { days: ocDays, visit_paid: visitPaid } : null, final_for: final ? wm : null, ot: otRows, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday, leave: counts.leave }, leave_balance: leaveBalance, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
+    snapshot: { ...(bonusPaid.length ? { bonus: bonusPaid } : {}), esi_rule: ESI_RULE, esi_wages: esi || erESI ? Math.max(0, Math.round(esiW * 100) / 100) : 0, name: e.full_name, emp_no: e.emp_no, designation: e.designation, department: e.department, join_date: e.join_date, left_on: e.left_on, pan: e.pan, uan: e.uan, bank_name: e.bank_name, account_no: e.account_no, ifsc: e.ifsc, upi_id: e.upi_id, pay_mode: mode, off_as_lop: kind === "salaried" && offLop, window: { from, to }, on_call: oc ? { days: ocDays, visit_paid: visitPaid } : null, final_for: final ? wm : null, ot: otRows, counts: { days: counts.days, present: counts.present, half: counts.half, absent: counts.absent, off: counts.off, holiday: counts.holiday, leave: counts.leave }, leave_balance: leaveBalance, arrears: aw && aCounts ? { ...aw, days: aCounts.days, present: aCounts.present, half: aCounts.half, absent: aCounts.absent } : null, rate: kind === "daily" ? part.rateOrGross : null, monthly_gross: kind === "salaried" ? part.rateOrGross : null, month: ym, rev_arrears: revPaid } };
   return out;
 }
 
@@ -290,12 +308,12 @@ export type Expected = LineResult & { marked: number; assumedAhead: number; assu
  * this month's adjustments, advance recoveries and revision arrears ticked on the run, exactly as computeLine does.
  * assumedAhead: days after `today` taken as present; assumedGap: days up to today that nobody marked, also taken as present.
  */
-export function expectedLine(e: PayEmp, ym: string, att: Record<string, DayStatus>, revs: Revision[], adjs: Adjustment[], advances: OwedAdvance[], revArr: RevArrear[], today: string, leave: LeaveCover = {}, ot: OtInput | null = null): Expected {
+export function expectedLine(e: PayEmp, ym: string, att: Record<string, DayStatus>, revs: Revision[], adjs: Adjustment[], advances: OwedAdvance[], revArr: RevArrear[], today: string, leave: LeaveCover = {}, ot: OtInput | null = null, bonus: BonusInput | null = null): Expected {
   const tr = treatment(e, ym);
   if (isOnCall(e)) {   // on call: present on every working day of a visit not marked yet (an open visit is taken to the month end); weekly offs and holidays stay unpaid
     const days = tr === "in_run" ? visitDays(e, monthStart(ym), monthEnd(ym)) : []; const filled: Record<string, DayStatus> = { ...att }; let marked = 0, ahead = 0, gap = 0;
     for (const d of days) { if (att[d]) { marked++; continue; } if (e.week_off && dowOf(d) === e.week_off) continue; filled[d] = "present"; if (d > today) ahead++; else gap++; }
-    return { ...computeLine(e, ym, filled, revs, adjs, advances, revArr, leave, null, ot), marked, assumedAhead: ahead, assumedGap: gap, window: days.length ? { from: days[0], to: days[days.length - 1] } : null };
+    return { ...computeLine(e, ym, filled, revs, adjs, advances, revArr, leave, null, ot, bonus), marked, assumedAhead: ahead, assumedGap: gap, window: days.length ? { from: days[0], to: days[days.length - 1] } : null };
   }
   const wm = tr === "in_run" && finalOnly(e, ym) ? ymOf(e.left_on!) : ym; const aw = tr === "in_run" ? arrearsWindow(e, wm) : null;
   const from0 = e.join_date && e.join_date > monthStart(wm) ? e.join_date : monthStart(wm); const from = aw ? aw.from : from0;
@@ -307,7 +325,7 @@ export function expectedLine(e: PayEmp, ym: string, att: Record<string, DayStatu
     if (e.week_off && dowOf(d) === e.week_off) continue;   // the weekly off stays off
     filled[d] = "present"; if (d > today) ahead++; else gap++;
   }
-  const r = computeLine(e, ym, filled, revs, adjs, advances, revArr, leave, null, ot);
+  const r = computeLine(e, ym, filled, revs, adjs, advances, revArr, leave, null, ot, bonus);
   return { ...r, marked, assumedAhead: ahead, assumedGap: gap, window: tr === "in_run" ? { from, to } : null };
 }
 /** What a set of lines needs in cash: net pay to transfer, PF and ESI to deposit (both shares; a daily-wage worker's ESI is all the company's), Professional Tax. */

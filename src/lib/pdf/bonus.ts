@@ -53,7 +53,7 @@ export async function paymentPages(doc: PDFDocument, f: Fonts, x: BonusInput, se
     const rs = x.rows.filter((r) => r.wage_month === m); const tot = rs.reduce((s, r) => s + r.amount, 0);
     const end = await table(doc, f, { size: A4P, title: "STATUTORY BONUS: PAYMENTS", sub: `For the wages of ${mname(m)}`, meta: meta(x, m), numbers: false, font: 7.8,
       cols: [{ h: "Sr", w: 1.6, align: "center" }, { h: "Emp no.", w: 4 }, { h: "Name", w: 8 }, { h: "Basic (₹)", w: 3.6, align: "right" }, { h: "Bonus (₹)", w: 3.4, align: "right" }, { h: "Paid on", w: 3.6 }, { h: "Mode", w: 3.6 }, { h: "UTR / reference", w: 5.6 }],
-      rows: [...rs.map((r, i) => [String(i + 1), r.emp_no, r.name, amt(r.basic), amt(r.amount), d(r.paid_on) || "Not paid yet", r.mode ? MODE[r.mode] ?? r.mode : "", r.reference]), ["", "", "Total", "", amt(tot), "", "", ""]] });
+      rows: [...rs.map((r, i) => [String(i + 1), r.emp_no, r.name, amt(r.basic), amt(r.amount), d(r.paid_on) || "Not paid yet", r.with_salary ? `With the salary of ${mname(r.with_salary)}${r.mode ? ` (${(MODE[r.mode] ?? r.mode).toLowerCase()})` : ""}` : r.mode ? MODE[r.mode] ?? r.mode : "", r.reference]), ["", "", "Total", "", amt(tot), "", "", ""]] });
     await sign(doc, f, end, seal);
   }
 }
