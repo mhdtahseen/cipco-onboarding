@@ -18,9 +18,9 @@ export const ITEMS: ItemDef[] = [
   { key: "pf", no: 8, label: "PF Challan, ECR copy and payment receipt", kind: "upload", help: "For each month: the challan, the ECR and the payment receipt." },
   { key: "esi", no: 9, label: "ESI contribution statement, challan and payment receipt", kind: "upload", help: "For each month with ESI due: the statement of covered people (made by the app) and the challan, contribution statement and receipt attached to the payment in Payroll → Statutory." },
   { key: "pt", no: 10, label: "Professional Tax payments, challans and receipt", kind: "upload", help: "The PT challan and receipt of each month, attached to the payment in Payroll → Statutory." },
-  { key: "bonus", no: 11, label: "Statutory Bonus payment and proof", kind: "fixed", help: "No bonus is paid." },
+  { key: "bonus", no: 11, label: "Statutory Bonus payment and proof", kind: "generated", help: "The bonus paid for each month's wages with its date and UTR, then the proofs, from Payroll → Statutory → Statutory bonus (docs/BONUS.md). A month with no bonus lines: the signed \"no bonus\" note." },
   { key: "left", no: 12, label: "Left workmen details with full & final copy", kind: "generated", help: "Who left in these months, with their full and final settlement letter (and, for those who left without notice, the absence notices sent to them)." },
-  { key: "bonus_register", no: 13, label: "Bonus Register (Form C & D)", kind: "fixed", help: "No bonus is paid." },
+  { key: "bonus_register", no: 13, label: "Bonus Register (Form C & D)", kind: "generated", help: "Form C for each month with bonus lines (Form D is the annual return, filed after the accounting year). A month with none: the signed \"no bonus\" note." },
 ];
 export const ITEM = Object.fromEntries(ITEMS.map((i) => [i.key, i])) as Record<ItemKey, ItemDef>;
 /** Items that can be marked "not applicable" by hand, with a reason */
@@ -72,6 +72,8 @@ export type Facts = {
   na: Record<string, string>;                 // marked not applicable by hand: item -> reason
   people: number;                             // on the Employees Register
   left: number;                               // left in these months
+  bonusMonths?: string[];                     // months with statutory bonus lines (2026-12-bonus.sql)
+  bonusOpen?: string[];                       // "<name> (<month>)" of bonus lines not yet recorded as paid, or paid without a proof
   fnfNoProof?: string[];                      // leavers whose full and final payment is recorded without its proof
   noClientCode?: string[];                    // people on the registers with no client employee code, when the client numbers our people (2026-12-client-codes.sql)
 };
@@ -112,7 +114,13 @@ export function itemStates(x: Facts): ItemState[] {
         const miss = due.filter((m) => !(x.esiProof || []).includes(m));
         return miss.length ? { key: k, state: "missing", note: `Record the ESI payment with its challan for ${miss.map(monthShort).join(", ")}` } : { key: k, state: "ready", note: "" };
       }
-      case "bonus": case "bonus_register": return { key: k, state: "na", note: "No bonus paid" };
+      case "bonus": case "bonus_register": {
+        const with_ = x.months.filter((m) => (x.bonusMonths || []).includes(m));
+        if (!with_.length) return { key: k, state: "na", note: "No bonus paid" };
+        const part = with_.length < x.months.length ? ` (${with_.map(monthShort).join(", ")}; no bonus for ${x.months.filter((m) => !with_.includes(m)).map(monthShort).join(", ")})` : "";
+        if (k === "bonus" && x.bonusOpen?.length) return { key: k, state: "missing", note: `Record the payment with its proof for ${x.bonusOpen.join(", ")} (Payroll → Statutory → Statutory bonus)` };
+        return { key: k, state: "ready", note: k === "bonus" ? `Paid${part}` : `Form C${part}` };
+      }
       case "left": return x.fnfNoProof?.length ? { key: k, state: "missing", note: `Add the F&F proof of payment for ${x.fnfNoProof.join(", ")} (their Exit tab)` } : { key: k, state: "ready", note: x.left ? `${x.left} left` : "Nobody left: a nil statement" };
     }
   });

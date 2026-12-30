@@ -316,13 +316,14 @@ export function undertakingSpec(x: PackData) {
   const pf = x.pfRegistered ? "" : `${NA} (not covered under the EPF Act)`;
   const esi = by((v) => v.lines.some((l) => esiOfLine(l as unknown as import("../payroll").StatLine).covered));
   const pt = by((v) => v.lines.some((l) => l.pt > 0) || v.ptCompanyMonths.includes(v.months[0] ?? ""));
+  const bonus = by((v) => (v.bonus || []).length > 0);
   return {
     title: "Undertaking by contractor", month: and(months.map(monthLabel)), to: [h.establishment],
     body: UNDERTAKING_BODY(phrase),
     enclosuresIntro: `For your record and kind perusal, we are enclosing herewith following documents (self-attested photocopy) related to our employees deputed at your site during the ${phrase}.`,
     enclosures: [`Attendance Register for the ${phrase}`, `Salary Register for the ${phrase}`, `PF Challan for the ${phrase}${pf}`, `ECR File for the ${phrase}${pf}`,
       `(IF Applicable)ESI challan for the ${phrase}${esi}`, `(IF Applicable) Contribution History for the ${phrase}${esi}`, "List of employees deputed in your establishment along with their PF and ESIC Nos.",
-      `Labour Welfare Fund Receipt${NA}`, `ER I (Employment Exchange)${NA}`, `Professional Tax Receipt${pt}`, `The Payment of Bonus and receipt${NA} (no bonus paid)`, `The Payment of Leave Encashment and proof${NA}`],
+      `Labour Welfare Fund Receipt${NA}`, `ER I (Employment Exchange)${NA}`, `Professional Tax Receipt${pt}`, `The Payment of Bonus and receipt${bonus === NA ? `${NA} (no bonus paid)` : bonus}`, `The Payment of Leave Encashment and proof${NA}`],
     place: COMPANY.city || "Pune", date: d(x.invoice.invoice_date),
   };
 }
@@ -378,7 +379,8 @@ export function monthView(x: PackData, m: string): PackData {
     exitOf: Object.fromEntries(Object.entries(x.exitOf).filter(([, v]) => v.lastDay <= end)), leavers: x.leavers.filter((l) => l.lastDay >= m && l.lastDay <= end),
     payments: x.payments.filter((p) => lineIds.has(p.line_id)), statutory: x.statutory.filter((z) => z.pay_month === m), files: x.files.filter((z) => !z.month || z.month === m),
     // advances given by the month's end, and what was recovered up to and in the month: a later advance or recovery is not on this month's register (found 29 Dec 2026)
-    advances: x.advances.filter((a) => a.given_on <= end), recoveries: x.recoveries.filter((r) => !!r.pay_month && r.pay_month <= m) };
+    advances: x.advances.filter((a) => a.given_on <= end), recoveries: x.recoveries.filter((r) => !!r.pay_month && r.pay_month <= m),
+    bonus: (x.bonus || []).filter((b) => `${b.wage_month}-01` === m) };
 }
 
 /** One item as its own PDF, or the whole pack (cover first, then 1 to 12) */
@@ -417,11 +419,22 @@ export async function buildPart(x: PackData, states: ItemState[], part: ItemKey 
           await perMonth(async (v) => { const one = all ? ofMonth(all, v) : null; if (one && one.months.some((m) => m.rows.length)) await esiPages(doc, f, one, o.seal);   // the month's ESI statement, then its challan, statement and receipt
             for (const sp of v.statutory.filter((z) => z.kind === "esi")) for (const fl of byPaper(sp.files)) await appendFile(doc, f, `ESI ${fl.kind === "ecr" ? "contribution statement" : PAPER[fl.kind] ?? "proof"}, ${monthLabel(sp.pay_month)}${sp.challan_no ? ` (${sp.challan_no})` : ""}`, await o.read(fl.path)); }); }
         return;
-      case "bonus": case "bonus_register": await bonusNote(doc, f, x, o.seal); return;
+      case "bonus": case "bonus_register": {
+        // the statutory bonus lines of each month (docs/BONUS.md): item 11 the payments with their UTR, then the proofs (each file once); item 13 Form C.
+        // With no bonus line in any month of the bill: the signed "no bonus" note, as before. A month without lines in a bill that has some: a short line.
+        if (!(x.bonus || []).length) { await bonusNote(doc, f, x, o.seal); return; }
+        const { formCPages, paymentPages } = await import("./bonus"); const h = heads(x);
+        await perMonth(async (v) => { const rows = v.bonus || [];
+          if (!rows.length) { (await import("./attach")).notePage(doc, f, ITEM[k].label, `No statutory bonus for the wages of ${monthLabel(v.months[0])}.`); return; }
+          const input = { projectName: x.project.name, establishment: h.establishment, rows };
+          if (k === "bonus_register") { await formCPages(doc, f, input, o.seal); return; }
+          await paymentPages(doc, f, input, o.seal);
+          for (const p of [...new Set(rows.map((r) => r.proof_path).filter(Boolean) as string[])]) await appendFile(doc, f, `Statutory bonus proof of payment, ${monthLabel(v.months[0])}`, await o.read(p)); });
+        return; }
       case "left": await perMonth(async (v) => { await leftTable(doc, f, v); await settlementLetters(doc, f, v, o.seal, o.read); }); return;
     }
   };
-  if (part === "pack") { await cover(doc, f, x, states); for (const i of ITEMS) { if (i.key === "bonus_register") continue; await add(i.key); } }   // one bonus note covers both bonus items (11 and 13)
+  if (part === "pack") { await cover(doc, f, x, states); for (const i of ITEMS) { if (i.key === "bonus_register" && !(x.bonus || []).length) continue; await add(i.key); } }   // with no bonus at all, one note covers both bonus items (11 and 13)
   else await add(part);
   return doc.save();
 }

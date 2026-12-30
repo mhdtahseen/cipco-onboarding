@@ -20,9 +20,9 @@ The client's HR asks for the same papers with every RA bill (12 at first, 13 sin
 | 8 | PF challan, ECR, receipt | The papers attached to the PF payment in Payroll → Statutory, or uploaded here per month; or a signed exemption note while the company is PF exempt (Company page) |
 | 9 | ESI contribution statement, challan and receipt | The ESI statement (made), plus the **challan, contribution statement and payment receipt attached to the ESI payment in Payroll → Statutory**. Not applicable when nobody on the payroll of those months is covered (docs/ESI.md) |
 | 10 | Professional Tax payments, challans and receipt | The PT statement (made), plus the **challan and payment receipt attached to the PT payment in Payroll → Statutory**. Nothing is uploaded in the pack: each month shows the papers found there, or an "Add in Payroll → Statutory" button that opens that project and month |
-| 11 | Bonus | A signed note (no bonus paid) |
+| 11 | Bonus | Each month's statutory bonus payments with their UTR, then the proofs (Payroll → Statutory → Statutory bonus, docs/BONUS.md). With no bonus in the bill: a signed note (no bonus paid) |
 | 12 | Left workmen and F&F | Made from exits and settlements. For someone who left without notice, the absence notices sent to them come before their settlement |
-| 13 | Bonus register | A signed note |
+| 13 | Bonus register | Form C for each month with bonus lines (docs/BONUS.md). With no bonus in the bill: a signed note |
 
 ## How to use it
 1. Open the bill and go to **Compliance pack**. The salary months are set from the bill (the month after the project's previous pack, up to the month before this bill) and can be changed.

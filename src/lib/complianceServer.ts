@@ -3,6 +3,7 @@ import type { FnfPaid } from "./pdf/fnf";
 import { companyData } from "./companyServer";
 import { PF_REGISTERED } from "./company";
 import { esiOfLine } from "./payroll";
+import { bonusRows, type BonusRow } from "./bonusStatement";
 /** "2026-10-01" → "2026-11" (the month after, as YYYY-MM) */
 const addMonthIso = (m: string) => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`; };
 import { PF_HIDDEN_MONTHS, defaultPeriod, itemStates, missingOf, monthEndOf, monthOf, monthsOf, type Facts, type FileItem, type ItemState } from "./compliance";
@@ -32,6 +33,7 @@ export type PackData = {
   payments: { line_id: string; amount: number; mode: string; paid_on: string; reference: string }[];
   statutory: { id: string; kind: string; pay_month: string; amount: number; paid_on: string; challan_no: string; proof_path: string | null; files: { kind: string; path: string; name: string }[] }[];   // files: the challan, receipt and ECR attached in Payroll → Statutory (2026-12-statutory-files.sql)
   files: PackFile[]; pfRegistered: boolean; onRolls: number; ptCompanyMonths: string[];
+  bonus?: BonusRow[];   // the statutory bonus lines of these wage months (2026-12-bonus.sql; none before it)
 };
 
 const n = (x: unknown) => Number(x) || 0;
@@ -178,8 +180,9 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
     const rids = (rr || []).map((r: any) => r.id);
     if (rids.length) onRolls = new Set((await all<any>((a, b) => sb.from("payroll_lines").select("employee_id").in("run_id", rids).order("id").range(a, b))).map((l) => l.employee_id)).size;
   }
+  const bonus = months.length ? (await bonusRows(sb, months.map((m) => m.slice(0, 7)), pid)).rows : [];
   return {
-    invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leave, clientCodes, leavers, exitOf, advances, recoveries, payments,
+    bonus, invoice, project: proj as PackData["project"], client: (cl as { name: string } | null)?.name ?? null, pack, months, windowFrom, windowTo, runs: runList, lines, people, attendance, holidays, leave, clientCodes, leavers, exitOf, advances, recoveries, payments,
     statutory: ((st || []) as any[]).map((s) => { const fs = statFiles.filter((f) => f.payment_id === s.id).map((f) => ({ kind: f.kind, path: f.path, name: f.name }));   // before the files table: the one proof on the payment
       return { ...s, pay_month: String(s.pay_month), amount: n(s.amount), files: fs.length || !s.proof_path ? fs : [{ kind: "other", path: s.proof_path, name: "Proof of payment" }] }; }), files: (filesRes.data || []) as PackFile[],
     pfRegistered: (company.pfStatus || "").trim() === PF_REGISTERED, onRolls, ptCompanyMonths,
@@ -189,7 +192,7 @@ export async function gather(sb: SupabaseClient, invoice: PackData["invoice"], p
 export function factsOf(d: PackData): Facts {
   const ptDeducted = [...new Set([...d.lines.filter((l) => l.pt > 0).map((l) => l.pay_month), ...d.ptCompanyMonths])];   // PT owed that month: deducted, or paid by the company
   const proof = (k: string) => [...new Set(d.statutory.filter((s) => s.kind === k && s.files.length).map((s) => s.pay_month))];
-  return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), esiDue: [...new Set(d.lines.filter((l) => esiOfLine(l as any).covered).map((l) => l.pay_month))], esiProof: proof("esi"), lateSalary: d.months.filter((m) => { const by = `${addMonthIso(m)}-07`; return d.lines.some((l) => l.pay_month === m && l.net > 0.5 && d.payments.filter((p) => p.line_id === l.id && p.paid_on <= by).reduce((t, p) => t + p.amount, 0) + 0.5 < l.net); }), pfRegistered: d.pfRegistered, na: d.pack.na || {}, noClientCode: d.clientCodes ? d.people.filter((e) => !d.clientCodes![e.id]).map((e) => e.full_name) : [], people: d.people.length, left: d.leavers.length, fnfNoProof: d.leavers.filter((l) => l.fnf && !l.fnf.proof_path).map((l) => l.employee.full_name) };
+  return { months: d.months, approved: d.runs.filter((r) => r.status === "approved").map((r) => r.pay_month), files: d.files.map((f) => ({ item: f.item, month: f.month })), ptDeducted, ptProof: proof("pt"), pfProof: proof("pf"), esiDue: [...new Set(d.lines.filter((l) => esiOfLine(l as any).covered).map((l) => l.pay_month))], esiProof: proof("esi"), bonusMonths: [...new Set((d.bonus || []).map((b) => `${b.wage_month}-01`))], bonusOpen: (d.bonus || []).filter((b) => !b.paid_on || !b.proof_path).map((b) => `${b.name} (${new Date(b.wage_month + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "numeric" })}${b.paid_on ? ", no proof" : ""})`), lateSalary: d.months.filter((m) => { const by = `${addMonthIso(m)}-07`; return d.lines.some((l) => l.pay_month === m && l.net > 0.5 && d.payments.filter((p) => p.line_id === l.id && p.paid_on <= by).reduce((t, p) => t + p.amount, 0) + 0.5 < l.net); }), pfRegistered: d.pfRegistered, na: d.pack.na || {}, noClientCode: d.clientCodes ? d.people.filter((e) => !d.clientCodes![e.id]).map((e) => e.full_name) : [], people: d.people.length, left: d.leavers.length, fnfNoProof: d.leavers.filter((l) => l.fnf && !l.fnf.proof_path).map((l) => l.employee.full_name) };
 }
 
 /** Works out each item, and keeps the pack's complete / missing up to date (the gate on issuing reads them). */

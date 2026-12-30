@@ -4,6 +4,7 @@ import { supabase } from "@/lib/supabase/client";
 import { monthName, monthStart, statDue, statutoryTotals } from "@/lib/payroll";
 import type { usePayroll } from "@/lib/payrollData";
 import { prepareUpload, MAX_UPLOAD } from "@/lib/compress";
+import BonusCard from "./BonusCard";
 
 type P = ReturnType<typeof usePayroll>;
 const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -108,6 +109,7 @@ export default function StatutoryTab({ P, pid, ym, today }: { P: P; pid: string;
       <section className="card space-y-2"><div className="flex flex-wrap items-center gap-2"><h2 className="font-medium sm:mr-auto">Other remittances <span className="text-xs font-normal text-slate-400">TDS and anything else</span></h2>
         {!rec && <><button type="button" className="btn btn-sm" onClick={() => open("tds")}>Record TDS</button><button type="button" className="btn btn-sm" onClick={() => open("other")}>Record another</button></>}</div>
         {others.length ? <div className="divide-y divide-slate-100">{others.map((s) => <div key={s.id}><div className="text-xs text-slate-400 pt-1.5">{KIND[s.kind]}</div><ul>{payment(s)}</ul></div>)}</div> : <p className="text-sm text-slate-400">None for {monthName(ym)}.</p>}</section>
+      <BonusCard pid={pid} ym={ym} today={today} />
       <EsiStatement pid={pid} ym={ym} />
       <PtStatement pid={pid} ym={ym} />
     </div>
