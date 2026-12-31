@@ -46,11 +46,12 @@ The user's decision, 30 Dec 2026: **October and November stay a separate payout*
 - **Route** `/api/payroll-bonus?from=YYYY-MM&to=YYYY-MM&project=<id>&doc=pay|formc[&fmt=xlsx][&all=1][&seal=0]`. Admin only.
 - **Screen** `src/components/payroll/BonusCard.tsx`, in Payroll → Statutory, settling up to the month on screen.
 - **Proof upload**: `/api/payroll/proof` takes kind `bonus`.
+- **Redact** (31 Dec 2026): a proof opens in the PDF tool's Redact (`RedactDialog`) before it is uploaded, and a proof already uploaded has **Redact** beside it: Save & replace uploads the redacted copy and points every line that carried the old file to it (a bulk transfer has one file for all its lines). The old file stays in storage, linked to nothing.
 - **Compliance pack** (`src/lib/compliance.ts`, `complianceServer.ts`, `pdf/compliance.ts`):
   - Items 11 and 13 are now generated.
   - With no bonus line in any month of the bill: the signed "no bonus" note, as before.
   - With lines: item 11 is each month's payments then the proofs (each file once); item 12 is each month's Form C. A month without lines gets a one-line page.
-  - Item 11 is **missing** while any line is unpaid or paid without a proof. Item 13 is ready once the lines exist.
+  - Item 11 is **missing** while any line is unpaid or paid without a proof. Item 12 is ready once the lines exist.
   - The undertaking's "The Payment of Bonus and receipt" enclosure follows the months with bonus.
 - **With the salary** (no migration): `bonusInput(pastLines, person, records, runMonth)` in `src/lib/bonus.ts` gives a person's standing (paid days so far, barred or not, months still owed); `fetchPayroll` loads it as `d.bonusIn` from the approved payroll of the accounting year, any project; `computeLine(…, bonus)` adds the earnings and records them in `snapshot.bonus`. `bonusRows` adds those as rows marked `with_salary`, with the salary payment's date, mode and reference. Form I's "Advance Bonus" column is filled from the slip.
 - **Tests** `tests/payroll/bonus.test.ts` (27, with the salary bonus: 30 days, catch-up, barred, daily wage, ESI wages): the October and November figures (₹18,444 for 10 people), the arrears split, the exclusions, December's catch-up, and the pack states.
@@ -78,6 +79,7 @@ A wrong line: **Void** it. It is then proposed again, worked out from the payrol
 - Dismissed for theft or fraud, violence, wilful damage or sexual harassment: left out. Any other dismissal: included.
 - A line already added (paid or not): not proposed again.
 - Bulk transfer: one UTR and one proof for many lines. Separate transfers: one line at a time.
+- A bank statement given as the proof: other entries and balances blacked out before upload, or afterwards with Redact (replaced on all its lines at once).
 - Bill with no bonus at all: the signed "no bonus" note. Bill with bonus in some months only: the other months are named.
 - Before the migration is run: the card asks for it; the pack works as before.
 

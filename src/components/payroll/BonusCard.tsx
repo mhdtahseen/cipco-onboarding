@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { fyStart, proposeBonus, BONUS_IN_SALARY_FROM, BONUS_RATE, type BLine, type BPerson } from "@/lib/bonus";
 import { prepareUpload, MAX_UPLOAD } from "@/lib/compress";
+import RedactDialog from "@/components/pdf/RedactDialog";
 
 // Payroll → Statutory → Statutory bonus (docs/BONUS.md; table 2026-12-bonus.sql). Settling up to the month on screen:
 //   1. "Add" the bonus lines worked out from the approved payroll (everyone with 30 paid days this accounting year, every month they were paid in)
@@ -20,6 +21,8 @@ export default function BonusCard({ pid, ym, today }: { pid: string; ym: string;
   const [lines, setLines] = useState<BLine[]>([]); const [people, setPeople] = useState<BPerson[]>([]); const [recs, setRecs] = useState<Rec[]>([]);
   const [missing, setMissing] = useState(false); const [loading, setLoading] = useState(true); const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState<Set<string>>(new Set()); const [pay, setPay] = useState<{ paid_on: string; mode: string; reference: string; file: File | null } | null>(null);
+  // a proof (usually a bank statement of a bulk transfer) opens in Redact before it is uploaded; one already uploaded can be opened again and replaced
+  const [redact, setRedact] = useState<{ file: File; what: "pay" | "row" | "replace"; rec?: Rec } | null>(null); const [opening, setOpening] = useState("");
   const from = fyStart(ym);
   async function load() {
     setLoading(true); setErr(""); const sb = supabase();
@@ -54,6 +57,22 @@ export default function BonusCard({ pid, ym, today }: { pid: string; ym: string;
       const fd = new FormData(); fd.set("file", p); fd.set("projectId", pid); fd.set("kind", "bonus"); const r = await fetch("/api/payroll/proof", { method: "POST", body: fd }); if (!r.ok) { setBusy(false); setErr(await r.text()); return; } path = (await r.json()).path; }
     const { error } = await supabase().from("bonus_payments").update({ paid_on: pay.paid_on, mode: pay.mode, reference: pay.reference.trim(), ...(path ? { proof_path: path } : {}) }).in("id", [...tick]);
     setBusy(false); if (error) { setErr(error.message); return; } setPay(null); flash(`Payment recorded for ${tick.size} line${tick.size === 1 ? "" : "s"} ✓`); load();
+  }
+  async function putProof(file: File) { const p = await prepareUpload(file); if (p.size > MAX_UPLOAD) throw new Error("The file is larger than 5 MB.");
+    const fd = new FormData(); fd.set("file", p); fd.set("projectId", pid); fd.set("kind", "bonus"); const res = await fetch("/api/payroll/proof", { method: "POST", body: fd }); if (!res.ok) throw new Error(await res.text()); return (await res.json()).path as string; }
+  // Redact on a proof already uploaded: the redacted copy takes its place on every line that carried it (a bulk transfer has one file for all its lines)
+  async function openProof(r: Rec) {
+    if (!r.proof_path) return; setOpening(r.id); setErr("");
+    try { const res = await fetch(proofUrl(r.proof_path)); if (!res.ok) throw new Error("Could not open the proof."); const b = await res.blob();
+      setRedact({ file: new File([b], r.proof_path.split("/").pop()!.replace(/^\d+-/, "") || "proof.pdf", { type: b.type }), what: "replace", rec: r }); }
+    catch (e) { setErr((e as Error).message); } setOpening("");
+  }
+  async function replaceProof(r: Rec, file: File) {
+    if (!r.proof_path) return; setBusy(true); setErr("");
+    try { const path = await putProof(file); const n = recs.filter((x) => x.proof_path === r.proof_path).length;
+      const { error } = await supabase().from("bonus_payments").update({ proof_path: path }).eq("project_id", pid).eq("proof_path", r.proof_path); if (error) throw new Error(error.message);
+      flash(`Proof replaced on ${n} line${n === 1 ? "" : "s"} ✓`); load(); }
+    catch (e) { setErr((e as Error).message); } setBusy(false);
   }
   async function addProof(r: Rec, file: File | undefined) {
     if (!file) return; setBusy(true); setErr(""); const p = await prepareUpload(file); if (p.size > MAX_UPLOAD) { setBusy(false); setErr("The file is larger than 5 MB."); return; }
@@ -96,7 +115,7 @@ export default function BonusCard({ pid, ym, today }: { pid: string; ym: string;
               {!r.paid_on ? <input type="checkbox" className="h-5 w-5" aria-label={`Tick ${nameOf(r.employee_id)} ${mShort(r.wage_month)}`} checked={tick.has(r.id)} onChange={() => toggle(r.id)} /> : <span className="w-5 text-green-700" aria-hidden>✓</span>}
               <span className="flex-1 min-w-[10rem]">{nameOf(r.employee_id)} <span className="text-xs text-slate-400">{mShort(r.wage_month)} · basic {inr(r.basic)}</span></span>
               <b className="tabular-nums">₹{inr(r.amount)}</b>
-              <span className="text-xs w-full sm:w-auto text-slate-500">{r.paid_on ? <>Paid {dm(r.paid_on)}{r.reference ? ` · ${r.reference}` : ""} · {r.proof_path ? <a className="underline text-green-800" href={proofUrl(r.proof_path)} target="_blank" rel="noreferrer">proof</a> : <label className="inline-flex cursor-pointer rounded-full border border-dashed border-amber-400 text-amber-800 px-2 py-0.5">+ Proof<input type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => { addProof(r, e.target.files?.[0]); e.target.value = ""; }} /></label>}</> : <span className="text-amber-800">Not paid yet</span>}</span>
+              <span className="text-xs w-full sm:w-auto text-slate-500">{r.paid_on ? <>Paid {dm(r.paid_on)}{r.reference ? ` · ${r.reference}` : ""} · {r.proof_path ? <a className="underline text-green-800" href={proofUrl(r.proof_path)} target="_blank" rel="noreferrer">proof</a> : <label className="inline-flex cursor-pointer rounded-full border border-dashed border-amber-400 text-amber-800 px-2 py-0.5">+ Proof<input type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) setRedact({ file: f, what: "row", rec: r }); }} /></label>}{r.proof_path && <> · <button type="button" className="text-blue-700 hover:underline disabled:opacity-50" disabled={busy || !!opening} title="Hide details on this file and replace it" onClick={() => openProof(r)}>{opening === r.id ? "Opening…" : "Redact"}</button></>}</> : <span className="text-amber-800">Not paid yet</span>}</span>
               <button type="button" className="text-xs text-red-700 underline" onClick={() => voidIt(r)}>Void</button>
             </li>))}</ul>
           {tick.size > 0 && !pay && <button type="button" className="btn btn-primary w-full sm:w-auto justify-center" onClick={() => setPay({ paid_on: today, mode: "bank", reference: "", file: null })}>Record payment for {tick.size} ticked (₹{inr(sum(recs.filter((r) => tick.has(r.id))))})</button>}
@@ -106,11 +125,14 @@ export default function BonusCard({ pid, ym, today }: { pid: string; ym: string;
               <label><span className="lbl">How</span><select className="inp" value={pay.mode} onChange={(e) => setPay({ ...pay, mode: e.target.value })}>{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
               <label><span className="lbl">UTR / reference</span><input className="inp" value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder={tick.size > 1 ? "Same for all ticked (bulk transfer)" : ""} /></label>
             </div>
-            <label className="block rounded-xl border border-dashed border-slate-300 p-3"><span className="lbl">Proof of payment</span><input type="file" accept="image/*,application/pdf" className="block w-full text-sm" onChange={(e) => setPay({ ...pay, file: e.target.files?.[0] ?? null })} /><span className="text-xs text-slate-400">Bank statement or transfer confirmation (photo or PDF). One file can cover all the ticked lines; it can be added later.</span></label>
+            <label className="block rounded-xl border border-dashed border-slate-300 p-3"><span className="lbl">Proof of payment</span><input type="file" accept="image/*,application/pdf" className="block w-full text-sm" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) setRedact({ file: f, what: "pay" }); }} />{pay.file && <span className="block text-xs text-green-800">{pay.file.name} · ready</span>}<span className="text-xs text-slate-400">Bank statement or transfer confirmation (photo or PDF). One file can cover all the ticked lines; it can be added later.</span></label>
             <p className="text-xs text-slate-500">Paid separately to each person? Tick one line at a time so each keeps its own UTR.</p>
             <div className="form-actions flex flex-wrap gap-2"><button type="button" className="btn btn-primary" disabled={busy} onClick={recordPay}>{busy ? "Saving…" : "Record payment"}</button><button type="button" className="btn" onClick={() => setPay(null)}>Cancel</button></div>
           </div>}
         </>}
       </>}
+      {redact && <RedactDialog key={redact.rec?.id ?? redact.file.name} file={redact.file} saveLabel={redact.what === "replace" ? "Save & replace" : redact.what === "pay" ? "Use this" : "Upload"}
+        title={`Bonus payment proof: drag over what should not be shown (other entries, balances), then ${redact.what === "replace" ? "save" : "upload"}`}
+        onCancel={() => setRedact(null)} onSave={async (f) => { const r = redact; setRedact(null); if (r.what === "pay") setPay((p) => (p ? { ...p, file: f } : p)); else if (r.what === "row" && r.rec) await addProof(r.rec, f); else if (r.rec) await replaceProof(r.rec, f); }} />}
     </section>);
 }
